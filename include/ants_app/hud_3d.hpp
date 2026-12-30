@@ -123,7 +123,8 @@ struct Layout {
                           uint8_t roster_mask = 0x0Fu,
                           uint8_t dropped_mask = 0u,
                           const std::array<uint8_t, 4>* alliance_masks = nullptr,
-                          bool replay_dock_has_fog = false) noexcept;
+                          bool replay_dock_has_fog = false,
+                          bool touch_ui = false) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,
@@ -132,7 +133,8 @@ struct Layout {
                        bool selection_visible,
                        bool hatch_visible,
                        bool chat_auto_hidden = false,
-                       bool replay_dock_visible = false) const noexcept;
+                       bool replay_dock_visible = false,
+                       bool chat_chip_enabled = true) const noexcept;
 };
 
 /// Action emitted by Hud3D pointer handlers for HUD to execute cleanly through its existing pipelines.
@@ -206,12 +208,25 @@ public:
                             uint32_t newest_posted_ms,
                             bool has_input) noexcept;
 
+    /// Touch/Virtual-Gamepad UI hints from the web shell:
+    ///   - touch_ui: drop desktop "[Enter]" hint text from the corner chat chip.
+    ///   - virtual_pad: hide the bottom-left corner chat chip completely (covered by left thumbstick).
+    void set_touch_ui(bool touch_on, bool vpad_on) noexcept {
+        touch_ui_ = touch_on;
+        virtual_pad_ = vpad_on;
+        if (virtual_pad_) chip_hovered_ = false;
+    }
+    bool touch_ui() const noexcept { return touch_ui_; }
+    bool virtual_pad() const noexcept { return virtual_pad_; }
+
     float chat_alpha() const noexcept { return chat_alpha_; }
     bool chat_auto_hidden() const noexcept { return chat_visible_ && !chat_input_open_ && chat_alpha_ <= 0.001f; }
+    bool chat_chip_visible() const noexcept { return chat_auto_hidden() && !virtual_pad_; }
     bool chat_panel_active() const noexcept { return chat_visible_ && (chat_input_open_ || chat_alpha_ > 0.001f); }
     LayoutRect chat_interactive_rect() const noexcept {
         if (!chat_visible_) return LayoutRect{};
-        return chat_auto_hidden() ? layout_.chat_chip : layout_.chat_panel;
+        if (chat_auto_hidden()) return virtual_pad_ ? LayoutRect{} : layout_.chat_chip;
+        return layout_.chat_panel;
     }
 
     /// Recomputes layout geometry from layout + selection flags without requiring a live WorldState.
@@ -266,7 +281,7 @@ public:
 
     bool shields_point(int32_t x, int32_t y) const noexcept {
         return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_,
-                                     chat_auto_hidden(), replay_dock_state_.visible);
+                                     chat_auto_hidden(), replay_dock_state_.visible, !virtual_pad_);
     }
     /// Edge-scrolling shield check: non-interactive top-bar chrome (score pills / timer) never
     /// interrupts edge-scrolling at the top border, while the interactive Gear button and other
@@ -333,6 +348,8 @@ private:
     bool chat_target_explicit_{false};
     bool chat_hovered_{false};
     bool chip_hovered_{false};
+    bool touch_ui_{false};
+    bool virtual_pad_{false};
     bool scores_hovered_{false};
     bool score_tab_held_{false};
     int8_t hovered_score_group_{-1};

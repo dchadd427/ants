@@ -20,6 +20,7 @@ import unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SHELL = os.path.join(REPO, "web", "shell.html")
 PLAYER_CSS = os.path.join(REPO, "web", "player.css")
+TOPNAV_CSS = os.path.join(REPO, "web", "front", "topnav.css")
 VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_chat_check.js")
 BROWSER_CHECK = os.path.join(REPO, "tests", "scripts", "web_chat_check.py")
@@ -97,7 +98,37 @@ class TheScript(unittest.TestCase):
         source = read(EXPORTS)
         for name in ("ants_chat_probe", "ants_chat_do"):
             self.assertRegex(source, r'extern "C" EMSCRIPTEN_KEEPALIVE int %s\(int' % name)
+        self.assertRegex(source, r'extern "C" EMSCRIPTEN_KEEPALIVE void ants_set_touch_ui\(int')
         self.assertIn("ants_probe", read(os.path.join(REPO, "src", "ants_app", "application.cpp")))
+
+
+class MobileOneTapChatTriggers(unittest.TestCase):
+    def test_topbar_button_and_portrait_visibility_rules(self):
+        page = read(SHELL)
+        m = re.search(r'<button[^>]*id="btnMobileChat"[^>]*>', page)
+        self.assertIsNotNone(m, "#btnMobileChat must exist in web/shell.html")
+        tag = m.group(0)
+        self.assertIn("hidden", tag, "#btnMobileChat must be hidden by default")
+        self.assertIn("mobile-chat-btn", tag)
+        self.assertNotIn("data-nav-href", tag, "#btnMobileChat must not be treated as a navigation link")
+        self.assertLess(page.index('id="btnMobileChat"'), page.index('id="btnOpenSettings"'))
+        self.assertLess(page.index('id="btnOpenSettings"'), page.index('id="fullscreen-btn"'))
+
+        topnav = read(TOPNAV_CSS)
+        self.assertIn(".btn-icon-nav.mobile-chat-btn[hidden]", topnav)
+        self.assertIn(".nav-right > :not(.fs-btn):not(.mobile-chat-btn)", topnav)
+
+    def test_virtual_gamepad_chat_pill_and_keyboard_hide_rules(self):
+        player_css = read(PLAYER_CSS)
+        self.assertIn('.virtual-pad[data-chat="on"]', player_css)
+        self.assertIn(".virtual-pad .pad-chat", player_css)
+        self.assertIn('.virtual-pad[data-menu="on"] .pad-center .pad-chat', player_css)
+        self.assertNotIn("backdrop-filter", player_css[player_css.index("/* Touch controller."):])
+
+        viewport = read(VIEWPORT)
+        self.assertIn("Module._ants_set_touch_ui", viewport)
+        self.assertIn("window.antsOpenMobileChat", viewport)
+        self.assertIn("window.antsSyncMobileChatUi", viewport)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for a phone's keyboard was NOT run (tests/scripts/web_chat_check.js)")

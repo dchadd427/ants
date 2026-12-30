@@ -566,6 +566,11 @@ public:
     /// A PHONE'S KEYBOARD for the match's chat box (application_touch.cpp; the page, web/shell.html "ANTS_CHAT", opens the browser's keyboard when a finger taps the box and hands the game what
     /// is typed, through these and the exports ants_chat_probe / ants_chat_do): the box takes text now (a match is on the screen, no recording, no catch-up screen, chat is on and no dialog is open)
     bool web_chat_available() const noexcept;
+    /// True when the player can open mobile chat right now (same match/modal/chat guards as web_chat_available,
+    /// but true in 3D mode even while the LoL-style input bar is auto-hidden behind the corner chip).
+    bool web_chat_can_open() const noexcept;
+    /// Updates touch / virtual-gamepad HUD hints (drops "[Enter]" on touch; hides bottom-left chip under virtual pad).
+    void set_touch_ui(bool touch_on, bool vpad_on) noexcept;
     /// ... the chat box where a finger taps, in the CANVAS's pixels (the picture sits in the canvas: picture().x / y)
     LayoutRect web_chat_box() const noexcept;
     /// ... the line that the keyboard edits: the HUD's chat line

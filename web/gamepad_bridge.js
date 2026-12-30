@@ -196,9 +196,12 @@
     var held = 0, taps = 0;
     var owners = new Map();
     var menu = null;
+    var chatOpen = false;
+    var chatVisible = false;
     var pad = doc.createElement('div');
     pad.className = 'virtual-pad';
     pad.id = 'virtual-pad';
+    pad.setAttribute('data-chat', 'off');
     stage.appendChild(pad);
 
     function button(parent, label, name) {
@@ -281,25 +284,52 @@
           'Up / zoom in', 'Down / zoom out', 'Left', 'Right'];
         bind(button(box, labels[i], labels[i] + ' · ' + names[i]), i);
       });
+      return box;
     }
 
     group('pad-left pad-shoulders', [6, 4, 10]);
     group('pad-right pad-shoulders', [11, 5, 7]);
     group('pad-left pad-diamond', [12, 14, 15, 13]);
     group('pad-right pad-diamond', [3, 2, 1, 0]);
-    group('pad-center', [8, 9]);
+    var centerBox = doc.createElement('div');
+    centerBox.className = 'pad-center';
+    pad.appendChild(centerBox);
+    var selectBtn = button(centerBox, 'Select', 'Select · Ping wheel');
+    selectBtn.className = 'pad-select';
+    bind(selectBtn, 8);
+    var chatBtn = button(centerBox, 'Chat', 'Open Chat');
+    chatBtn.className = 'pad-chat';
+    chatBtn.hidden = true;
+    chatBtn.addEventListener('click', function () {
+      if (!enabled || chatBtn.hidden) return;
+      clear();
+      if (typeof win.antsOpenMobileChat === 'function') {
+        win.antsOpenMobileChat();
+      }
+    });
+    var startBtn = button(centerBox, 'Start', 'Start · Menu');
+    startBtn.className = 'pad-start';
+    bind(startBtn, 9);
     [0, 2].forEach(function (axis) {
       var stick = button(pad, '', axis ? 'Pan camera' : 'Move cursor');
       stick.className = 'pad-stick ' + (axis ? 'pad-right' : 'pad-left');
       bind(stick, null, axis);
     });
     // WebKit otherwise synthesizes a tap that blurs the selected menu item.
-    pad.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+    // Let the dedicated Chat pill keep native touch->click focus so mobile keyboards open in 1 tap.
+    pad.addEventListener('touchstart', function (e) {
+      if (e.target === chatBtn || (e.target && typeof e.target.closest === 'function' && e.target.closest('.pad-chat'))) return;
+      e.preventDefault();
+    }, { passive: false });
     pad.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     win.addEventListener('blur', clear);
     win.addEventListener('pagehide', clear);
     win.addEventListener('resize', clear);
     doc.addEventListener('visibilitychange', clear);
+
+    function syncChatPill() {
+      chatBtn.hidden = !(enabled && chatVisible && !menu && !chatOpen);
+    }
 
     function syncMenu() {
       var next = overlay();
@@ -308,17 +338,39 @@
         menu = next;
         pad.setAttribute('data-menu', menu ? 'on' : 'off');
         pad.setAttribute('data-settings', menu && menu.id === 'game-menu' ? 'on' : 'off');
+        syncChatPill();
       }
       return menu;
+    }
+
+    function setChatVisible(on) {
+      chatVisible = !!on;
+      syncChatPill();
+    }
+
+    function setChatOpen(on) {
+      var next = !!on;
+      if (chatOpen !== next) {
+        chatOpen = next;
+        if (chatOpen) clear();
+        pad.setAttribute('data-chat', chatOpen ? 'on' : 'off');
+      }
+      syncChatPill();
     }
 
     function set(on, initial) {
       clear();
       enabled = !!on;
+      if (!enabled && chatOpen) {
+        chatOpen = false;
+        pad.setAttribute('data-chat', 'off');
+      }
       pad.hidden = !enabled;
       syncMenu();
+      syncChatPill();
       if (enabled) startLoop();
       if (!initial && win.antsTouchKeys) win.antsTouchKeys.refresh();
+      if (!initial && typeof win.antsSyncMobileChatUi === 'function') win.antsSyncMobileChatUi();
       if (initial) return;
       try { win.localStorage.setItem(key, enabled ? 'on' : 'off'); } catch (_) {}
     }
@@ -330,15 +382,17 @@
       get: function () { return enabled; },
       set: set,
       syncMenu: syncMenu,
+      setChatVisible: setChatVisible,
+      setChatOpen: setChatOpen,
       sample: function (heap, offset) {
-        if (!enabled || syncMenu() || doc.hidden) return -1;
+        if (!enabled || chatOpen || syncMenu() || doc.hidden) return -1;
         heap.set(axes, offset);
         var mask = held | taps;
         taps = 0;
         return mask;
       },
       menuPad: function () {
-        if (!enabled || !syncMenu()) return null;
+        if (!enabled || chatOpen || !syncMenu()) return null;
         var mask = held | taps;
         taps = 0;
         var buttons = [];

@@ -175,7 +175,8 @@ Layout Layout::compute(const ScreenLayout& screen,
                        uint8_t roster_mask,
                        uint8_t dropped_mask,
                        const std::array<uint8_t, 4>* alliance_masks,
-                       bool replay_dock_has_fog) noexcept {
+                       bool replay_dock_has_fog,
+                       bool touch_ui) noexcept {
     Layout out;
     const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
     const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
@@ -233,7 +234,7 @@ Layout Layout::compute(const ScreenLayout& screen,
         const int32_t input_w = std::max(40, out.chat_panel.right() - 6 - input_x);
         out.chat_input = LayoutRect{input_x, row_y, input_w, 20};
     }
-    const int32_t chip_w = chat_writable ? 82 : 48;
+    const int32_t chip_w = (chat_writable && !touch_ui) ? 82 : 48;
     constexpr int32_t kChipH = 20;
     out.chat_chip = LayoutRect{kMargin, H - kBottomMargin - kChipH, chip_w, kChipH};
 
@@ -315,11 +316,12 @@ bool Layout::shields_point(int32_t x,
                            bool selection_visible,
                            bool hatch_visible,
                            bool chat_auto_hidden,
-                           bool replay_dock_visible) const noexcept {
+                           bool replay_dock_visible,
+                           bool chat_chip_enabled) const noexcept {
     if (top_bar.contains(x, y)) return true;
     if (chat_visible) {
         if (!chat_auto_hidden && chat_panel.contains(x, y)) return true;
-        if (chat_auto_hidden && chat_chip.contains(x, y)) return true;
+        if (chat_auto_hidden && chat_chip_enabled && chat_chip.contains(x, y)) return true;
     }
     if (selection_visible && selection_card.contains(x, y)) return true;
     if (selection_visible && hatch_visible && (btn_hatch.contains(x, y) || btn_rally.contains(x, y) || btn_queue.contains(x, y))) return true;
@@ -490,7 +492,7 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
                               &score_alliances_, score_roster_mask_, score_dropped_mask_,
-                              &score_alliance_masks_, dock_fog);
+                              &score_alliance_masks_, dock_fog, touch_ui_);
     if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
         hovered_score_group_ = -1;
     }
@@ -540,7 +542,7 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
                               &score_alliances_, score_roster_mask_, score_dropped_mask_,
-                              &score_alliance_masks_, dock_fog);
+                              &score_alliance_masks_, dock_fog, touch_ui_);
     if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
         hovered_score_group_ = -1;
     }
@@ -565,7 +567,7 @@ void Hud3D::set_replay_dock_state(const ReplayDockState& state) noexcept {
         layout_ = Layout::compute(screen, 0, 0, chat_visible_ && !state.visible, chat_input_open_,
                                   selection_visible_, hatch_visible_, state.visible,
                                   &score_alliances_, score_roster_mask_, score_dropped_mask_,
-                                  &score_alliance_masks_, dock_fog);
+                                  &score_alliance_masks_, dock_fog, touch_ui_);
         if (state.visible) {
             replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live, dock_fog);
         }
@@ -603,7 +605,7 @@ LayoutRect Hud3D::minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w
     const Layout tmp = Layout::compute(screen, map_w, map_h, chat_visible_, chat_input_open_,
                                        selection_visible_, hatch_visible_, replay_dock_state_.visible,
                                        &score_alliances_, score_roster_mask_, score_dropped_mask_,
-                                       &score_alliance_masks_, replay_dock_state_.show_vision_controls());
+                                       &score_alliance_masks_, replay_dock_state_.show_vision_controls(), touch_ui_);
     return tmp.minimap_radar;
 }
 
@@ -673,8 +675,9 @@ Action Hud3D::handle_mouse_down(int32_t x,
         return shields_point(x, y) ? Action::Consumed : Action::None;
     }
 
-    // Clicking the compact "Chat [Enter]" corner chip while auto-hidden opens chat input immediately.
-    if (chat_auto_hidden() && layout_.chat_chip.contains(x, y)) {
+    // Clicking the compact corner chat chip while auto-hidden opens chat input immediately
+    // (suppressed when Virtual Gamepad is active so the left thumbstick never intercepts it).
+    if (chat_chip_visible() && layout_.chat_chip.contains(x, y)) {
         chip_hovered_ = false;
         if (chat_writable) {
             open_chat_input(now_ms, false, is_on_team);
@@ -761,7 +764,7 @@ bool Hud3D::handle_mouse_motion(int32_t x, int32_t y) noexcept {
     }
     if (chat_visible_) {
         if (chat_auto_hidden()) {
-            chip_hovered_ = layout_.chat_chip.contains(x, y);
+            chip_hovered_ = !virtual_pad_ && layout_.chat_chip.contains(x, y);
             chat_hovered_ = false;
         } else {
             chip_hovered_ = false;

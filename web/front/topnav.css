@@ -421,6 +421,11 @@ body.embed .topnav {
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
+.btn-icon-nav[hidden],
+.btn-icon-nav.mobile-chat-btn[hidden] {
+  display: none !important;
+}
+
 .btn-icon-nav svg {
   width: 17px;
   height: 17px;
@@ -450,6 +455,25 @@ body.embed .topnav {
 .btn-icon-nav.fs-btn:focus-visible {
   border-color: var(--gold, #f0bc56);
   background: rgba(240, 188, 86, 0.16);
+}
+
+.topnav .btn-icon-nav.mobile-chat-btn {
+  border-color: var(--gold, #f0bc56);
+  background: rgba(240, 188, 86, 0.16);
+  color: #f6cd72;
+  box-shadow: 0 0 0 1px rgba(240, 188, 86, 0.22), 0 0 10px rgba(240, 188, 86, 0.16);
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topnav .btn-icon-nav.mobile-chat-btn:hover,
+.topnav .btn-icon-nav.mobile-chat-btn:focus-visible {
+  background-color: rgba(240, 188, 86, 0.26);
+  box-shadow: 0 0 0 1px rgba(240, 188, 86, 0.4), 0 0 12px rgba(240, 188, 86, 0.28);
+}
+
+.topnav .btn-icon-nav.mobile-chat-btn:active {
+  background-color: rgba(240, 188, 86, 0.34);
+  box-shadow: inset 0 2px 4px rgba(20, 12, 10, 0.32);
 }
 
 .nav-hamburger-btn {
@@ -773,6 +797,11 @@ body.embed .topnav {
   background: var(--card-surface, rgba(255, 255, 255, 0.85));
 }
 
+html[data-theme-mode="light"] .btn-icon-nav.mobile-chat-btn {
+  color: var(--lt-accent-text, #92400e);
+  border-color: var(--lt-accent-border, rgba(180, 83, 9, 0.55));
+}
+
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .profile-sub {
   color: var(--emerald);
   font-weight: 600;
@@ -1013,6 +1042,9 @@ body.embed .topnav {
   .topnav:not(.topnav--site)::-webkit-scrollbar { display: none; }
   .topnav:not(.topnav--site) .brand-word { display: none; }
   .topnav:not(.topnav--site) .nav-tabs { order: 2; flex: 0 0 auto; }
+  /* Shrink the scrollable tabs before the profile crowds the three icons. */
+  .topnav:has(.mobile-chat-btn:not([hidden])) .brand-lockup { flex-shrink: 0; }
+  .topnav:has(.mobile-chat-btn:not([hidden])) .nav-tabs { flex-shrink: 2; }
   .topnav:not(.topnav--site) .play-cta { order: 3; margin-left: auto; height: 32px; min-height: 32px; padding: 0 10px; }
   .topnav:not(.topnav--site) .tutorial-nav-pill { order: 3; height: 32px; min-height: 32px; }
   .topnav:not(.topnav--site) .tutorial-nav-btn { padding: 0 8px; font-size: 10.5px; }
@@ -1022,6 +1054,17 @@ body.embed .topnav {
   .topnav:not(.topnav--site) .btn-admin { order: 4; height: 32px; min-height: 32px; }
   .topnav:not(.topnav--site) .profile-pill { order: 5; height: 32px; min-height: 32px; }
   .topnav:not(.topnav--site) .btn-icon-nav { order: 6; width: 32px; height: 32px; }
+}
+
+/* Short, narrow screens use the compact bar even in portrait. */
+@media (max-height: 500px) and (max-width: 380px) {
+  .topnav:has(.mobile-chat-btn:not([hidden])) .profile-pill {
+    flex-shrink: 0;
+    padding: 2px;
+  }
+  .topnav:has(.mobile-chat-btn:not([hidden])) .profile-pill :is(.profile-meta, .profile-edit-ico) {
+    display: none;
+  }
 }
 
 /* ==================== SITE PAGES (.topnav--site): >=44px TOUCH TARGETS ==================== */
@@ -1203,7 +1246,7 @@ body.embed .topnav {
     min-width: 0;
   }
 
-  /* 54px Bar Right: Emerald PLAY CTA (or /play Fullscreen icon) + 44x44 Hamburger */
+  /* 54px Bar Right: PLAY CTA (or /play Chat and Fullscreen) + 44x44 Hamburger */
   .topnav .play-cta,
   .topnav.topnav--site .play-cta {
     order: 2;
@@ -1219,6 +1262,7 @@ body.embed .topnav {
     border-radius: 8px;
   }
 
+  .topnav .btn-icon-nav.mobile-chat-btn,
   .topnav .btn-icon-nav.fs-btn {
     order: 2;
     margin-left: auto;
@@ -1227,6 +1271,10 @@ body.embed .topnav {
     height: 40px;
     min-width: 40px;
     min-height: 40px;
+  }
+
+  .topnav .btn-icon-nav.mobile-chat-btn:not([hidden]) ~ .btn-icon-nav.fs-btn {
+    margin-left: 0;
   }
 
   .topnav .nav-hamburger-btn,
@@ -1239,10 +1287,10 @@ body.embed .topnav {
   /* Hide desktop/wrapped inline items from the 54px bar while outside the drawer */
   .topnav .nav-left > .nav-tabs,
   .topnav .nav-left > .tutorial-nav-pill,
-  .topnav .nav-right > :not(.fs-btn),
+  .topnav .nav-right > :not(.fs-btn):not(.mobile-chat-btn),
   .topnav.topnav--site .nav-left > .nav-tabs,
   .topnav.topnav--site .nav-left > .tutorial-nav-pill,
-  .topnav.topnav--site .nav-right > :not(.fs-btn) {
+  .topnav.topnav--site .nav-right > :not(.fs-btn):not(.mobile-chat-btn) {
     display: none !important;
   }
 
@@ -1540,6 +1588,7 @@ body.embed .topnav {
   .topnav.topnav--site {
     gap: 6px;
   }
+  .topnav:has(.mobile-chat-btn:not([hidden])) { gap: 8px; }
   .topnav .brand-word,
   .topnav.topnav--site .brand-word {
     display: inline;

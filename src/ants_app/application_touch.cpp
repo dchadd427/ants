@@ -516,6 +516,15 @@ bool Application::web_chat_available() const noexcept {
     return hud_.chat_takes_text();
 }
 
+bool Application::web_chat_can_open() const noexcept {
+    if (state_ != AppState::Playing || scorecard_.is_open() || replay_mode_ || catch_up_screen_active()) return false;
+    return hud_.chat_can_open();
+}
+
+void Application::set_touch_ui(bool touch_on, bool vpad_on) noexcept {
+    hud_.set_touch_ui(touch_on, vpad_on);
+}
+
 LayoutRect Application::web_chat_box() const noexcept {
     const LayoutRect box = hud_.chat_box_rect();
     return box.moved(picture_.x, picture_.y);
@@ -526,6 +535,16 @@ std::string Application::web_text_line() const {
 }
 
 bool Application::web_chat_do(int what, int value) {
+    if (what == 4) {
+        if (!web_chat_can_open()) return false;
+        hud_.open_chat_input_now(value != 0);
+        return true;
+    }
+    if (what == 5) {
+        if (state_ != AppState::Playing || replay_mode_) return false;
+        hud_.close_chat_input_now();
+        return true;
+    }
     if (!web_chat_available()) return false;
     switch (what) {
         case 0:
@@ -555,11 +574,12 @@ bool Application::web_chat_do(int what, int value) {
 extern ants::app::Application* g_web_app;
 
 // For the page (web/shell.html, ANTS_CHAT): what the text boxes are now. 0: 1 while a box takes text (ants::app::Application::web_chat_available), else 0; 1 - 4: the chat box's x, y, width and
-// height in the canvas's pixels (where a tap opens the keyboard); 5: the length of the line that the keyboard edits (the game's chat line); 100 + i: the code of the line's character i (-1 past the
-// end). Anything else, or no game: -1.
+// height in the canvas's pixels (where a tap opens the keyboard); 5: the length of the line that the keyboard edits (the game's chat line); 6: 1 while mobile chat can be opened
+// (ants::app::Application::web_chat_can_open), else 0; 100 + i: the code of the line's character i (-1 past the end). Anything else, or no game: -1.
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_chat_probe(int what) {
     if (g_web_app == nullptr) return -1;
     if (what == 0) return g_web_app->web_chat_available() ? 1 : 0;
+    if (what == 6) return g_web_app->web_chat_can_open() ? 1 : 0;
     if (what >= 1 && what <= 4) {
         const ants::app::LayoutRect box = g_web_app->web_chat_box();
         return what == 1 ? box.x : what == 2 ? box.y : what == 3 ? box.w : box.h;
@@ -570,10 +590,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_chat_probe(int what) {
     return -1;
 }
 
-// ... and what the page types: Application::web_chat_do (0 clear, 1 add a character, 2 Backspace, 3 Enter). 1 when the game took it, 0 when it did not, -1 for no game.
+// ... and what the page types: Application::web_chat_do (0 clear, 1 add a character, 2 Backspace, 3 Enter, 4 open 3D chat input, 5 close 3D chat input). 1 when the game took it, 0 when it did not, -1 for no game.
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_chat_do(int what, int value) {
     if (g_web_app == nullptr) return -1;
     return g_web_app->web_chat_do(what, value) ? 1 : 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void ants_set_touch_ui(int touch_on, int vpad_on) {
+    if (g_web_app != nullptr) g_web_app->set_touch_ui(touch_on != 0, vpad_on != 0);
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_touch_tool_probe() {

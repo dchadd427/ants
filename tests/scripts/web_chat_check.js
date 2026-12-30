@@ -62,13 +62,25 @@ function fire(who, type, e) {
 function page(opts) {
     opts = opts || {};
     const doc = { activeElement: null };
-    const calls = { focus: 0, blur: 0, gameFocus: 0, intervals: [], cleared: 0 };
-    const game = { line: '', takes: true, enters: 0, box: [799, 299, 143, 198], history: [] };
+    const calls = { focus: 0, blur: 0, gameFocus: 0, intervals: [], cleared: 0, padChatOpen: [], syncUi: 0 };
+    const game = {
+        line: '',
+        takes: opts.takes !== undefined ? opts.takes : true,
+        canOpen: opts.canOpen,
+        enters: 0,
+        opens: 0,
+        closes: 0,
+        box: opts.box || [799, 299, 143, 198],
+        openBox: opts.openBox || [12, 437, 260, 97],
+        history: [],
+    };
     const input = target('input');
     input.value = '';
     input.style = {};
     input.focus = () => { calls.focus++; doc.activeElement = input; };
     input.blur = () => { calls.blur++; if (doc.activeElement === input) { doc.activeElement = null; fire(input, 'blur', event('blur')); } };
+    const topChatBtn = opts.topChatBtn ? target('btnMobileChat') : null;
+    const virtualPadEl = opts.virtualPadEl ? { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } } : null;
     const canvas = target('canvas');
     canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 480, height: 270 });
     const outer = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 480, height: 270 }) };
@@ -76,13 +88,25 @@ function page(opts) {
         _ants_probe(what) { return what === 40 ? 960 : what === 41 ? 540 : -1; },
         _ants_chat_probe(what) {
             if (what === 0) return game.takes ? 1 : 0;
-            if (what >= 1 && what <= 4) return game.box[what - 1];
+            if (what === 6) return game.canOpen === undefined ? -1 : (game.canOpen ? 1 : 0);
+            if (what >= 1 && what <= 4) return (game.takes && opts.modern3d ? game.openBox : game.box)[what - 1];
             if (what === 5) return game.line.length;
             if (what >= 100) return what - 100 < game.line.length ? game.line.charCodeAt(what - 100) : -1;
             return -1;
         },
         _ants_chat_do(what, value) {
             game.history.push([what, value]);
+            if (what === 4) {
+                if (!game.canOpen) return 0;
+                game.takes = true;
+                game.opens++;
+                return 1;
+            }
+            if (what === 5) {
+                game.takes = false;
+                game.closes++;
+                return 1;
+            }
             if (!game.takes) return 0;
             if (what === 0) game.line = '';
             else if (what === 1) { if (game.line.length < 100) game.line += String.fromCharCode(value); }
@@ -91,17 +115,29 @@ function page(opts) {
             return 1;
         },
     };
-    const doc2 = Object.assign(doc, { getElementById: (id) => (id === 'chat-keys' ? input : null) });
-    return { input, canvas, outer, doc: doc2, Module, game, calls, ready: opts.ready !== false };
+    const doc2 = Object.assign(doc, {
+        getElementById: (id) => {
+            if (id === 'chat-keys') return input;
+            if (id === 'btnMobileChat') return topChatBtn;
+            if (id === 'virtual-pad') return virtualPadEl;
+            return null;
+        },
+    });
+    return { input, topChatBtn, virtualPadEl, canvas, outer, doc: doc2, Module, game, calls, ready: opts.ready !== false };
 }
 
-function load(text, p) {
+function load(text, p, win) {
     const block = between(text, 'ANTS_CHAT_BEGIN', 'ANTS_CHAT_END', shellPath);
     const setInterval = (fn, ms) => { p.calls.intervals.push({ fn, ms }); return p.calls.intervals.length; };
     const clearInterval = () => { p.calls.cleared++; };
     const focusGame = () => { p.calls.gameFocus++; };
-    const make = new Function('document', 'canvas', 'boxElement', 'Module', 'isReadyToPlay', 'setInterval', 'clearInterval', 'focusGame', block);
-    make(p.doc, p.canvas, p.outer, p.Module, p.ready, setInterval, clearInterval, focusGame);
+    if (win) {
+        const make = new Function('window', 'document', 'canvas', 'boxElement', 'Module', 'isReadyToPlay', 'setInterval', 'clearInterval', 'focusGame', block);
+        make(win, p.doc, p.canvas, p.outer, p.Module, p.ready, setInterval, clearInterval, focusGame);
+    } else {
+        const make = new Function('document', 'canvas', 'boxElement', 'Module', 'isReadyToPlay', 'setInterval', 'clearInterval', 'focusGame', block);
+        make(p.doc, p.canvas, p.outer, p.Module, p.ready, setInterval, clearInterval, focusGame);
+    }
 }
 
 function touch(id, x, y) { return { identifier: id, clientX: x, clientY: y }; }
@@ -292,6 +328,71 @@ try {
         fire(p.canvas, 'touchcancel', event('touchcancel', {}));
         fire(p.canvas, 'touchend', event('touchend', { changedTouches: [touch(1, ...INSIDE)], touches: [], timeStamp: 1050 }));
         expect('a cancelled touch opens nothing', p.calls.focus, 0);
+    }
+
+    // ---- 3D mobile 1-tap chat trigger (#btnMobileChat, window.antsOpenMobileChat, canvas chip tap, virtual pad sync)
+    {
+        const p = page({ modern3d: true, takes: false, canOpen: true, topChatBtn: true, box: [12, 504, 48, 20] });
+        let padOn = false;
+        const win = {
+            antsVirtualPad: {
+                get: () => padOn,
+                setChatOpen: (on) => p.calls.padChatOpen.push(on),
+            },
+            antsSyncMobileChatUi: () => { p.calls.syncUi++; },
+        };
+        load(text, p, win);
+
+        // 1-tap via #btnMobileChat click opens 3D chat (tell 4) + focuses keyboard + sets pad data-chat on
+        fire(p.topChatBtn, 'click', event('click'));
+        expect('top-bar mobile chat click opens 3D input and focuses field on tap 1', [p.game.opens, p.game.takes, p.calls.focus, p.doc.activeElement === p.input], [1, true, 1, true]);
+        expect('opening chat hides virtual gamepad', p.calls.padChatOpen.slice(-1)[0], true);
+
+        // Sending a message via Enter sends tell(3) WITHOUT calling tell(5) prematurely, and restores pad
+        typeText(p, 'gl hf');
+        fire(p.input, 'keydown', event('keydown', { key: 'Enter' }));
+        expect('Enter send queues tell(3) without calling tell(5)', [p.game.enters, p.game.closes, p.doc.activeElement], [1, 0, null]);
+        expect('closing after send restores virtual gamepad', p.calls.padChatOpen.slice(-1)[0], false);
+
+        // Dismissing via Escape calls tell(5) to collapse 3D input bar and restores pad
+        p.game.takes = false;
+        expect('antsOpenMobileChat returns true when openable', win.antsOpenMobileChat(), true);
+        expect('re-open calls tell(4)', [p.game.opens, p.game.takes], [2, true]);
+        fire(p.input, 'keydown', event('keydown', { key: 'Escape' }));
+        expect('Escape calls tell(5) to close 3D input bar', [p.game.closes, p.game.takes, p.doc.activeElement], [1, false, null]);
+        expect('Escape restores virtual gamepad', p.calls.padChatOpen.slice(-1)[0], false);
+
+        // 1-tap on bottom-left 3D chip (12..60, 504..524 -> client 10 + 36*0.5 = 28, 20 + 514*0.5 = 277) opens in 1 tap
+        const CHIP = [28, 277];
+        tap(p, ...CHIP);
+        expect('tapping 3D corner chip calls tell(4) and focuses field on tap 1', [p.game.opens, p.game.takes, p.doc.activeElement === p.input], [3, true, true]);
+
+        // Touching inside the open 3D chat box (e.g. [All]/[Team]) + native blur does NOT call tell(5) prematurely
+        const OPEN_BOX = [10 + 40 * 0.5, 20 + 480 * 0.5];
+        const inDown = touch(9, ...OPEN_BOX);
+        fire(p.canvas, 'touchstart', event('touchstart', { changedTouches: [inDown], touches: [inDown], timeStamp: 2000 }));
+        p.input.blur();
+        expect('blur during in-box tap keeps 3D chat open for [All]/[Team] click', [p.game.closes, p.game.takes], [1, true]);
+        fire(p.canvas, 'touchend', event('touchend', { changedTouches: [inDown], touches: [], timeStamp: 2050 }));
+
+        // Tapping outside closes keyboard and calls tell(5)
+        p.game.takes = true;
+        win.antsOpenMobileChat();
+        const outDown = touch(10, ...BESIDE);
+        fire(p.canvas, 'touchstart', event('touchstart', { changedTouches: [outDown], touches: [outDown], timeStamp: 3000 }));
+        expect('tap outside calls tell(5) and closes keyboard', [p.game.closes, p.game.takes, p.doc.activeElement], [2, false, null]);
+
+        // When Virtual Gamepad is ON, tapping bottom-left chip coordinates on canvas does nothing
+        padOn = true;
+        const opensBeforePad = p.game.opens;
+        const focusBeforePad = p.calls.focus;
+        tap(p, ...CHIP);
+        expect('canvas chip tap is suppressed when virtual gamepad is active', [p.game.opens, p.calls.focus], [opensBeforePad, focusBeforePad]);
+
+        // When ask(6) === 0 (chat off / modal / replay), antsOpenMobileChat does nothing
+        p.game.canOpen = false;
+        expect('antsOpenMobileChat returns false when ask(6) === 0', win.antsOpenMobileChat(), false);
+        expect('no focus when chat cannot open', p.calls.focus, focusBeforePad);
     }
 
     console.log('web chat: ' + checks + ' checks, ' + failed + ' failures');
