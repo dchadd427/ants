@@ -205,6 +205,23 @@ public:
         return unit_pose_hash ^ (dynamic_item_pose_hash * UINT64_C(0x9E3779B97F4A7C15));
     }
 
+    /// Pure-CPU static shadow-map cache reuse check shared by desktop and WebGL2 split-shadow paths.
+    static constexpr bool static_shadow_cache_reusable(bool shadow_valid,
+                                                       bool flyover,
+                                                       bool within_shadow_pad,
+                                                       bool static_casters_unchanged,
+                                                       bool fog_match,
+                                                       bool hud_team_match,
+                                                       bool lighting_match,
+                                                       bool quality_match,
+                                                       bool grass_match,
+                                                       bool sun_stepped,
+                                                       float shadow_half_delta) noexcept {
+        return shadow_valid && !flyover && within_shadow_pad && static_casters_unchanged &&
+               fog_match && hud_team_match && lighting_match && quality_match && grass_match &&
+               !sun_stepped && shadow_half_delta <= 0.08f;
+    }
+
     static constexpr int32_t web_shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
         (void)is_mobile;
         switch (quality) {
@@ -439,6 +456,7 @@ public:
     size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
     size_t last_dynamic_shadow_item_count() const noexcept { return items_.dynamic_shadow_instance_count(); }
     uint64_t last_dynamic_shadow_item_hash() const noexcept { return items_.dynamic_shadow_pose_hash(); }
+    size_t last_static_shadow_caster_count() const noexcept { return items_.static_shadow_casters().size(); }
     uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t shadow_vram_bytes() const noexcept {
@@ -598,6 +616,8 @@ private:
     float cached_light_vp_[16]{};
     float last_shadow_cx_{-1e9f};
     float last_shadow_cz_{-1e9f};
+    float last_shadow_half_w_{-1.0f};
+    float last_shadow_half_h_{-1.0f};
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
     uint32_t last_shadow_match_ms_{UINT32_MAX};
@@ -611,6 +631,7 @@ private:
     size_t last_shadow_units_{0};
     size_t last_shadow_items_{0};
     uint64_t last_shadow_pose_hash_{0};
+    std::vector<ItemsRenderer3D::StaticShadowCaster> last_static_shadow_casters_;
     bool shadow_valid_{false};
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};

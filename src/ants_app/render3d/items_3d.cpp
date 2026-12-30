@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <unordered_set>
 #include <utility>
 
@@ -324,6 +325,7 @@ void ItemsRenderer3D::shutdown() noexcept {
     lunchbox_item_idx_ = -1;
     dynamic_shadow_pose_hash_ = kDynamicShadowHashSeed;
     dynamic_shadow_instances_ = 0u;
+    static_shadow_casters_.clear();
     loaded_count_ = 0u;
     vram_bytes_ = 0u;
 }
@@ -333,6 +335,84 @@ uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
                                                       const InstanceData3D& inst) noexcept {
     const uint64_t qid = static_cast<uint64_t>(static_cast<uint32_t>(item_idx));
     return mix_shadow_transform(hash ^ (qid * UINT64_C(0x517CC1B727220A95)), inst);
+}
+
+ItemsRenderer3D::StaticShadowCaster ItemsRenderer3D::make_static_shadow_caster(
+    int32_t item_idx,
+    const InstanceData3D& inst,
+    float cull_x,
+    float cull_z,
+    bool is_grass,
+    bool is_plant,
+    bool include_pose) noexcept {
+    uint64_t hash = kDynamicShadowHashSeed;
+    const uint64_t qid = static_cast<uint64_t>(static_cast<uint32_t>(item_idx));
+    hash = (hash ^ qid) * UINT64_C(1099511628211);
+    auto mix_f = [&hash](float value) noexcept {
+        const float norm = (value == 0.0f) ? 0.0f : value;
+        uint32_t bits = 0u;
+        static_assert(sizeof(bits) == sizeof(norm));
+        std::memcpy(&bits, &norm, sizeof(bits));
+        hash = (hash ^ static_cast<uint64_t>(bits)) * UINT64_C(1099511628211);
+    };
+    mix_f(inst.x);
+    mix_f(inst.y);
+    mix_f(inst.z);
+    mix_f(inst.yaw);
+    mix_f(inst.scale);
+    if (include_pose) {
+        mix_f(inst.pose_row);
+        mix_f(inst.clip_max_row);
+    }
+    const uint64_t meta = (is_grass ? UINT64_C(1) : UINT64_C(0)) | (is_plant ? UINT64_C(2) : UINT64_C(0));
+    hash = (hash ^ meta) * UINT64_C(1099511628211);
+    hash ^= hash >> 30u;
+    hash *= UINT64_C(0xBF58476D1CE4E5B9);
+    hash ^= hash >> 27u;
+    hash *= UINT64_C(0x94D049BB133111EB);
+    hash ^= hash >> 31u;
+    return StaticShadowCaster{hash, cull_x, cull_z, is_grass, is_plant};
+}
+
+bool ItemsRenderer3D::static_shadow_casters_match(const std::vector<StaticShadowCaster>& baked,
+                                                  const std::vector<StaticShadowCaster>& current,
+                                                  float baked_cx, float baked_cz,
+                                                  float baked_hw, float baked_hh,
+                                                  float cur_cx, float cur_cz,
+                                                  float cur_hw, float cur_hh,
+                                                  bool include_grass,
+                                                  bool require_exact) noexcept {
+    auto in_guaranteed_box = [](const StaticShadowCaster& c,
+                                float cx, float cz, float hw, float hh) noexcept -> bool {
+        const float margin = c.is_plant ? kStaticShadowTrackMarginPlant : kStaticShadowTrackMarginStructure;
+        return std::fabs(c.cull_x - cx) <= (hw + margin) &&
+               std::fabs(c.cull_z - cz) <= (hh + margin);
+    };
+    size_t i = 0u;
+    size_t j = 0u;
+    while (i < baked.size() || j < current.size()) {
+        while (i < baked.size() && !include_grass && baked[i].is_grass) ++i;
+        while (j < current.size() && !include_grass && current[j].is_grass) ++j;
+        if (i >= baked.size() && j >= current.size()) break;
+
+        if (i < baked.size() && j < current.size() && baked[i].signature == current[j].signature) {
+            ++i;
+            ++j;
+            continue;
+        }
+        if (j >= current.size() || (i < baked.size() && baked[i].signature < current[j].signature)) {
+            if (require_exact || in_guaranteed_box(baked[i], cur_cx, cur_cz, cur_hw, cur_hh)) {
+                return false;
+            }
+            ++i;
+        } else {
+            if (require_exact || in_guaranteed_box(current[j], baked_cx, baked_cz, baked_hw, baked_hh)) {
+                return false;
+            }
+            ++j;
+        }
+    }
+    return true;
 }
 
 const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
@@ -483,6 +563,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     spark_emitters_.clear();
     dynamic_shadow_pose_hash_ = kDynamicShadowHashSeed;
     dynamic_shadow_instances_ = 0u;
+    static_shadow_casters_.clear();
 
     if (scene.map_width == 0u || scene.map_height == 0u) return;
 
@@ -514,7 +595,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          uint8_t team_id = 0u,
                          bool emit_sparks = true,
                          const SceneStructure* obstacle = nullptr,
-                         bool allow_shroud = false) {
+                         bool allow_shroud = false,
+                         bool is_plant_cull = false,
+                         bool include_shadow_pose = false,
+                         float shadow_cull_x = -1e9f,
+                         float shadow_cull_z = -1e9f) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -589,6 +674,15 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.flags = instance_flags;
             inst.phase = 0.0f;
             push_instance(item_idx, inst);
+            const bool skip_sh = skip_shadow_[uidx] != 0u;
+            const bool is_pu = is_powerup_[uidx] != 0u;
+            const bool is_hill = is_anthill_[uidx] != 0u;
+            if (!skip_sh && !item_uses_dynamic_shadow(is_pu, skip_sh, is_hill)) {
+                const float scx = (shadow_cull_x > -1e8f) ? shadow_cull_x : anchor_x;
+                const float scz = (shadow_cull_z > -1e8f) ? shadow_cull_z : anchor_z;
+                static_shadow_casters_.push_back(make_static_shadow_caster(
+                    item_idx, inst, scx, scz, is_grass_[uidx] != 0u, is_plant_cull, include_shadow_pose));
+            }
         }
     };
 
@@ -690,7 +784,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         sc_adj = 0.94f;
                     }
                     emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
-                              true, -1.0f, 1.0f, 0u, true, &s);
+                              true, -1.0f, 1.0f, 0u, true, &s, false, false, false, ac, ar);
                 }
                 break;
             }
@@ -839,7 +933,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float sc_mul = lerpf(0.96f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
         emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, 1.0f,
-                  true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
+                  true, -1.0f, 1.0f, static_cast<uint8_t>(bteam), true, nullptr, false, false, false, ftc, ftr);
     }
 
     // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList —
@@ -861,7 +955,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             // petal z-fighting when a community map places identical flowers side-by-side.
             const int32_t stagger_idx = ((cell_c * 3 + cell_r * 5) & 3);
             const float canopy_scale = kMinCanopyScale + 0.012f * static_cast<float>(stagger_idx);
-            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, fog.instance_flags);
+            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, fog.instance_flags,
+                      true, -1.0f, 1.0f, 0u, true, nullptr, false, true, false, tx, tz);
         }
     }
 
@@ -877,9 +972,17 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const auto anchor = dropper_anchor(fd, clip, bundle.find_item_by_chd_id(kPowerupChdId[kind]));
             emit_item(item_idx, anchor[0], anchor[1],
                       0.0f, 0.0f, 1.0f, "idle", clamp_flower_dropper_time_sec(fd.elapsed_ms),
-                      1.0f, false /* loop_clip */, kFlowerDropperClampSec);
+                      1.0f, false /* loop_clip */, kFlowerDropperClampSec, 1.0f, 0u, true, nullptr, false, false, true,
+                      static_cast<float>(fd.drop_col) + 0.5f, static_cast<float>(fd.drop_row) + 0.5f);
         }
     }
+
+    std::sort(static_shadow_casters_.begin(), static_shadow_casters_.end(),
+              [](const StaticShadowCaster& a, const StaticShadowCaster& b) noexcept {
+                  if (a.signature != b.signature) return a.signature < b.signature;
+                  if (a.cull_x != b.cull_x) return a.cull_x < b.cull_x;
+                  return a.cull_z < b.cull_z;
+              });
 
     // Flatten static/map items into single frame instance vector for one GPU upload.
     // Hash spinning power-ups and waving flags (including raids) for desktop cache invalidation

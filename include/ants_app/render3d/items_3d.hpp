@@ -86,6 +86,22 @@ public:
         bool is_dynamic_shadow{false};
     };
 
+    /// Compact deterministic record of one static-pass shadow caster (food, bomb, ground lunchbox,
+    /// falling flower dropper, static prop, grass, plant, or shadow-casting bridge/firewall).
+    struct StaticShadowCaster {
+        uint64_t signature{0u};
+        float cull_x{0.0f};
+        float cull_z{0.0f};
+        bool is_grass{false};
+        bool is_plant{false};
+    };
+
+    // Conservative guaranteed-collected margins strictly inside both SceneList (9 / 6 tiles) and
+    // ItemsRenderer3D (9.0 / 7.5 tiles), preserving >= 3.0 tiles (structures) / >= 1.0 tile (plants)
+    // beyond the viewport edge even at maximum shadow pan padding (3.5 tiles).
+    static constexpr float kStaticShadowTrackMarginStructure = 6.5f;
+    static constexpr float kStaticShadowTrackMarginPlant = 4.5f;
+
     ItemsRenderer3D() = default;
     ~ItemsRenderer3D();
 
@@ -125,6 +141,27 @@ public:
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
     uint64_t dynamic_shadow_pose_hash() const noexcept { return dynamic_shadow_pose_hash_; }
     size_t dynamic_shadow_instance_count() const noexcept { return dynamic_shadow_instances_; }
+    const std::vector<StaticShadowCaster>& static_shadow_casters() const noexcept { return static_shadow_casters_; }
+
+    /// Builds a deterministic static shadow caster record from its model index and shadow-pass transform.
+    static StaticShadowCaster make_static_shadow_caster(int32_t item_idx,
+                                                        const InstanceData3D& inst,
+                                                        float cull_x,
+                                                        float cull_z,
+                                                        bool is_grass,
+                                                        bool is_plant,
+                                                        bool include_pose = false) noexcept;
+
+    /// Returns true iff every static shadow caster inside the guaranteed-collected region matches
+    /// between the cached shadow bake frame and the current frame.
+    static bool static_shadow_casters_match(const std::vector<StaticShadowCaster>& baked,
+                                            const std::vector<StaticShadowCaster>& current,
+                                            float baked_cx, float baked_cz,
+                                            float baked_hw, float baked_hh,
+                                            float cur_cx, float cur_cz,
+                                            float cur_hw, float cur_hh,
+                                            bool include_grass,
+                                            bool require_exact) noexcept;
 
     /// Only sparse animated props join the dynamic pass. Dense flower canopies stay cached.
     static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow,
@@ -181,6 +218,7 @@ private:
     static constexpr uint64_t kDynamicShadowHashSeed = UINT64_C(14695981039346656037);
     uint64_t dynamic_shadow_pose_hash_{kDynamicShadowHashSeed};
     size_t dynamic_shadow_instances_{0u};
+    std::vector<StaticShadowCaster> static_shadow_casters_;
     uint32_t last_map_w_{0};
     uint32_t last_map_h_{0};
     float last_time_sec_{-1.0f};

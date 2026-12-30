@@ -1580,6 +1580,7 @@ void Renderer3D::destroy_shadow_target() noexcept {
     shadow_tex_ = 0u;
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
+    last_shadow_half_w_ = last_shadow_half_h_ = -1.0f;
     last_shadow_half_ = -1.0f;
     last_shadow_match_ms_ = UINT32_MAX;
     last_shadow_time_sec_ = -1e9f;
@@ -1591,6 +1592,7 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_units_ = 0u;
     last_shadow_items_ = 0u;
     last_shadow_pose_hash_ = 0u;
+    last_static_shadow_casters_.clear();
 #if defined(__EMSCRIPTEN__)
     destroy_shadow_dyn_target();
 #endif
