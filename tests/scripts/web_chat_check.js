@@ -178,7 +178,7 @@ try {
         load(text, p);
         const end = tap(p, ...INSIDE);
         expect('a tap on the box focuses the field (inside the touchend handler)', [p.calls.focus, p.doc.activeElement === p.input], [1, true]);
-        expect('the touch itself is not cancelled', end.prevented, false);
+        expect('the touch itself is not cancelled (audio unlock preserved)', end.prevented, false);
         expect('the field starts with the game\'s line', p.input.value, 'hel');
         expect('the field covers the box (CSS px inside the game box: 799 * 0.5, 299 * 0.5, 143 * 0.5, 198 * 0.5)', [p.input.style.left, p.input.style.top, p.input.style.width, p.input.style.height], ['399.5px', '149.5px', '71.5px', '99px']);
         expect('the poll starts', p.calls.intervals.length, 1);
@@ -364,8 +364,13 @@ try {
 
         // 1-tap on bottom-left 3D chip (12..60, 504..524 -> client 10 + 36*0.5 = 28, 20 + 514*0.5 = 277) opens in 1 tap
         const CHIP = [28, 277];
-        tap(p, ...CHIP);
-        expect('tapping 3D corner chip calls tell(4) and focuses field on tap 1', [p.game.opens, p.game.takes, p.doc.activeElement === p.input], [3, true, true]);
+        const chipEnd = tap(p, ...CHIP);
+        expect('tapping 3D corner chip calls tell(4) and focuses field on tap 1 without cancelling touch', [p.game.opens, p.game.takes, chipEnd.prevented, p.doc.activeElement === p.input], [3, true, false, true]);
+        // Immediate ghost compatibility mousedown/mouseup/click 2ms after touchend is prevented & stopped so canvas cannot steal focus from #chat-keys
+        const ghostDown = fire(p.canvas, 'mousedown', event('mousedown', { target: p.canvas }));
+        const ghostUp = fire(p.canvas, 'mouseup', event('mouseup', { target: p.canvas }));
+        const ghostClick = fire(p.canvas, 'click', event('click', { target: p.canvas }));
+        expect('ghost compatibility mouse events after chip tap are swallowed to prevent focus steal', [ghostDown.prevented, ghostDown.stopped, ghostUp.prevented, ghostClick.prevented, p.doc.activeElement === p.input], [true, true, true, true, true]);
 
         // Touching inside the open 3D chat box (e.g. [All]/[Team]) + native blur does NOT call tell(5) prematurely
         const OPEN_BOX = [10 + 40 * 0.5, 20 + 480 * 0.5];
@@ -375,12 +380,14 @@ try {
         expect('blur during in-box tap keeps 3D chat open for [All]/[Team] click', [p.game.closes, p.game.takes], [1, true]);
         fire(p.canvas, 'touchend', event('touchend', { changedTouches: [inDown], touches: [], timeStamp: 2050 }));
 
-        // Tapping outside closes keyboard and calls tell(5)
+        // Tapping outside closes keyboard and calls tell(5), and real mousedown afterwards is not swallowed
         p.game.takes = true;
         win.antsOpenMobileChat();
         const outDown = touch(10, ...BESIDE);
         fire(p.canvas, 'touchstart', event('touchstart', { changedTouches: [outDown], touches: [outDown], timeStamp: 3000 }));
         expect('tap outside calls tell(5) and closes keyboard', [p.game.closes, p.game.takes, p.doc.activeElement], [2, false, null]);
+        const realDown = fire(p.canvas, 'mousedown', event('mousedown', { target: p.canvas }));
+        expect('after chat closes, normal mouse clicks on canvas are not swallowed', [realDown.prevented, realDown.stopped], [false, false]);
 
         // When Virtual Gamepad is ON, tapping bottom-left chip coordinates on canvas does nothing
         padOn = true;

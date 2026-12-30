@@ -35,7 +35,7 @@ const marker = (name) => (markers[name] = markers[name] || Object.assign(functio
 function run(call, extra) {
     let captured = null;
     const hover = { none: true };
-    const fakeWindow = Object.assign({ AntsTouchKeys: { forPage(page) { captured = page; return marker('antsTouchKeysObject'); } }, matchMedia: (q) => ({ matches: q === '(hover: none)' ? hover.none : false }), localStorage: marker('localStorage') }, extra && extra.window);
+    const fakeWindow = Object.assign({ AntsTouchKeys: { forPage(page) { captured = page; return marker('antsTouchKeysObject'); } }, matchMedia: (q) => ({ matches: q === '(pointer: coarse)' ? hover.none : false }), localStorage: marker('localStorage') }, extra && extra.window);
     const state = Object.assign({ ANTS_REPLAY_MODE: false, isReadyToPlay: true, Module: {} }, extra && extra.vars);
     const scope = new Proxy({}, { has: () => true, get: (t, name) => (name === Symbol.unscopables ? undefined : name === 'window' ? fakeWindow : name === 'document' ? marker('document') : name === 'undefined' ? undefined : name in state ? state[name] : marker(String(name))), set: (t, name, v) => { state[name] = v; return true; } });
     try { new Function('scope', 'with (scope) { ' + call.replace(/^AntsTouchKeys/, 'window.AntsTouchKeys') + '; }')(scope); } catch (e) { failed++; console.log('FAIL the call does not run: ' + e.message); }
