@@ -708,6 +708,9 @@ function isLoopbackOriginHost(hostname) {
 
 function isLanOriginHost(hostname) {
   const h = String(hostname || '').trim().toLowerCase();
+  if (/^(?:[a-z0-9-]+\.)+ts\.net$/.test(h)) return true;
+  // URL.hostname has already normalized IPv4 addresses.
+  if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(h)) return true;
   return /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(h);
 }
 
@@ -719,7 +722,19 @@ function isAllowedDevOrigin(originHeader, req) {
   } catch (_err) {
     return false;
   }
-  if (parsed.protocol !== 'http:' || parsed.username || parsed.password) return false;
+  if (parsed.username || parsed.password) return false;
+  const allowLan = LISTEN_HOST !== '127.0.0.1' &&
+    LISTEN_HOST !== '::1' &&
+    process.env.ANTS_DEV_ALLOW_LAN_ORIGINS === '1';
+  if (parsed.protocol === 'https:' && allowLan) {
+    // A TLS terminator can expose a different port from the local listener.
+    const headers = req?.headers;
+    const authority = headers?.['x-forwarded-host'] ?? headers?.host;
+    if (typeof authority !== 'string') return false;
+    const host = authority.trim().toLowerCase();
+    return host === parsed.host || (!parsed.port && host === parsed.hostname + ':443');
+  }
+  if (parsed.protocol !== 'http:') return false;
   const expectedPort = String(
     (req && req.socket && Number.isInteger(req.socket.localPort) && req.socket.localPort > 0
       ? req.socket.localPort
@@ -728,15 +743,7 @@ function isAllowedDevOrigin(originHeader, req) {
   const originPort = parsed.port || '80';
   if (originPort !== expectedPort) return false;
   if (isLoopbackOriginHost(parsed.hostname)) return true;
-  if (
-    LISTEN_HOST !== '127.0.0.1' &&
-    LISTEN_HOST !== '::1' &&
-    process.env.ANTS_DEV_ALLOW_LAN_ORIGINS === '1' &&
-    isLanOriginHost(parsed.hostname)
-  ) {
-    return true;
-  }
-  return false;
+  return allowLan && isLanOriginHost(parsed.hostname);
 }
 
 function isSafeWebUpstreamPath(pathname) {
@@ -4094,6 +4101,21 @@ function createDevHub(hubOpts) {
 
   async function handleHttp(req, res, parsedUrl) {
     const pathname = parsedUrl.pathname;
+    if (req.method === 'GET' && pathname === '/hub/config') {
+      sendJson(req, res, 200, { turnstileSiteKey: '' });
+      return true;
+    }
+    if (req.method === 'GET' && pathname === '/hub/shards/lobbies') {
+      sendJson(req, res, 200, { shards: [], lobbies: [] });
+      return true;
+    }
+    if (req.method === 'POST' && pathname === '/hub/a') {
+      addCorsHeaders(req, res);
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+
     const addr = clientAddressOf(req);
     const cookies = parseCookies(req.headers.cookie);
     const cookieSession = resolveSignedCookie(cookies[COOKIE_NAME] || '');
