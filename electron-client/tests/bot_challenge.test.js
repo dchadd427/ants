@@ -495,17 +495,21 @@ test('In-room Rated Bot Challenge toggle applies defaults, keeps Public visibili
   assert.equal(action(histBoard.body, 'signin'), undefined);
 });
 
-test('Challenge surfaces live cleanly in-room and in Match History without Lobbies front-page clutter', () => {
+test('Challenge surfaces keep the Cedar/Gold Lobbies strip, in-room toggle, Match History entry, and top-level leaderboard dialog', () => {
   const hubMarkup = html.slice(html.indexOf('<main id="viewHub"'), html.indexOf('<!-- ==================== VIEW 2: UNIFIED GAME LOBBY'));
-  assert.doesNotMatch(hubMarkup, /challenge-actions|btnChallenge|btnSlayers|<dialog id="slayers"/);
+  assert.match(hubMarkup, /<div class="challenge-actions">/);
+  assert.match(hubMarkup, /id="btnChallenge"/);
+  assert.match(hubMarkup, /id="btnSlayers"[^>]*aria-controls="slayers"/);
+  assert.doesNotMatch(hubMarkup, /<dialog id="slayers"/, 'Leaderboard dialog must live outside viewHub so it opens from lobby and history');
   const lobbyMarkup = html.slice(html.indexOf('<div id="challengeRoomBar"'), html.indexOf('<div class="split-2 lobby-grid">'));
   const historyHead = html.slice(html.indexOf('<div id="historyListHeader"'), html.indexOf('<div id="historyFilterControls"'));
   assert.match(lobbyMarkup, /id="btnToggleRatedChallenge"[^>]*role="switch"/);
   assert.match(lobbyMarkup, /id="btnRoomSlayers"[^>]*aria-controls="slayers"/);
-  assert.match(historyHead, /id="btnSlayers"[^>]*aria-controls="slayers"/);
-  const markup = lobbyMarkup + historyHead + slayerHtml;
+  assert.match(historyHead, /id="btnHistorySlayers"[^>]*aria-controls="slayers"/);
+  const markup = hubMarkup.slice(hubMarkup.indexOf('<div class="challenge-actions">'), hubMarkup.indexOf('<section id="allRoomsSection"'))
+    + lobbyMarkup + historyHead + slayerHtml;
   const styles = read('styles.css');
-  const css = styles.slice(styles.indexOf('.challenge-room-bar,'), styles.indexOf('.hub-toolbar {'));
+  const css = styles.slice(styles.indexOf('.challenge-actions,'), styles.indexOf('.hub-toolbar {'));
   const script = app.slice(app.indexOf('  const challengeTitle'), app.indexOf('  function openUnifiedLobby'));
   assert.doesNotMatch(script + markup + css, /(?:inner|outer)HTML|insertAdjacent(?:HTML)|document\s*\.\s*write|\p{Extended_Pictographic}/u);
   assert.doesNotMatch(slayerScript, /showToast/);

@@ -10577,9 +10577,11 @@
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
     $('challengeOptions')?.addEventListener('click', configureChallenge);
+    $('btnChallenge')?.addEventListener('click', challengeBot);
     $('btnToggleRatedChallenge')?.addEventListener('click', () => toggleRatedChallenge());
     $('btnSlayers')?.addEventListener('click', showSlayers);
     $('btnRoomSlayers')?.addEventListener('click', showSlayers);
+    $('btnHistorySlayers')?.addEventListener('click', showSlayers);
     $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {

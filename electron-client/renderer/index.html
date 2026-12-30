@@ -271,6 +271,29 @@
             </div>
           </div>
 
+          <div class="challenge-actions">
+            <div class="challenge-intro">
+              <span class="challenge-crest" aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+                  <path d="M16 2 28 6v8q0 10-12 16Q4 24 4 14V6Z"/>
+                  <path d="M11 10h10v3a5 5 0 0 1-10 0ZM11 11H8q0 5 4 5m9-5h3q0 5-4 5m-4 2v4m-3 0h6"/>
+                </svg>
+              </span>
+              <div>
+                <h2>Rated Bot Challenge</h2>
+                <p>Hard CommanderBot &middot; 1v1, 2v2 Co-op &amp; 1v2 &middot; Treasure &amp; Islands</p>
+              </div>
+            </div>
+            <div class="challenge-buttons">
+              <button id="btnChallenge" class="btn-sm btn-emerald" type="button">Challenge the Bot</button>
+              <button id="btnSlayers" class="btn-sm btn-gold-outline" type="button" aria-haspopup="dialog" aria-controls="slayers">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M1 7h4v7H1zm5-5h4v12H6zm5 7h4v5h-4z"/>
+                </svg>
+                Leaderboard
+              </button>
+            </div>
+          </div>
           <section id="allRoomsSection">
             <div class="section-head">
               <div class="section-label">
@@ -532,7 +555,7 @@
               <span>Match History</span>
             </div>
             <div class="history-head-actions">
-              <button id="btnSlayers" class="btn-sm btn-gold-outline challenge-lb-btn" type="button" aria-haspopup="dialog" aria-controls="slayers">
+              <button id="btnHistorySlayers" class="btn-sm btn-gold-outline challenge-lb-btn" type="button" aria-haspopup="dialog" aria-controls="slayers">
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
                   <path d="M1 7h4v7H1zm5-5h4v12H6zm5 7h4v5h-4z"/>
                 </svg>
