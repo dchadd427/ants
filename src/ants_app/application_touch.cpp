@@ -18,6 +18,7 @@
 extern "C" {
 EM_JS(int, ants_touch_ui, (), {
     if (window.antsVirtualPad && window.antsVirtualPad.get()) return -1;
+    if (window.antsTouchToolsHosted && window.antsTouchToolsHosted()) return -1;
     return navigator.maxTouchPoints > 0 ? 1 : 0;
 });
 EM_JS(int, ants_touch_inset, (int left), {
@@ -131,8 +132,11 @@ bool Application::pan_view(int32_t dx, int32_t dy) {
 }
 
 void Application::cancel_touch() {
-    pressed_tool_ = tool_ = TouchTool::Pan;
-    tool_locked_ = false;
+    // Web calls ants_touch_cancel() before every new first finger to clear stale lost-lift touches;
+    // preserve an armed/locked Box Select or Paint tool when no active finger or pill press is being canceled.
+    const bool active = touch_.fingers() > 0 || pressed_tool_ != TouchTool::Pan;
+    pressed_tool_ = TouchTool::Pan;
+    if (active && !tool_locked_) tool_ = TouchTool::Pan;
     last_tap_ant_ = 0;
     queue_touch(touch_.cancel());
 }
@@ -201,6 +205,10 @@ void Application::feed_touch(const SDL_TouchFingerEvent& finger) {
     }
     if (finger.type == SDL_EVENT_FINGER_DOWN) {
         touch_seen_ = true;
+        if (tool_ == TouchTool::Paint && !touch_can_paint()) {
+            tool_ = TouchTool::Pan;
+            tool_locked_ = false;
+        }
         if (touch_.fingers() == 0 && touch_tools_available()) {
             const bool paint = touch_can_paint();
             if (!paint && tool_ == TouchTool::Paint) {
@@ -351,19 +359,67 @@ bool Application::touch_can_paint() {
            sim::supports_group_special_paint(type);
 }
 
-// Inset from the map edge, including the browser safe area. Keep the stack above the lower HUD.
+int Application::touch_tool_probe() {
+    if (!touch_view_open() || game_menu_open_ || replay_mode_ || hud_.view_only() || hud_.is_modal_open() || potg_active_) {
+        tool_ = TouchTool::Pan;
+        tool_locked_ = false;
+        return -1;
+    }
+    const bool can_paint = touch_can_paint();
+    if (!can_paint && tool_ == TouchTool::Paint) {
+        tool_ = TouchTool::Pan;
+        tool_locked_ = false;
+    }
+    return static_cast<int>(tool_) | (tool_locked_ ? 4 : 0) | (can_paint ? 8 : 0) | (menu_settings_.touch_left ? 16 : 0);
+}
+
+int Application::touch_tool_set(int tool, bool locked) {
+    if (!touch_view_open() || game_menu_open_ || replay_mode_ || hud_.view_only() || hud_.is_modal_open() || potg_active_) {
+        tool_ = TouchTool::Pan;
+        tool_locked_ = false;
+        return -1;
+    }
+    TouchTool next = TouchTool::Pan;
+    if (tool == 1) next = TouchTool::Box;
+    else if (tool == 2 && touch_can_paint()) next = TouchTool::Paint;
+    const bool next_locked = next != TouchTool::Pan && locked;
+    const bool changed = next != tool_ || next_locked != tool_locked_;
+    pressed_tool_ = TouchTool::Pan;
+    tool_ = next;
+    tool_locked_ = next_locked;
+    last_tap_ant_ = 0;
+    if (changed) touch_feedback();
+    return touch_tool_probe();
+}
+
+// Compact edge-docked fallback pill for native touchscreens or when the web side rail is off.
+// Keeps clear of the 3D HUD Tactical Map, top score/gear bar, and bottom-left chat chip.
 LayoutRect Application::touch_pill_rect(bool paint) const {
     const auto view = hud_.layout().view();
     const double scale = canvas_density().per_css;
-    const int32_t h = std::min(view.h / 6, std::max(32, static_cast<int32_t>(std::ceil(46.0 * scale))));
-    const int32_t w = std::min(view.w / 3, h * 5 / 2);
+    const int32_t h = std::min(view.h / 9, std::max(30, static_cast<int32_t>(std::ceil(38.0 * scale))));
+    const int32_t w = std::min(view.w / 4, h * 5 / 2);
     int32_t inset = 0;
 #if defined(__EMSCRIPTEN__)
     inset = ants_touch_inset(menu_settings_.touch_left ? 1 : 0);
 #endif
-    const int32_t pad = std::min(view.w / 5, static_cast<int32_t>(std::ceil((14.0 + inset) * scale)));
+    const int32_t pad = std::min(view.w / 6, static_cast<int32_t>(std::ceil((10.0 + inset) * scale)));
+    const int32_t gap = std::max(6, h / 5);
     const int32_t x = menu_settings_.touch_left ? view.x + pad : view.right() - pad - w;
-    return {x, view.y + view.h * 2 / 3 - h / 2 - (paint ? h + h / 6 : 0), w, h};
+    int32_t base_y = view.y + view.h * 2 / 3 - h / 2;
+    if (hud_.modern_3d_hud()) {
+        const auto& hl = hud_.hud_3d().layout();
+        const int32_t min_y = (hl.top_bar.h > 0 ? hl.top_bar.bottom() : view.y) + gap;
+        if (!menu_settings_.touch_left && hl.minimap_frame.h > 0) {
+            base_y = std::max(min_y, hl.minimap_frame.y - gap - h);
+        } else if (menu_settings_.touch_left && hl.chat_chip.h > 0) {
+            base_y = std::max(min_y, hl.chat_chip.y - gap - h);
+        } else {
+            base_y = std::max(min_y, view.bottom() - pad - h);
+        }
+    }
+    const int32_t y = std::max(view.y + gap, base_y - (paint ? h + gap : 0));
+    return {x, y, w, h};
 }
 
 void Application::render_touch_tools(uint32_t now) {
@@ -518,5 +574,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_chat_probe(int what) {
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_chat_do(int what, int value) {
     if (g_web_app == nullptr) return -1;
     return g_web_app->web_chat_do(what, value) ? 1 : 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int ants_touch_tool_probe() {
+    return g_web_app != nullptr ? g_web_app->touch_tool_probe() : -1;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int ants_touch_tool_set(int tool, int locked) {
+    return g_web_app != nullptr ? g_web_app->touch_tool_set(tool, locked != 0) : -1;
 }
 #endif

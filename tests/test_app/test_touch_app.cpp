@@ -524,6 +524,62 @@ void test_touch_tools() {
     check(app.touch().mode() == TouchControl::Mode::Pan, "tap turns off locked box");
     hand.up(1, b);
     hand.frame();
+
+    // Regression (#759): Web calls ants_touch_cancel() before every new first finger down;
+    // an idle cancel_touch() (0 fingers down, no pill held) must NOT disarm Box Select ONCE or LOCKED.
+    s.clear();
+    const int armed_once = app.touch_tool_set(1, false);
+    check((armed_once & 3) == 1 && (armed_once & 4) == 0, "touch_tool_set arms Box ONCE");
+    app.cancel_touch();
+    hand.frame();
+    check((app.touch_tool_probe() & 3) == 1, "idle cancel_touch preserves armed Box ONCE");
+    const sim::AntSnapshot* w_snap = s.ant(s.worker);
+    const Pt box_a = s.screen_of(w_snap->px - 40, w_snap->py - 40);
+    const Pt box_b = s.screen_of(w_snap->px + 40, w_snap->py + 40);
+    hand.drag(box_a, box_b, 4);
+    check(app.hud().is_ant_selected(s.worker), "marquee drag after idle cancel_touch selects worker");
+    check((app.touch_tool_probe() & 3) == 0, "Box ONCE disarms back to Pan after marquee completes");
+
+    // Box LOCKED stays locked across idle cancel_touch + multiple marquee drags until toggled off.
+    const int armed_lock = app.touch_tool_set(1, true);
+    check((armed_lock & 7) == 5, "touch_tool_set arms Box LOCKED");
+    app.cancel_touch();
+    hand.frame();
+    hand.drag(box_a, box_b, 4);
+    check((app.touch_tool_probe() & 7) == 5, "Box LOCKED stays armed after marquee drag");
+    app.touch_tool_set(0, false);
+    check((app.touch_tool_probe() & 7) == 0, "touch_tool_set(0) returns to Pan");
+
+    // Paint bit (8) reflects Bomber/Fire selection and rejects Paint when non-paintable.
+    s.select({s.worker});
+    check((app.touch_tool_probe() & 8) == 0, "worker selection cannot paint");
+    app.touch_tool_set(2, false);
+    check((app.touch_tool_probe() & 3) == 0, "Paint request ignored when non-paintable");
+    s.select({s.bomber});
+    check((app.touch_tool_probe() & 8) == 8, "bomber selection reports can_paint bit");
+    check((app.touch_tool_set(2, false) & 3) == 2, "touch_tool_set arms Paint for Bomber");
+    app.cancel_touch();
+    hand.frame();
+    check((app.touch_tool_probe() & 3) == 2, "idle cancel_touch preserves armed Paint");
+    s.select({s.worker});
+    check((app.touch_tool_probe() & 3) == 0, "deselecting Bomber disarms Paint automatically");
+    app.touch_tool_set(0, false);
+
+    // Fallback native pill respects 3D HUD Tactical Map and top bar bounds without overlapping.
+    const auto overlaps = [](const LayoutRect& r1, const LayoutRect& r2) {
+        return r1.w > 0 && r1.h > 0 && r2.w > 0 && r2.h > 0 &&
+               r1.x < r2.right() && r1.right() > r2.x && r1.y < r2.bottom() && r1.bottom() > r2.y;
+    };
+    app.game_menu_set(game_menu::kTouchSide, 0, false);
+    const LayoutRect right_box = app.touch_pill_rect(false);
+    const LayoutRect right_paint = app.touch_pill_rect(true);
+    if (app.hud().modern_3d_hud()) {
+        const auto& hl = app.hud().hud_3d().layout();
+        check(!overlaps(right_box, hl.minimap_frame), "fallback Box pill stays clear of 3D Tactical Map");
+        check(!overlaps(right_box, hl.top_bar), "fallback Box pill stays clear of 3D top bar");
+        check(!overlaps(right_paint, hl.minimap_frame), "fallback Paint pill stays clear of 3D Tactical Map");
+    }
+    check(!overlaps(right_box, right_paint), "fallback Box and Paint pills do not overlap each other");
 }
 
 void test_drag_is_the_band() {

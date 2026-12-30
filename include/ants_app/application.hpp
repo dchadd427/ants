@@ -497,6 +497,8 @@ public:
     /// (`pan_view`) and a zoom (`set_zoom`). Nothing here is a command that a mouse cannot give, and the simulation never sees any of it. Only the touch screens (SDL_TOUCH_DEVICE_DIRECT) count: a trackpad's
     /// touches are not positions on the picture. The model and its clock are public for the tests; the clock is SDL's millisecond ticks (the events' own), which a test replaces.
     LayoutRect touch_pill_rect(bool paint) const;
+    int touch_tool_probe();
+    int touch_tool_set(int tool, bool locked);
     const TouchControl& touch() const noexcept { return touch_; }
     void set_touch_clock(std::function<uint32_t()> clock) { touch_clock_ = std::move(clock); }
     uint32_t touch_now() const { return touch_clock_ ? touch_clock_() : ants::app::sdl::ticks_ms(); }
