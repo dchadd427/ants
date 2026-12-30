@@ -179,6 +179,8 @@
         var win = env.win, loc = env.loc || win.location;
         var local = 'local' in env ? env.local : storageOf(win, 'localStorage'), session = 'session' in env ? env.session : storageOf(win, 'sessionStorage');
         var now = env.now || function () { return Date.now(); };
+        var later = env.later || function (fn, ms) { return setTimeout(fn, ms); };
+        var clearLater = env.clearTimeout || (env.clientOptions && env.clientOptions.clearTimeout) || function (t) { clearTimeout(t); };
         var q = null;
         try { q = new URLSearchParams(loc.search); } catch (e) { return null; }
         var join = q.get('join');
@@ -187,8 +189,10 @@
         var launchRoom = q.get('launchsync') === '1' ? (q.get('room') || '').trim() : '';
         var launchSeatRaw = q.get('seat');
         var launchSeat = launchSeatRaw !== null && /^[0-3]$/.test(launchSeatRaw) ? Number(launchSeatRaw) : -1;
+        var url = (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + join;
         var st = { over: null, key: null, client: null, shown: false, removed: false, blocked: false, left: false, room: null };
-        var nodes = null, hereState = '';
+        var nodes = null, hereState = '', holdTimer = 0;
+        function cancelHoldTimer() { if (holdTimer) { clearLater(holdTimer); holdTimer = 0; } }
         function tellHere(state, info) {
             if (state === 'none' && hereState === 'none') return;
             hereState = state;
@@ -243,18 +247,88 @@
             nodes.go.hidden = true;
             relayout();
         }
+        function hold(tries) {
+            if (!st.over || !st.key || st.left || st.removed || !env.Net || typeof env.Net.LobbyClient !== 'function') return;
+            cancelHoldTimer();
+            var opts = {};
+            if (env.clientOptions && typeof env.clientOptions === 'object') {
+                for (var k in env.clientOptions) {
+                    if (Object.prototype.hasOwnProperty.call(env.clientOptions, k)) opts[k] = env.clientOptions[k];
+                }
+            }
+            opts.url = url;
+            opts.code = st.over.room;
+            opts.name = name || st.over.names[st.over.seat];
+            opts.key = env.Net.bytesOfHex(st.key);
+            opts.join = true;
+            opts.kind = 'game';
+            opts.keyOnly = true;
+            opts.platform = platformOf(win.navigator);
+            var c = new env.Net.LobbyClient(opts);
+            var retrying = false;
+            st.client = c;
+            c.on('welcome', function (w) {
+                if (c !== st.client) return;
+                if (w && w.rejoin) {
+                    retrying = true;
+                    c.drop();
+                    if (st.client === c) st.client = null;
+                    if (tries > 1 && !st.left && !st.removed) {
+                        holdTimer = later(function () { holdTimer = 0; hold(tries - 1); }, 600);
+                    }
+                }
+            });
+            c.on('room', function (room) {
+                if (c !== st.client || st.left) return;
+                st.room = room;
+                if (st.shown) {
+                    paint();
+                    tellHere('wait', { pub: room.isPublic === true, map: room.map });
+                }
+            });
+            c.on('removed', function () {
+                if (c !== st.client) return;
+                st.client = null;
+                st.removed = true;
+                tellHere('none');
+            });
+            c.on('refused', function (ev) {
+                if (c !== st.client) return;
+                st.client = null;
+                if (ev && ev.reason === env.Net.REJECT.MatchRunning && tries > 1 && !st.left && !st.removed) {
+                    retrying = true;
+                    holdTimer = later(function () { holdTimer = 0; hold(tries - 1); }, 600);
+                    return;
+                }
+                if (!st.left) tellHere('none');
+            });
+            c.on('superseded', function () {
+                if (c !== st.client) return;
+                st.client = null;
+                if (!st.left) tellHere('none');
+            });
+            c.on('status', function (s) {
+                if (c !== st.client || retrying || st.left) return;
+                if (s === 'offline' || s === 'closed') tellHere('none');
+            });
+            c.connect();
+        }
         function saveReturn() {
             if (!st.over || !st.key || st.removed || st.blocked) return false;
             return handOver(session, st.over, st.key, name || st.over.names[st.over.seat], now(), join);
         }
         function back() {
             if (!saveReturn()) { blocked(); return; }
+            cancelHoldTimer();
+            if (st.client) { st.client.drop(); st.client = null; }
             st.left = true;
             loc.assign('/?room=' + encodeURIComponent(st.over.room));
         }
         function toHub() {
             tellHere('none');
-            saveReturn();
+            cancelHoldTimer();
+            if (st.client) { st.client.leave(); st.client = null; }
+            try { if (session) session.removeItem(LOBBY_KEY); } catch (e) {}
             st.left = true;
             loc.assign('/');
         }
@@ -267,6 +341,7 @@
             if (!key) { tellHere('none'); return; }
             st.over = over;
             st.key = key;
+            hold(6);
             show();
         };
         // The game's own "Back to the room" on the results screen (src/ants_app/application_match.cpp, Application::back_to_room; the original's page has Leave Game, Application::quit) asks the page before it goes to the front page: while the strip's button works, the same hand-over is made
@@ -293,7 +368,11 @@
             return true;
         };
         if (win.addEventListener) win.addEventListener('pagehide', function () {
-            if (!st.left) saveReturn();
+            cancelHoldTimer();
+            if (!st.left) {
+                saveReturn();
+                if (st.client) { st.client.drop(); st.client = null; }
+            }
         });
         return { state: st, back: back };
     }

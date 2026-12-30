@@ -628,18 +628,15 @@ bool NetGame::request_start() {
     if (room_.lobby()) {
         if (room_.starting() || !everyone_ready()) return false;
         size_t people = 0;
-        size_t bots = 0;
         std::array<FillLevel, sim::MAX_PLAYERS> plan_fill{};
         for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
             if (room_.slots[s].state != SlotState::Empty) {
                 ++people;
             } else {
-                const FillLevel lvl = room_.fog ? FillLevel::None : plan_fill_level(room_.plan[s]);
-                plan_fill[s] = lvl;
-                if (lvl != FillLevel::None) ++bots;
+                plan_fill[s] = room_.fog ? FillLevel::None : plan_fill_level(room_.plan[s]);
             }
         }
-        if (people == 0 || people + bots < 2) return false;
+        if (people == 0) return false;
         return client_lobby_->request_start(plan_fill, room_.teams());
     }
     size_t players = 0;

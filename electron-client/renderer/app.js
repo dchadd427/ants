@@ -537,6 +537,7 @@
     webWatchChannel: null,
     gameLaunching: false,
     gameRunning: false,
+    gameOnScorecard: false,
     gameLaunchKind: '',
     spectateMap: '',
     activeMatchMeta: null,
@@ -606,6 +607,9 @@
     },
     colorPopover: { seatIdx: -1, el: null, anchor: null, onOutside: null, onKey: null, broadcastTimer: null },
     lobbyClient: null,
+    scorecardHoldClient: null,
+    scorecardHoldRetryTimer: null,
+    scorecardHoldSeq: 0,
     planSyncTimer: null,
     toastTimer: null,
     toastFadeTimer: null,
@@ -3076,6 +3080,7 @@
     if (room.private === true) return false;
     if (typeof room.code !== 'string' || !room.code.trim()) return false;
     if (room.starting === true) return false;
+    if (room.post_match === true) return false;
     if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
     const people = Number(room.people) || 0;
     const bots = Number(room.bots) || 0;
@@ -3090,6 +3095,7 @@
     }
     const isPrivate = Boolean(room && room.private === true);
     const isStarting = Boolean(room && room.starting === true);
+    const isPostMatch = Boolean(room && room.post_match === true);
     const isReserved = false;
     const people = Number(room && room.people) || 0;
     const bots = Number(room && room.bots) || 0;
@@ -3108,14 +3114,17 @@
     if (isPrivate) {
       badgeCls = 'badge locked';
       if (isStarting) { badgeText = 'Private \u00b7 Starting'; footerNote = 'Match starting'; }
+      else if (isPostMatch) { badgeText = 'Private \u00b7 Post-Match'; footerNote = 'Viewing scorecard'; }
       else if (isFull) { badgeText = 'Private \u00b7 Full'; footerNote = 'Room full'; }
       else badgeText = 'Private';
     } else if (isStarting) {
       badgeCls = 'badge locked'; badgeText = 'STARTING'; footerNote = 'Match starting'; actionLabel = 'Starting';
+    } else if (isPostMatch) {
+      badgeCls = 'badge locked'; badgeText = 'POST-MATCH'; footerNote = 'Viewing scorecard'; actionLabel = 'Scorecard';
     } else if (isFull) {
       badgeCls = 'badge locked'; badgeText = `${filled}/${size} FULL`; footerNote = 'Room full'; actionLabel = 'Full';
     }
-    return { isPrivate, isStarting, isReserved, isFull, freeSeats, filled, size, joinable, badgeText, badgeCls, footerNote, actionLabel };
+    return { isPrivate, isStarting, isPostMatch, isReserved, isFull, freeSeats, filled, size, joinable, badgeText, badgeCls, footerNote, actionLabel };
   }
 
   function buildFowBadge(enabled) {
@@ -3769,6 +3778,7 @@
       typeof room.free === 'number' ? room.free : -1,
       Number(room.size) || 4,
       room.starting === true ? 1 : 0,
+      room.post_match === true ? 1 : 0,
       isPrivate ? 1 : 0,
       isYourRoom ? 1 : 0,
       seatsSig,
@@ -3957,6 +3967,93 @@
       lighting: state.lobby.lighting || 'day',
       countdown: normalizeLobbyCountdown(state.lobby.countdown),
     };
+  }
+
+  function clearScorecardHold(mode) {
+    state.scorecardHoldSeq = (state.scorecardHoldSeq || 0) + 1;
+    if (state.scorecardHoldRetryTimer) {
+      clearTimeout(state.scorecardHoldRetryTimer);
+      state.scorecardHoldRetryTimer = null;
+    }
+    const holdClient = state.scorecardHoldClient;
+    state.scorecardHoldClient = null;
+    if (holdClient) {
+      try {
+        if (mode === 'drop') holdClient.drop();
+        else holdClient.leave();
+      } catch (_err) {}
+    }
+  }
+
+  function startScorecardHold(roomHint, retryCount = 0) {
+    const NET = window.AntsLobbyNet;
+    if (!NET || typeof NET.LobbyClient !== 'function' || state.moderated) return;
+    if (!state.gameRunning || state.lobbyClient) return;
+    const snap = state.lobby && state.lobby.lastMatchReturn;
+    if (!snap || snap.mode !== 'online' || !snap.code || !snap.seatKey) return;
+    const targetCode = String(snap.code).trim().toLowerCase();
+    const hintCode = typeof roomHint === 'string' ? roomHint.trim().toLowerCase() : '';
+    if (hintCode && hintCode !== targetCode) return;
+    const keyBytes = typeof NET.bytesOfHex === 'function' ? NET.bytesOfHex(snap.seatKey) : null;
+    if (!keyBytes) return;
+    const wsUrl = toGameWsUrl(state.settings.serverUrl, snap.wsPath || '/ws');
+    if (!wsUrl) return;
+
+    clearScorecardHold('drop');
+    const holdSeq = state.scorecardHoldSeq;
+    const holdClient = new NET.LobbyClient({
+      url: wsUrl,
+      code: targetCode,
+      name: getActivePlayDisplayName(),
+      key: keyBytes,
+      join: true,
+      kind: 'game',
+      keyOnly: true,
+      platform: getLocalPlatformByte(),
+    });
+    state.scorecardHoldClient = holdClient;
+    const scheduleRetry = () => {
+      if (holdSeq !== state.scorecardHoldSeq || !state.gameRunning || state.lobbyClient || retryCount >= 6) return;
+      state.scorecardHoldRetryTimer = setTimeout(() => {
+        state.scorecardHoldRetryTimer = null;
+        if (holdSeq !== state.scorecardHoldSeq || !state.gameRunning || state.lobbyClient) return;
+        startScorecardHold(targetCode, retryCount + 1);
+      }, 600);
+    };
+    holdClient.on('welcome', (w) => {
+      if (holdClient !== state.scorecardHoldClient) return;
+      if (w && w.rejoin) {
+        try { holdClient.drop(); } catch (_err) {}
+        state.scorecardHoldClient = null;
+        scheduleRetry();
+      }
+    });
+    holdClient.on('room', (room) => {
+      if (holdClient !== state.scorecardHoldClient) return;
+      if (state.activeMatchMeta && typeof state.activeMatchMeta === 'object') {
+        state.activeMatchMeta = {
+          ...state.activeMatchMeta,
+          pub: room.isPublic === true,
+          map: validHubMapFile(room.map || state.activeMatchMeta.map || ''),
+        };
+      }
+      sendHubPresence(true);
+      pollHubState();
+    });
+    holdClient.on('refused', (ev) => {
+      if (holdClient !== state.scorecardHoldClient) return;
+      state.scorecardHoldClient = null;
+      if (ev && ev.reason === NET.REJECT.MatchRunning) {
+        scheduleRetry();
+      }
+    });
+    holdClient.on('removed', () => {
+      if (holdClient === state.scorecardHoldClient) state.scorecardHoldClient = null;
+    });
+    holdClient.on('superseded', () => {
+      if (holdClient === state.scorecardHoldClient) state.scorecardHoldClient = null;
+    });
+    holdClient.connect();
   }
 
   function disconnectLobbyClient(mode) {
@@ -4286,6 +4383,7 @@
     if (!NET || state.moderated) return;
 
     clearLobbyReturnRetryTimer();
+    if (typeof clearScorecardHold === 'function') clearScorecardHold('drop');
     const connectSeq = ++state.lobbyConnectSeq;
     state.lobby.connecting = true;
 
@@ -5755,6 +5853,7 @@
     closeColorPopover();
     closeMapPickerModal();
     clearLobbyReturnRetryTimer();
+    if (typeof clearScorecardHold === 'function') clearScorecardHold('leave');
     clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
     state.lobby.wasAllGuestsReady = false;
@@ -5863,6 +5962,7 @@
     closeColorPopover();
     closeMapPickerModal();
     clearLobbyReturnRetryTimer();
+    if (typeof clearScorecardHold === 'function') clearScorecardHold('leave');
     clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
     state.lobby.wasAllGuestsReady = false;
@@ -8231,7 +8331,7 @@
         ? plan.filter(kind => [NET.PLAN.Easy, NET.PLAN.Medium, NET.PLAN.Hard].includes(kind)).length
         : 0;
       const totalPlayers = humanCount + Math.max(bots.length, plannedBots);
-      if (totalPlayers >= 2) {
+      if (totalPlayers >= 1) {
         if (NET && state.lobby.serverRoom) {
           const unready = NET.waitingFor(state.lobby.serverRoom);
           if (unready.length > 0) {
@@ -9203,6 +9303,24 @@
         return;
       }
       const matchPub = meta ? meta.pub === true : isConfirmedPublic;
+      if (state.gameOnScorecard && state.gameLaunchKind === 'online') {
+        if (matchPub) {
+          const matchMap = validHubMapFile((meta && meta.map) || state.lobby.selectedMapName || '');
+          const matchSlot = meta && Number.isInteger(meta.slot) && meta.slot > 0 ? meta.slot : (state.lobby.slotNumber || 0);
+          sendCustomPresence({
+            at: 'wait',
+            pub: true,
+            map: matchMap,
+            ...(matchSlot > 0 ? { slot: matchSlot } : {}),
+          }, force);
+        } else {
+          sendCustomPresence({
+            at: 'wait',
+            pub: false,
+          }, force);
+        }
+        return;
+      }
       if (matchPub) {
         const matchMap = validHubMapFile((meta && meta.map) || state.lobby.selectedMapName || '');
         const matchSlot = meta && Number.isInteger(meta.slot) && meta.slot > 0 ? meta.slot : (state.lobby.slotNumber || 0);
@@ -10282,10 +10400,16 @@
       }
 
       const effectiveMapLabel = mapLabel || (matchedLive && matchedLive.map ? formatMapLabel(matchedLive.map) : '');
+      const isOnlineSolo = !isPrivate && !isSolo && Number(p && p.n) === 1;
       let detail = (p && p.detail) || '';
       if (!detail) {
         if (isPrivate) detail = 'Private Match';
-        else if (isSolo) detail = effectiveMapLabel ? `Playing Solo \u00b7 ${effectiveMapLabel}` : 'Playing Solo';
+        else if (isSolo || isOnlineSolo) {
+          if (effectiveMapLabel && slotNum > 0) detail = `Playing Solo \u00b7 ${effectiveMapLabel} (#${slotNum})`;
+          else if (effectiveMapLabel) detail = `Playing Solo \u00b7 ${effectiveMapLabel}`;
+          else if (slotNum > 0) detail = `Playing Solo (#${slotNum})`;
+          else detail = 'Playing Solo';
+        }
         else if (effectiveMapLabel && slotNum > 0) detail = `Playing \u00b7 ${effectiveMapLabel} (#${slotNum})`;
         else if (effectiveMapLabel) detail = `Playing \u00b7 ${effectiveMapLabel}`;
         else if (slotNum > 0) detail = `Playing (#${slotNum})`;
@@ -11732,6 +11856,8 @@
         state.gameLaunching = false;
         state.rejoinLaunching = false;
         state.gameRunning = true;
+        state.gameOnScorecard = false;
+        clearScorecardHold('drop');
         if (state.moderated && platform.leaveOnlineGame) platform.leaveOnlineGame().catch(() => {});
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
@@ -11742,9 +11868,17 @@
             : 'Game running...';
         updateProfileHeader();
         sendHubPresence(true);
+      } else if (payload.state === 'match-over') {
+        if (state.gameRunning) {
+          state.gameOnScorecard = true;
+          startScorecardHold(typeof payload.room === 'string' ? payload.room : '');
+          sendHubPresence(true);
+          pollHubState();
+        }
       } else if (payload.state === 'exited') {
         state.gameLaunching = false;
         state.gameRunning = false;
+        state.gameOnScorecard = false;
         state.rejoinLaunching = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -11776,12 +11910,14 @@
         const unexpectedError = Boolean(payload.code && payload.code !== 0 && !exitAction);
 
         if (launchKind === 'replay' || launchKind === 'tutorial') {
+          clearScorecardHold('leave');
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
             showToast('Returned to Ants & Uncles.');
           }
         } else if (exitAction === 'back_to_hub') {
+          clearScorecardHold('leave');
           clearLobbyReturnRetryTimer();
           state.lobby.lastMatchReturn = null;
           if (state.activeView === 'lobby' || state.lobbyClient || state.lobby.roomCode) {
@@ -11799,6 +11935,7 @@
           state.lobby.lastMatchReturn ||
           (exitAction === 'back_to_lobby' && typeof payload.room === 'string' && payload.room.trim())
         ) {
+          clearScorecardHold('drop');
           const snap = state.lobby.lastMatchReturn;
           const fallbackRoomCode =
             !snap && exitAction === 'back_to_lobby' && typeof payload.room === 'string'
@@ -11867,6 +12004,7 @@
             showToast('Returned to game lobby.');
           }
         } else {
+          clearScorecardHold('leave');
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
@@ -11886,6 +12024,8 @@
       } else if (payload.state === 'error') {
         state.gameLaunching = false;
         state.gameRunning = false;
+        state.gameOnScorecard = false;
+        clearScorecardHold('leave');
         state.rejoinLaunching = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -12005,6 +12145,7 @@
         state.webWatchChannel = null;
       }
       if (state.pollScheduler) state.pollScheduler.stop();
+      clearScorecardHold('leave');
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }

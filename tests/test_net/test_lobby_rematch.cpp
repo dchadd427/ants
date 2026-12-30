@@ -772,4 +772,148 @@ void run_lobby_rematch_tests() {
             ASSERT_FALSE(room.guests[guest_back].lobby->room().starting());
         }
     } TEST_END();
+
+    TEST_CASE("N4.49f Issue #781 Post-Match Scorecard Hold & Grace: Keeps Reopened Room Protected While Players Are On POTG/Scorecard, Releases Immediately On Back To Lobby Or Leave, Never Deadlocks Offline Ghosts") {
+        // Case A: Grace window protects room immediately after reopen() and releases cleanly after post_match_grace_ms if nobody connects
+        {
+            HostLobby::Config hc = lobby_room_config(180);
+            hc.post_match_grace_ms = kLobbyPostMatchGraceMs;
+            Room room(hc, false);
+            Rematch r = rematch_of({K::Open, K::Open, K::Open, K::Nobody});
+            r.public_by = 1u;
+            ASSERT_TRUE(reopened(room, r));
+            ASSERT_TRUE(room.host.scorecard_holding());
+            ASSERT_EQ(room.host.listed_host_seat(), uint8_t{0});
+            ASSERT_EQ(room.host.listed_host_name(), std::string("Ann"));
+            ASSERT_TRUE(room.host.is_public());
+            ASSERT_EQ(room.host.leader(), kNoLeader);
+
+            // Grace keeps room visibly listed (scorecard_holding) for post_match_grace_ms, then expires cleanly if nobody connects (zero #476 deadlock)
+            room.run(kLobbyPostMatchGraceMs - 200);
+            ASSERT_TRUE(room.host.scorecard_holding());
+            room.run(400);
+            ASSERT_FALSE(room.host.scorecard_holding());
+            const size_t later_stranger = join_with(room, page_config("Ned"));
+            room.run(200);
+            ASSERT_EQ(room.guests[later_stranger].lobby->phase(), ClientLobby::Phase::InRoom);
+            ASSERT_TRUE(room.guests[later_stranger].lobby->is_leader());
+        }
+
+        // Case B: Live scorecard-hold sockets keep room held well past grace (90s), protect across Back-to-Lobby navigation drop, clear on Back-to-Lobby takeover, and release on explicit Leave
+        {
+            HostLobby::Config hc = lobby_room_config(181);
+            hc.post_match_grace_ms = kLobbyPostMatchGraceMs;
+            Room room(hc, false);
+            Rematch r = rematch_of({K::Open, K::Open, K::Open, K::Nobody});
+            r.public_by = 1u;
+            ASSERT_TRUE(reopened(room, r));
+
+            // Ann & Bob connect scorecard-hold sockets (kClientGame, want_seat == 255, matching keys)
+            const size_t ann_sc = join_keyed(room, "Ann", key_with(1));
+            const size_t bob_sc = join_keyed(room, "Bob", key_with(2));
+            room.run(200);
+            ASSERT_EQ(room.guests[ann_sc].lobby->phase(), ClientLobby::Phase::InRoom);
+            ASSERT_EQ(room.guests[bob_sc].lobby->phase(), ClientLobby::Phase::InRoom);
+            ASSERT_TRUE(room.host.scorecard_holding());
+            ASSERT_TRUE(room.host.any_on_scorecard());
+            ASSERT_EQ(room.host.leader(), kNoLeader);
+            ASSERT_TRUE(room.host.is_public());
+            ASSERT_EQ(room.host.present(), size_t{2});
+            ASSERT_EQ(room.host.returns(), 0u);
+            ASSERT_EQ(room.host.listed_host_name(), std::string("Ann"));
+
+            // Advance 90s (past 15s grace AND past 60s empty_close_ms): still held and strangers still rejected!
+            room.run(90000);
+            ASSERT_TRUE(room.host.scorecard_holding());
+            const size_t blocked = join_with(room, page_config("Eve"));
+            room.run(200);
+            ASSERT_EQ(room.guests[blocked].lobby->phase(), ClientLobby::Phase::Rejected);
+            ASSERT_EQ(room.guests[blocked].lobby->reject_reason(), RejectReason::MatchRunning);
+
+            // Ann drops scorecard socket to navigate Back to Lobby -> held & still scorecard_holding!
+            room.guests[ann_sc].client_end->close();
+            room.run(200);
+            ASSERT_TRUE(room.host.held(0) && room.host.scorecard_holding());
+            const size_t nav_blocked = join_with(room, page_config("Hal"));
+            room.run(200);
+            ASSERT_EQ(room.guests[nav_blocked].lobby->phase(), ClientLobby::Phase::Rejected);
+            ASSERT_EQ(room.guests[nav_blocked].lobby->reject_reason(), RejectReason::MatchRunning);
+
+            // Ann's lobby page takes over seat 0 -> scorecard_holding clears immediately, Ann leads, room stays public!
+            const size_t ann_page = join_with(room, page_with_key("Ann", key_with(1)));
+            room.run(200);
+            ASSERT_FALSE(room.host.scorecard_holding());
+            ASSERT_TRUE(room.guests[ann_page].lobby->is_leader());
+            ASSERT_TRUE(room.host.is_public());
+            ASSERT_EQ(room.host.returns(), 1u);
+
+            // While Bob is still live on scorecard, Ann's START notifies Ann instead of launching into a scorecard socket
+            room.guests[ann_page].lobby->take_chat();
+            ASSERT_TRUE(room.guests[ann_page].lobby->request_start());
+            room.run(200);
+            ASSERT_FALSE(room.host.starting());
+            ASSERT_EQ(notices_of(*room.guests[ann_page].lobby), (std::vector<std::string>{std::string("Bob") + kNoticeNotBack}));
+
+            // Bob explicitly leaves from scorecard -> seat 1 freed immediately at 0ms!
+            room.guests[bob_sc].lobby->leave();
+            room.run(200);
+            ASSERT_FALSE(room.host.any_on_scorecard());
+            ASSERT_FALSE(room.host.occupied(1));
+
+            // Now stranger joins open seat 1 freely
+            const size_t sid = join_with(room, page_config("Sid"));
+            room.run(200);
+            ASSERT_EQ(room.guests[sid].lobby->phase(), ClientLobby::Phase::InRoom);
+            ASSERT_EQ(room.guests[sid].lobby->my_seat(), uint8_t{1});
+        }
+
+        // Case C: Dead/crashed scorecard socket (no Leave) expires after kScorecardDropHoldMs (20s), not 60s/3h
+        {
+            HostLobby::Config hc = lobby_room_config(182);
+            hc.post_match_grace_ms = kLobbyPostMatchGraceMs;
+            Room room(hc, false);
+            Rematch r = rematch_of({K::Open, K::Nobody, K::Nobody, K::Nobody});
+            r.people.resize(1);
+            r.public_by = 1u;
+            ASSERT_TRUE(reopened(room, r));
+            const size_t ann_sc = join_keyed(room, "Ann", key_with(1));
+            room.run(200);
+            ASSERT_TRUE(room.host.scorecard_holding());
+            room.guests[ann_sc].client_end->close();
+            room.run(kScorecardDropHoldMs + 200);
+            ASSERT_FALSE(room.host.occupied(0));
+            ASSERT_FALSE(room.host.scorecard_holding());
+        }
+    } TEST_END();
+
+    TEST_CASE("N4.49g Issue #781 True 1-Player Solo Online Lobby Start: 1 Human With 0 Bots Starts Cleanly And Reaches Begun With 1-Bit Roster") {
+        HostLobby::Config hc = lobby_room_config(183);
+        hc.min_players = 1;
+        Room room(hc);
+        const size_t ann_page = join_with(room, page_config("Ann"));
+        room.run(200);
+        ASSERT_TRUE(room.guests[ann_page].lobby->is_leader());
+        ASSERT_TRUE(room.host.can_start());
+        const SeatKey ka = room.guests[ann_page].lobby->key();
+        ASSERT_TRUE(room.guests[ann_page].lobby->request_start());
+        room.run(200);
+        ASSERT_TRUE(room.host.starting());
+
+        room.guests[ann_page].client_end->close();
+        room.run(100);
+        const size_t ann_game = join_keyed(room, "Ann", ka);
+        room.run(200);
+        const auto starts = leader_starts(room.host);
+        ASSERT_FALSE(starts.empty());
+        ASSERT_TRUE(std::all_of(starts.begin(), starts.end(), [](uint8_t s) { return s == 0; }));
+        ASSERT_TRUE(room.host.start(77, 99, room.now));
+        room.run(100);
+        ASSERT_EQ(room.guests[ann_game].lobby->phase(), ClientLobby::Phase::Loading);
+        ASSERT_EQ(room.guests[ann_game].lobby->start_info().roster, uint8_t{0x01});
+        room.guests[ann_game].lobby->report_loaded(true);
+        room.host.host_loaded(true);
+        room.run(100);
+        ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
+        ASSERT_EQ(room.guests[ann_game].lobby->phase(), ClientLobby::Phase::Begun);
+    } TEST_END();
 }

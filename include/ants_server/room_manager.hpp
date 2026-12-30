@@ -84,6 +84,7 @@ struct ServerLimits {
     uint32_t lobby_start_wait_ms{net::kLobbyStartWaitMs};
     uint32_t lobby_silence_ms{net::kLobbySilenceMs};
     uint32_t lobby_reserve_ms{net::kLobbyReserveMs};                // the rematch: a reserved seat waits this long at most for its person (the room still goes a minute after nobody is in it)
+    uint32_t lobby_post_match_grace_ms{net::kLobbyPostMatchGraceMs};  // post-match grace window while players transition from match end to POTG / Scorecard
     // How long a public room waits for its players, from the first Hello (the page's link goes to friends on other computers: they need time to arrive)
     uint32_t demo_wait_ms{10u * 60u * 1000u};
     // The maps that a create block may choose (file names of the maps folder, e.g. "SMALL.LVL"; the block's map_name is compared with them in any case)

@@ -113,8 +113,13 @@ void run_lobby_basics_tests() {
         ASSERT_FALSE(decode(encode(bad_room), r2));
         StartMsg one;
         one.map_name = "SMALL.LVL";
-        one.roster = 0x01;                                                // one player is no match
+        one.roster = 0x00;                                                // zero players is no match
         ASSERT_FALSE(decode(encode(one), s2));
+        one.roster = 0x01;                                                // true 1-player solo online match is valid (with FFA teams)
+        ASSERT_TRUE(decode(encode(one), s2) && s2.roster == 0x01 && s2.seat_teams == 0);
+        one.seat_teams = sim::pack_single_pair(0, 1);                     // 1-player roster with team outside roster is rejected
+        ASSERT_FALSE(decode(encode(one), s2));
+        one.seat_teams = 0;
         one.roster = 0x13;
         ASSERT_FALSE(decode(encode(one), s2));                            // a seat that does not exist
         CancelMsg bc;

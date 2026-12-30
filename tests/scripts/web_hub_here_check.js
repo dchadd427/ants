@@ -103,15 +103,16 @@ function rig(o) {
         same('... and it does not hide the room that is public: the public rows come first, a locked row is skipped', Here.listed(list([row(), locked()]), 'k7m2xq'), { pub: true, map: 'TREASURE.LVL', n: 2, of: 4 });
         same('... a row that says private and holds a code of its own is no match for another code', Here.listed(list([locked({ code: 'other1' })]), 'k7m2xq'), { pub: false });
         same('... and a row marked private is never treated as public even if its code matches', Here.listed(list([locked({ code: 'k7m2xq' })]), 'k7m2xq'), { pub: false });
-        same('full, starting, and reserved public rows in /lobbies are still recognized as public without copying extra fields', [
+        same('full, starting, reserved, and post_match public rows in /lobbies are still recognized as public without copying extra fields', [
             Here.listed(list([row({ people: 2, bots: 2, free: 0, size: 4 })]), 'k7m2xq'),
             Here.listed(list([row({ free: 0, people: 2, bots: 0, size: 2, starting: true })]), 'k7m2xq'),
-            Here.listed(list([row({ people: 1, bots: 1, free: 2, size: 4, reserved: true })]), 'k7m2xq')
-        ], [{ pub: true, map: 'TREASURE.LVL', n: 4, of: 4 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 2 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 4 }]);
-        same('where the page is: a room, a game against the computer (an original\'s map or none), nothing else', [
+            Here.listed(list([row({ people: 1, bots: 1, free: 2, size: 4, reserved: true })]), 'k7m2xq'),
+            Here.listed(list([row({ people: 1, bots: 0, free: 3, size: 4, post_match: true })]), 'k7m2xq')
+        ], [{ pub: true, map: 'TREASURE.LVL', n: 4, of: 4 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 2 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 4 }, { pub: true, map: 'TREASURE.LVL', n: 1, of: 4 }]);
+        same('where the page is: a room, a solo game (--bot or --alone, an original\'s map or none), nothing else', [
             Here.modeOf(ARGS_ROOM(), false, false), Here.modeOf(ARGS_SOLO(), false, false), Here.modeOf(ARGS_SOLO('MY OWN.LVL'), false, false), Here.modeOf(ARGS_SOLO('treasure.lvl'), false, false),
-            Here.modeOf(ARGS_ROOM(), true, false), Here.modeOf(ARGS_SOLO(), false, true), Here.modeOf(['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play', '--alone'], false, false), Here.modeOf([], false, false), Here.modeOf(['--join-url', 'wss://x/ws'], false, false), Here.modeOf(['--join-url', 'wss://x/ws', '--room', 'a b'], false, false), Here.modeOf(null, false, false)],
-        [{ kind: 'room', code: 'k7m2xq' }, { kind: 'solo', map: 'TREASURE.LVL' }, { kind: 'solo', map: '' }, { kind: 'solo', map: 'TREASURE.LVL' }, null, null, null, null, null, null, null]);
+            Here.modeOf(ARGS_ROOM(), true, false), Here.modeOf(ARGS_SOLO(), false, true), Here.modeOf(['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play', '--alone'], false, false), Here.modeOf(['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play'], false, false), Here.modeOf([], false, false), Here.modeOf(['--join-url', 'wss://x/ws'], false, false), Here.modeOf(['--join-url', 'wss://x/ws', '--room', 'a b'], false, false), Here.modeOf(null, false, false)],
+        [{ kind: 'room', code: 'k7m2xq' }, { kind: 'solo', map: 'TREASURE.LVL' }, { kind: 'solo', map: '' }, { kind: 'solo', map: 'TREASURE.LVL' }, null, null, { kind: 'solo', map: 'TREASURE.LVL' }, null, null, null, null, null]);
         same('the backoff (the chat dock\'s rule): 1 s, doubling, from half to one and a half steps, within 1 to 60 s', [Here.delayOf(0, 0.5), Here.delayOf(1, 0.5), Here.delayOf(3, 0.5), Here.delayOf(20, 0.5), Here.delayOf(20, 1), Here.delayOf(0, 0), Here.delayOf(0, 7)], [1250, 2000, 8000, 45000, 60000, 1000, 1250]);
         same('the words: play with the details; over: wait, with the map of a public room and no seats and no code; a private room says nothing', [
             Here.frameOf({ pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, false), Here.frameOf({ pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, true), Here.frameOf({ pub: false }, false), Here.frameOf({ pub: false }, true), Here.frameOf({ solo: true, map: 'TREASURE.LVL' }, false)],
@@ -191,10 +192,14 @@ function rig(o) {
         g.welcome(undefined, { you: null });
         g.clock.advance(120000);
         check('a guest\'s game against the computer: the welcome closes it for good', g.here().length === 0 && g.last().closed && g.sockets.length === 1);
+        const alone = rig({ args: ['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play', '--alone'] });
+        alone.welcome();
+        same('true solo (--alone) opens hub socket and reports solo play with original map', alone.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
+        alone.ctl.stop();
     }
     {
-        const none = [rig({ args: ARGS_ROOM(), replay: true }), rig({ args: ARGS_SOLO(), replay: true }), rig({ args: ARGS_SOLO(), test: true }), rig({ args: [] }), rig({ args: ['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play', '--alone'] }), rig({ args: ARGS_ROOM(), noSocket: true })];
-        check('no socket and no list for a recording, a live match, a frame, a test map, a page with no game, a game for one with no computer player, or a browser with no sockets', none.every((n) => n.ctl === null && n.sockets.length === 0 && n.fetches.length === 0));
+        const none = [rig({ args: ARGS_ROOM(), replay: true }), rig({ args: ARGS_SOLO(), replay: true }), rig({ args: ARGS_SOLO(), test: true }), rig({ args: [] }), rig({ args: ['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play'] }), rig({ args: ARGS_ROOM(), noSocket: true })];
+        check('no socket and no list for a recording, a live match, a frame, a test map, a page with no game, a bare --play with neither --bot nor --alone, or a browser with no sockets', none.every((n) => n.ctl === null && n.sockets.length === 0 && n.fetches.length === 0));
     }
 
     // ---- 4. a shared link ----------------------------------------------------------------------------------------------------------------------------------------------------------------------

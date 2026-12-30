@@ -364,6 +364,7 @@ RoomSpec RoomManager::lobby_spec(const std::string& code, const std::string& map
     spec.silence_ms = limits_.lobby_silence_ms;
     spec.empty_close_ms = limits_.lobby_empty_close_ms;
     spec.reserve_ms = limits_.lobby_reserve_ms;
+    spec.post_match_grace_ms = limits_.lobby_post_match_grace_ms;
     spec.keep_ms = 30000;
     spec.run_ms = 30u * 60u * 1000u;
     return spec;

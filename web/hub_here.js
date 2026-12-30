@@ -53,7 +53,7 @@
             var code = at('--room');
             return typeof code === 'string' && ROOM.test(code) ? { kind: 'room', code: code } : null;
         }
-        if (args.indexOf('--bot') === -1) return null;
+        if (args.indexOf('--bot') === -1 && args.indexOf('--alone') === -1) return null;
         var file = String(at('--map') || '').replace(/^.*\//, '').toUpperCase();
         return { kind: 'solo', map: ORIGINALS[file] === 1 ? file : '' };
     }

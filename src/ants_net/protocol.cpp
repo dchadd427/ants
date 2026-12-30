@@ -623,7 +623,7 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
     if (!read_packed_colors(*r, m.custom_colors)) return false;
     int players = 0;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) players += (m.roster >> p) & 1;
-    if (!r->done() || (fog > 1 && fog != 3) || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 2) return false;
+    if (!r->done() || (fog > 1 && fog != 3) || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 1) return false;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!valid_platform(m.platforms[p]) || (m.platforms[p] != kPlatformUnknown && (m.roster & (1u << p)) == 0)) return false;     // (a seat that plays says what it runs on or nothing; one that does not play says nothing)
     }

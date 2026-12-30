@@ -44,7 +44,7 @@
   {
    "id": "listing_held_only_listed",
    "file": "src/ants_server/room.cpp",
-   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
+   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0) || lobby_.scorecard_holding();",
    "new": "        return true;",
    "build": [
     "test_server"
@@ -54,18 +54,28 @@
   {
    "id": "listing_full_room_omitted",
    "file": "src/ants_server/room.cpp",
-   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
-   "new": "        return (lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0)) && lobby_.open_colors() != 0;",
+   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0) || lobby_.scorecard_holding();",
+   "new": "        return (lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0) || lobby_.scorecard_holding()) && lobby_.open_colors() != 0;",
    "build": [
     "test_server"
    ],
    "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
   },
   {
+   "id": "listing_scorecard_hold_omitted",
+   "file": "src/ants_server/room.cpp",
+   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0) || lobby_.scorecard_holding();",
+   "new": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
+   "build": [
+    "test_server"
+   ],
+   "test": "ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
+  },
+  {
    "id": "joinable_ignores_free",
    "file": "include/ants_server/room.hpp",
-   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
-   "new": "bool joinable() const noexcept { return !starting; }",
+   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !post_match; }",
+   "new": "bool joinable() const noexcept { return !starting && !post_match; }",
    "build": [
     "test_server"
    ],
@@ -74,12 +84,22 @@
   {
    "id": "joinable_ignores_starting",
    "file": "include/ants_server/room.hpp",
-   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
-   "new": "bool joinable() const noexcept { return free_colors > 0; }",
+   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !post_match; }",
+   "new": "bool joinable() const noexcept { return free_colors > 0 && !post_match; }",
    "build": [
     "test_server"
    ],
    "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
+  },
+  {
+   "id": "joinable_ignores_post_match",
+   "file": "include/ants_server/room.hpp",
+   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !post_match; }",
+   "new": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
+   "build": [
+    "test_server"
+   ],
+   "test": "ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
   },
   {
    "id": "listing_host_is_first_seat",
@@ -320,6 +340,16 @@
     "test_server"
    ],
    "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
+  },
+  {
+   "id": "door_post_match_flag_missing",
+   "file": "src/ants_server/control.cpp",
+   "old": "        if (l.post_match) e.set(\"post_match\", JsonValue::make_bool(true));\n        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        JsonValue seated = JsonValue::make_array();",
+   "new": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        JsonValue seated = JsonValue::make_array();",
+   "build": [
+    "test_server"
+   ],
+   "test": "ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
   },
   {
    "id": "status_public_missing",

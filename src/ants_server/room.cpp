@@ -65,7 +65,7 @@ static net::HostLobby::Config lobby_config(const RoomSpec& spec) {
     cfg.room_code = spec.code;
     cfg.host_seat = net::kNoSeat;                    // the server plays nobody
     const uint8_t players = std::max<uint8_t>(2, std::min<uint8_t>(spec.players, sim::MAX_PLAYERS));
-    cfg.min_players = spec.early_start ? uint8_t{2} : players;       // the leader may start with two; without an early start the room waits for every seat
+    cfg.min_players = spec.lobby ? uint8_t{1} : (spec.early_start ? uint8_t{2} : players);       // lobby rooms allow true 1-player solo starts; other rooms require at least two players
     cfg.max_players = players;
     cfg.early_start = spec.early_start;                              // the lobby names the leader only in a room that allows it
     cfg.room_teams = spec.teams;                                     // (protocol 15: the Room message names the room's own teams and rules to everybody)
@@ -81,6 +81,7 @@ static net::HostLobby::Config lobby_config(const RoomSpec& spec) {
     cfg.start_wait_ms = spec.start_wait_ms;
     cfg.silence_ms = spec.silence_ms;
     cfg.reserve_ms = spec.reserve_ms;
+    cfg.post_match_grace_ms = spec.post_match_grace_ms;
     // A room that holds seats gives every player a key (128 random bits of the operating system's generator: ants_net never reads it itself, the library is built for the web too).
     // A room that does not has none: its Welcomes carry the zero key and a Hello with a key is just a Hello.
     if (spec.reconnect) cfg.make_key = [](net::SeatKey& key) { return random_bytes(key.data(), key.size()); };
@@ -1471,7 +1472,7 @@ uint32_t Room::abandoned_ms(uint32_t now_ms) const {
 bool Room::lobby_listable() const noexcept {
     if (!spec_.lobby) return false;
     if (state_ == RoomState::Waiting) {
-        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);
+        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0) || lobby_.scorecard_holding();
     }
     return state_ == RoomState::Loading;
 }
@@ -1493,6 +1494,21 @@ void Room::list_seats(ListedSeats& out) const {
     out.size = static_cast<uint8_t>(lobby_.match_colors());
     out.slot = room_slot_of_code(spec_.code);
     out.starting = lobby_.starting() || state_ == RoomState::Loading;
+    out.post_match = lobby_.scorecard_holding();
+    if (out.post_match) {
+        if (out.host.empty()) out.host = lobby_.listed_host_name();
+        const auto pending = lobby_.pending_rematch_people();
+        const net::RoomMsg& rm = lobby_.room();
+        uint8_t pending_empty = 0;
+        uint8_t pending_open = 0;
+        for (const auto& ret : pending) {
+            if (ret.seat >= sim::MAX_PLAYERS || rm.slots[ret.seat].state != net::SlotState::Empty) continue;
+            ++pending_empty;
+            if (rm.plan[ret.seat] == net::PlanKind::Open) ++pending_open;
+        }
+        out.people = static_cast<uint8_t>(std::min<unsigned>(sim::MAX_PLAYERS, static_cast<unsigned>(out.people) + pending_empty));
+        out.free_colors = out.free_colors >= pending_open ? static_cast<uint8_t>(out.free_colors - pending_open) : uint8_t{0};
+    }
 }
 
 // An active waiting public lobby room (room.hpp).
@@ -1505,6 +1521,8 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
     out.age_ms = lobby_.listed_age_ms(now_ms);
     const net::RoomMsg& rm = lobby_.room();
     const uint8_t leader = lobby_.leader();
+    const uint8_t host_seat = leader < sim::MAX_PLAYERS ? leader : (out.post_match ? lobby_.listed_host_seat() : uint8_t{255});
+    const auto pending = out.post_match ? lobby_.pending_rematch_people() : std::vector<net::HostLobby::PendingReturn>{};
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
         if (rm.slots[s].state == net::SlotState::Client || rm.slots[s].state == net::SlotState::Host) {
             const std::string& nm = rm.slots[s].name;
@@ -1512,13 +1530,23 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
                 s,
                 nm.empty() ? ("Player " + std::to_string(static_cast<unsigned>(s) + 1u)) : nm,
                 false,
-                leader < sim::MAX_PLAYERS && s == leader,
+                host_seat < sim::MAX_PLAYERS && s == host_seat,
             });
-        } else if (rm.plan[s] == net::PlanKind::Easy || rm.plan[s] == net::PlanKind::Medium || rm.plan[s] == net::PlanKind::Hard) {
-            const char* lvl = rm.plan[s] == net::PlanKind::Easy ? "Easy Bot"
-                            : rm.plan[s] == net::PlanKind::Medium ? "Medium Bot"
-                            : "Hard Bot";
-            out.players.push_back(LobbySeat{s, lvl, true, false});
+        } else {
+            const auto pit = std::find_if(pending.begin(), pending.end(), [s](const net::HostLobby::PendingReturn& ret) { return ret.seat == s; });
+            if (pit != pending.end()) {
+                out.players.push_back(LobbySeat{
+                    s,
+                    pit->name.empty() ? ("Player " + std::to_string(static_cast<unsigned>(s) + 1u)) : pit->name,
+                    false,
+                    host_seat < sim::MAX_PLAYERS && s == host_seat,
+                });
+            } else if (rm.plan[s] == net::PlanKind::Easy || rm.plan[s] == net::PlanKind::Medium || rm.plan[s] == net::PlanKind::Hard) {
+                const char* lvl = rm.plan[s] == net::PlanKind::Easy ? "Easy Bot"
+                                : rm.plan[s] == net::PlanKind::Medium ? "Medium Bot"
+                                : "Hard Bot";
+                out.players.push_back(LobbySeat{s, lvl, true, false});
+            }
         }
     }
     return true;
