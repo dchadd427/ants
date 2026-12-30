@@ -63,6 +63,7 @@ OPTIONAL_COLUMN_DEFAULTS: Dict[Tuple[str, str, str], object] = {
     ("hub", "guest_bans", "name"): "",
     ("hub", "lines", "tag"): "",
     ("hub", "sessions", "kind"): "web",
+    ("hub", "challenge_players", "splits_json"): "{}",
 }
 
 _TEXT_MAX_BYTES = 65_535
