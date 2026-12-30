@@ -1,5 +1,7 @@
 #include "ants_app/render3d/items_3d.hpp"
 
+#include "ants_app/render3d/camera_3d.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -11,6 +13,9 @@ namespace ants::app::render3d {
 
 namespace {
 
+constexpr int kSteakWhiz = 377;
+constexpr int kPizzaTube = 389;
+constexpr int kSwirledCracker = 373;
 constexpr int kFootprintRadius = 4;
 
 bool owns_cell(const SceneStructure& object, const ants::sim::TileCell& cell, int col, int row) noexcept {
@@ -101,6 +106,64 @@ ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
     return {true, encode_cohesive_fog_flag(static_cast<float>(active) / static_cast<float>(revealed))};
 }
 
+// The Steak Whiz can and full swirled cracker meet at their sprite edges on TREASURE.
+// Uniform height fitting shortens both models horizontally, and measuring the projected
+// nozzle tip keeps the spray spout locked to the 1998 sprite (-10 px above anchor).
+void fit_whiz_sprite(BakedGltfCpu& asset, const ItemMetric& metric) noexcept {
+    if (metric.chd_id != kSteakWhiz && metric.chd_id != kSwirledCracker) return;
+    if (asset.pose_rows != 0u || asset.vertices.empty() || asset.size[0] <= 0.0f ||
+        metric.scale <= 0.0f || metric.w_tiles <= 0.0f) return;
+    const float mid = asset.bbox_min[0] + 0.5f * asset.size[0];
+    const float stretch = metric.w_tiles / (metric.scale * asset.size[0]);
+    float slope = 0.0f;
+    if (metric.chd_id == kSteakWhiz) {
+        // Sprite 546 starts at (-70,-50), with the tip centered 10 px above
+        // the anchor. Measure the cap so an already tilted pack keeps its tilt.
+        float top = asset.bbox_max[2];
+        float bottom = asset.bbox_min[2] - kLift * asset.size[1];
+        for (const auto& v : asset.vertices) {
+            if (v.px > asset.bbox_min[0] + 0.01f * asset.size[0]) continue;
+            const float py = v.pz - kLift * (v.py - asset.bbox_min[1]);
+            top = std::min(top, py);
+            bottom = std::max(bottom, py);
+        }
+        const float target = (-10.0f / 32.0f - metric.oz) / metric.scale;
+        slope = (0.5f * (top + bottom) - target) / (mid - asset.bbox_min[0]);
+    }
+    // Keep workers on the walkable anchor row in front of the barrel. Reduce
+    // depth along the camera ray only, retaining the projected silhouette
+    // (z - kLift * y) and the round barrel's shading normals.
+    const float height = asset.size[1] * metric.scale;
+    const float depth = metric.chd_id == kSteakWhiz && height > 0.4f ? 0.4f / height : 1.0f;
+    float lo = asset.bbox_max[2];
+    float hi = asset.bbox_min[2];
+    for (auto& v : asset.vertices) {
+        const float dx = v.px - mid;
+        v.px = mid + stretch * dx;
+        const float drop = (v.py - asset.bbox_min[1]) * (1.0f - depth);
+        v.py -= drop;
+        v.pz += slope * dx - kLift * drop;
+        lo = std::min(lo, v.pz);
+        hi = std::max(hi, v.pz);
+        // Inverse transpose of the horizontal stretch and shear.
+        v.nx = (v.nx - slope * v.nz) / stretch;
+        const float len = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+        if (len > 0.0f) {
+            v.nx /= len;
+            v.ny /= len;
+            v.nz /= len;
+        }
+    }
+    asset.size[1] *= depth;
+    asset.bbox_max[1] = asset.bbox_min[1] + asset.size[1];
+    asset.size[0] *= stretch;
+    asset.bbox_min[0] = mid - 0.5f * asset.size[0];
+    asset.bbox_max[0] = mid + 0.5f * asset.size[0];
+    asset.bbox_min[2] = lo;
+    asset.bbox_max[2] = hi;
+    asset.size[2] = hi - lo;
+}
+
 // The single-mesh clovers and lilies use model-space vertices. Extend the
 // lower stem once before upload, leaving the crown and its footprint intact.
 // Articulated flowers already stand well clear and use joint-local vertices.
@@ -148,6 +211,10 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
     constexpr float kMinScaleRatio = 0.85f;
 
     if (object.kind == SceneStructureKind::Food || scale <= 0.0f) return;
+
+    // Both tubes overhang their solid cells. Preserve the drawing anchors
+    // beside the cracker and pizza (#713), including the nozzle.
+    if (object.tile_id == kSteakWhiz || object.tile_id == kPizzaTube) return;
 
     const int ax = object.anchor_col;
     const int az = object.anchor_row;
@@ -230,7 +297,7 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
         return;
     }
 
-    // Angled/L-shaped passable-anchor props (e.g. pizzatube) shift cleanly into their owned solid
+    // Angled/L-shaped passable-anchor props shift cleanly into their owned solid
     // union bounds when that preserves natural scale; partially-solid sticks (e.g. stick2a) stay unscaled.
     const float union_w = static_cast<float>(max_col - min_col + 1);
     const float union_d = static_cast<float>(max_row - min_row + 1);
@@ -436,6 +503,7 @@ const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
     if (!bake_glb_cpu(ptr, sz, false /* strip_root_xz */, cpu, nullptr, 24.0f)) {
         return nullptr;
     }
+    fit_whiz_sprite(cpu, metric);
     if (is_canopy_[idx] != 0u) fit_canopy_clearance(cpu, metric.scale);
     auto asset = std::make_unique<GlModelAsset>();
     if (!asset->upload(cpu, tex_lib, shared_instance_vbo)) {
