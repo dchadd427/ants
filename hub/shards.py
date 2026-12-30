@@ -438,11 +438,17 @@ class ShardDirectory:
         state.restoring = restoring
         state.last_ok = now
 
-        busy_res, stats_res, lobbies_res, live_res = await asyncio.gather(
+        async def occupancy():
+            # A launch between reads can produce an overlap (live wins in the
+            # grid). Reading live first could instead lose both rows.
+            lobbies = await self._get_json(spec.host, spec.replay_port, "/lobbies", body_max)
+            live = await self._get_json(spec.host, spec.replay_port, "/live", body_max)
+            return lobbies, live
+
+        busy_res, stats_res, (lobbies_res, live_res) = await asyncio.gather(
             self._get_json(spec.host, spec.ws_port, "/busy", body_max),
             self._get_json(spec.host, spec.ws_port, "/stats", body_max),
-            self._get_json(spec.host, spec.replay_port, "/lobbies", body_max),
-            self._get_json(spec.host, spec.replay_port, "/live", body_max),
+            occupancy(),
         )
 
         if busy_res is not None and busy_res[0] == 200:

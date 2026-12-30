@@ -158,20 +158,62 @@
     };
   }
 
+  function explicitSlotOf(row) {
+    if (!row) return 0;
+    return Number.isInteger(row.slot) && row.slot >= 1 ? row.slot : parseRoomSlot(row.code);
+  }
+
+  function roomKey(row) {
+    const slot = explicitSlotOf(row);
+    return slot ? (row.shard || '') + ':' + slot : null;
+  }
+
+  // Only numbered slots are shared between the two feeds. Private lobbies
+  // omit the code and a non-streamable match can have an empty id.
+  function createLobbyHandoff(baseSize, stepSize) {
+    const positions = new Map();
+    const starting = new Map();
+    return function update(lobbies, live, now) {
+      const liveKeys = new Set(live.map(roomKey));
+      const present = new Set();
+      const visible = lobbies.slice();
+      for (const room of lobbies) {
+        const key = roomKey(room);
+        if (!key) continue;
+        present.add(key);
+        if (room.starting === true) starting.set(key, { room, expiresAt: null });
+        else starting.delete(key);
+      }
+      let expiresAt = Infinity;
+      for (const [key, entry] of starting) {
+        if (liveKeys.has(key)) {
+          starting.delete(key);
+        } else if (!present.has(key)) {
+          // Five seconds from the first miss covers two normal 2s polls.
+          if (entry.expiresAt === null) entry.expiresAt = now + 5000;
+          if (now >= entry.expiresAt) starting.delete(key);
+          else {
+            visible.push(entry.room);
+            expiresAt = Math.min(expiresAt, entry.expiresAt);
+          }
+        }
+      }
+      return { layout: computeSlotLayout(visible, live, baseSize, stepSize, positions), expiresAt };
+    };
+  }
+
   /**
    * Assigns every active lobby and live match to a stable 1-based slot number and
    * computes the exact list of remaining unoccupied empty room numbers plus the
    * lowest available slot for Quick Host / Host Game.
    */
-  function computeSlotLayout(lobbies, live, baseSize = DEFAULT_BASE_SIZE, stepSize = DEFAULT_STEP_SIZE) {
+  function computeSlotLayout(lobbies, live, baseSize = DEFAULT_BASE_SIZE, stepSize = DEFAULT_STEP_SIZE, positions) {
     const safeBase = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : DEFAULT_BASE_SIZE;
     const safeStep = Number.isInteger(stepSize) && stepSize > 0 ? stepSize : DEFAULT_STEP_SIZE;
     const lobbyList = Array.isArray(lobbies) ? lobbies : [];
     const liveList = Array.isArray(live) ? live : [];
 
     const occupied = new Set();
-    const assignedLobbies = [];
-    const assignedLive = [];
 
     const claimNextFree = () => {
       let n = 1;
@@ -180,46 +222,43 @@
       return n;
     };
 
-    const explicitSlotOf = (item) => {
-      if (!item || typeof item !== 'object') return 0;
-      if (Number.isInteger(item.slot) && item.slot >= 1) return item.slot;
-      if (typeof item.code === 'string') return parseRoomSlot(item.code);
-      return 0;
-    };
+    // Reserve prior display slots before a same-numbered match on another
+    // shard can claim them. Keep wire identities separate from display slots.
+    const reserved = new Map();
+    if (positions) {
+      for (const row of [...liveList, ...lobbyList]) {
+        const key = roomKey(row);
+        const slot = positions.get(key);
+        if (slot && !occupied.has(slot)) {
+          reserved.set(row, slot);
+          occupied.add(slot);
+        }
+      }
+      positions.clear();
+    }
 
     // A cached waiting row may overlap its running match for one poll.
-    const liveSlots = liveList.map((match) => {
-      const s = explicitSlotOf(match);
-      if (s >= 1 && !occupied.has(s)) {
-        occupied.add(s);
-        return s;
-      }
-      return 0;
-    });
+    const liveKeys = new Set(liveList.map(roomKey).filter(Boolean));
+    const filteredLobbyList = lobbyList.filter(room => !liveKeys.has(roomKey(room)));
 
-    const filteredLobbyList = lobbyList.filter((room) => {
-      const s = explicitSlotOf(room);
-      if (!occupied.has(s)) return true;
-      return !liveList.some(match => explicitSlotOf(match) === s && match.shard === room.shard);
-    });
+    const claimExplicit = (row) => {
+      if (reserved.has(row)) return reserved.get(row);
+      const slot = explicitSlotOf(row);
+      if (!slot || occupied.has(slot)) return 0;
+      occupied.add(slot);
+      return slot;
+    };
+    const liveSlots = liveList.map(claimExplicit);
+    const lobbySlots = filteredLobbyList.map(claimExplicit);
 
-    const lobbySlots = filteredLobbyList.map((room) => {
-      const s = explicitSlotOf(room);
-      if (s >= 1 && !occupied.has(s)) {
-        occupied.add(s);
-        return s;
-      }
-      return 0;
-    });
-
-    for (let i = 0; i < filteredLobbyList.length; i++) {
-      const slot = lobbySlots[i] || claimNextFree();
-      assignedLobbies.push({ ...filteredLobbyList[i], slot });
-    }
-    for (let i = 0; i < liveList.length; i++) {
-      const slot = liveSlots[i] || claimNextFree();
-      assignedLive.push({ ...liveList[i], slot });
-    }
+    const assign = (row, preferred) => {
+      const slot = preferred || claimNextFree();
+      const key = roomKey(row);
+      if (positions && key) positions.set(key, slot);
+      return { ...row, slot };
+    };
+    const assignedLobbies = filteredLobbyList.map((room, i) => assign(room, lobbySlots[i]));
+    const assignedLive = liveList.map((match, i) => assign(match, liveSlots[i]));
 
     assignedLobbies.sort((a, b) => a.slot - b.slot);
     assignedLive.sort((a, b) => a.slot - b.slot);
@@ -282,5 +321,6 @@
     roomCodeForSlot,
     describeLiveMatchSpectate,
     computeSlotLayout,
+    createLobbyHandoff,
   };
 });
