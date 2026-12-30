@@ -1198,21 +1198,23 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(previous > Application::potg_focus(play, 440).x + 60.0);
     } TEST_END();
 
-    TEST_CASE("POTG uses a fixed 2.8x close-up and centers the clear view even with a viewport inset") {
+    TEST_CASE("POTG uses a fixed 2.2x close-up and centers the clear view even with a viewport inset") {
         ViewportCamera view;
         view.set_view({0, 20, 960, 520});
         view.zoom = zoom::series(-2);
         const auto banner_bottom = ui_3d::compute_potg_overlay_layout(960, 540).banner.bottom();
         const auto shot = Application::potg_camera(view, {960, 960}, banner_bottom, 60, 60);
-        ASSERT_EQ(shot.zoom, 2.8f);
+        ASSERT_EQ(shot.zoom, Application::kPotgZoom);
+        ASSERT_NEAR(shot.zoom, 2.2f, 1e-4f);
+        ASSERT_TRUE(shot.visible_w() > 400);  // wider framing than old 2.8x (343 px) keeps clusters in frame
         ASSERT_EQ(shot.viewport_h, view.viewport_h);
         ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
         ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(view.viewport_h + banner_bottom - view.view_y) / 2) <= 1);
         view.zoom = 1.5f;
         view.overscroll_px = 6 * 32;  // Live 3D camera allows a meadow beyond the map.
         const auto edge = Application::potg_camera(view, {1904, 1904}, banner_bottom, 60, 60);
-        ASSERT_EQ(edge.zoom, 2.8f);
-        ASSERT_TRUE(static_cast<double>(edge.x) + edge.visible_w() <= 1920);
+        ASSERT_EQ(edge.zoom, Application::kPotgZoom);
+        ASSERT_TRUE(static_cast<double>(edge.x) + zoom::visible_exact(edge.viewport_w, edge.zoom) <= 1920.0 + 1e-3);
         ASSERT_TRUE(edge.view_y + (1904.0 - edge.y) * edge.zoom < view.view_y + view.viewport_h);
         const auto corner = Application::potg_camera(view, {16, 16}, banner_bottom, 60, 60);
         ASSERT_EQ(corner.x, 0.0f);
@@ -1388,16 +1390,62 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(live_pt.x > 420.0 && live_pt.x < 510.0);
         ASSERT_TRUE(live_pt.y > 370.0 && live_pt.y < 410.0);
 
-        // Smooth camera tracking moves monotonically toward target with bounded pan speed & scales smoothly up to 8x+ bridges
-        AutoCamera::Point cam{336.0, 336.0};
-        const AutoCamera::Point target{656.0, 336.0};
-        const AutoCamera::Point step_1x = Application::potg_smooth_focus(cam, target, 1.0f / 60.0f, 1.0f);
-        const AutoCamera::Point step_ff = Application::potg_smooth_focus(cam, target, 1.0f / 60.0f, 3.5f);
-        const AutoCamera::Point step_fast = Application::potg_smooth_focus(cam, target, 1.0f / 60.0f, 8.0f);
-        ASSERT_TRUE(step_1x.x > cam.x && step_1x.x < target.x);
-        ASSERT_TRUE(step_ff.x > step_1x.x && step_ff.x < target.x);
-        ASSERT_TRUE(step_fast.x > step_ff.x && step_fast.x < target.x);
-        ASSERT_TRUE((step_1x.x - cam.x) <= 7.0);
+        // During fast-forward (> 1.5x), potg_live_focus leans closer to the smooth beat trajectory so
+        // transient ant action switches do not pull the camera off-line.
+        const auto anchor_1080 = Application::potg_focus(play, 1080.0);
+        const auto live_pt_ff = Application::potg_live_focus(play, world, 1080.0, 6.0f);
+        ASSERT_TRUE(std::hypot(live_pt_ff.x - anchor_1080.x, live_pt_ff.y - anchor_1080.y) <
+                    std::hypot(live_pt.x - anchor_1080.x, live_pt.y - anchor_1080.y) * 0.5);
+
+        // Issue #782 camera stabilization: spatial deadzone holds still on small shifts (<= 36 px at 1x,
+        // <= 80 px at >= 6x), and fast-forward applies heavier velocity-clamped damping so sped-up time
+        // never multiplies camera jitter.
+        const AutoCamera::Point cam{336.0, 336.0};
+        const AutoCamera::Point small_shift{366.0, 344.0};  // ~31 px (< 36 px slow-mo deadzone)
+        const AutoCamera::Point med_shift{406.0, 356.0};    // ~72.8 px (< 80 px fast-forward deadzone, > 36 px 1x)
+        const AutoCamera::Point hold_1x = Application::potg_smooth_focus(cam, small_shift, 1.0f / 60.0f, 1.0f);
+        ASSERT_EQ(hold_1x.x, cam.x);
+        ASSERT_EQ(hold_1x.y, cam.y);
+        const AutoCamera::Point hold_ff = Application::potg_smooth_focus(cam, med_shift, 1.0f / 60.0f, 6.0f);
+        ASSERT_EQ(hold_ff.x, cam.x);
+        ASSERT_EQ(hold_ff.y, cam.y);
+        const AutoCamera::Point move_1x = Application::potg_smooth_focus(cam, med_shift, 1.0f / 60.0f, 1.0f);
+        ASSERT_TRUE(move_1x.x > cam.x && move_1x.x < med_shift.x);
+
+        // On a large 10-tile relocation, fast-forward damps heavier than 1x and obeys tight velocity clamp
+        const AutoCamera::Point far_target{656.0, 336.0};
+        const AutoCamera::Point step_1x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 1.0f);
+        const AutoCamera::Point step_35x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 3.5f);
+        const AutoCamera::Point step_8x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 8.0f);
+        const AutoCamera::Point step_12x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 12.0f);
+        ASSERT_TRUE(step_1x.x > cam.x && step_1x.x < far_target.x);
+        ASSERT_TRUE(step_35x.x > cam.x && step_35x.x <= step_1x.x);
+        ASSERT_TRUE(step_8x.x > cam.x && step_8x.x <= step_35x.x);
+        ASSERT_NEAR(step_12x.x, step_8x.x, 1e-6);
+        ASSERT_TRUE((step_1x.x - cam.x) <= 4.05);
+        ASSERT_TRUE((step_8x.x - cam.x) <= 3.05);
+
+        // Rapid +-100 px back-and-forth ant oscillation at 8x fast-forward stays virtually rock-steady
+        AutoCamera::Point jitter_cam = cam;
+        double max_excursion = 0.0;
+        double max_frame_step = 0.0;
+        for (int f = 0; f < 120; ++f) {
+            const double sign = ((f / 2) % 2 == 0) ? 1.0 : -1.0;
+            const AutoCamera::Point osc{cam.x + sign * 100.0, cam.y + sign * 20.0};
+            const AutoCamera::Point next_cam = Application::potg_smooth_focus(jitter_cam, osc, 1.0f / 60.0f, 8.0f);
+            max_frame_step = std::max(max_frame_step, std::hypot(next_cam.x - jitter_cam.x, next_cam.y - jitter_cam.y));
+            jitter_cam = next_cam;
+            max_excursion = std::max(max_excursion, std::hypot(jitter_cam.x - cam.x, jitter_cam.y - cam.y));
+        }
+        ASSERT_TRUE(max_frame_step < 1.0);
+        ASSERT_TRUE(max_excursion < 3.0);
+
+        // Genuine 10-tile battlefront relocation over a 2.5s fast-forward bridge glides smoothly to frame target
+        AutoCamera::Point bridge_cam = cam;
+        for (int f = 0; f < 150; ++f) {
+            bridge_cam = Application::potg_smooth_focus(bridge_cam, far_target, 1.0f / 60.0f, 8.0f);
+        }
+        ASSERT_TRUE(bridge_cam.x > cam.x + 210.0 && bridge_cam.x < far_target.x);
     } TEST_END();
 
     TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {

@@ -150,7 +150,7 @@ void Application::render_frame() {
             const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
             const AutoCamera::Point focus = potg_cam_focus_valid_
                 ? potg_cam_focus_
-                : potg_live_focus(watched_report_.play, world, turn);
+                : potg_live_focus(watched_report_.play, world, turn, potg_overlay_.playback_speed);
             const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h, false).banner;
             renderer_->camera() = potg_camera(saved_camera, focus, banner.bottom(),
                                               current_level_.width(), current_level_.height(), !renderer_->world_target_failed());
