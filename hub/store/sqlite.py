@@ -1869,6 +1869,8 @@ class Store(StoreBase):
         if self.has_challenges():
             if not any(row[1] == "match_format" for row in self.db.execute("PRAGMA table_info(challenge_matches)")):
                 self.db.execute("ALTER TABLE challenge_matches ADD COLUMN match_format VARCHAR(3) NOT NULL DEFAULT '1v1'")
+            if not any(row[1] == "splits_json" for row in self.db.execute("PRAGMA table_info(challenge_players)")):
+                self.db.execute("ALTER TABLE challenge_players ADD COLUMN splits_json VARCHAR(2048) NOT NULL DEFAULT '{}'")
             return
         self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_names (
             name VARCHAR(64) NOT NULL,
@@ -1882,6 +1884,7 @@ class Store(StoreBase):
             wins INTEGER NOT NULL,
             losses INTEGER NOT NULL,
             streak INTEGER NOT NULL,
+            splits_json VARCHAR(2048) NOT NULL DEFAULT '{}',
             PRIMARY KEY (account))""")
         self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_matches (
             match_id VARCHAR(128) NOT NULL,

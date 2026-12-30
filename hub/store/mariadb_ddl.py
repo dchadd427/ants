@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS `discord_links` (
     ),
     TableSpec(
         name="challenge_players",
-        columns=('account', 'name', 'bot_challenge_rating', 'wins', 'losses', 'streak'),
+        columns=('account', 'name', 'bot_challenge_rating', 'wins', 'losses', 'streak', 'splits_json'),
         primary_key=("account",),
         lazy=True,
         int_columns=('bot_challenge_rating', 'wins', 'losses', 'streak'),
@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS `discord_links` (
     `wins` INT NOT NULL,
     `losses` INT NOT NULL,
     `streak` INT NOT NULL,
+    `splits_json` VARCHAR(2048) NOT NULL DEFAULT '{}',
     PRIMARY KEY (`account`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),

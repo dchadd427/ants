@@ -1,6 +1,7 @@
 """Consume referee results only. No client-facing result submission."""
 import asyncio
 import contextlib
+import json
 import logging
 import sqlite3
 
@@ -10,6 +11,12 @@ from .store.mariadb_conn import map_db_errors
 
 PATH = "/hub/bot-challenge/leaderboard"
 OPPONENTS = {"1v1": 1200, "2v2": 1200, "1v2": 1350}
+MAPS = ("TREASURE.LVL", "ISLANDS.LVL")
+VALID_BRACKETS = frozenset(
+    [f"{fmt}|all" for fmt in OPPONENTS]
+    + [f"all|{m}" for m in MAPS]
+    + [f"{fmt}|{m}" for fmt in OPPONENTS for m in MAPS]
+)
 
 
 @contextlib.contextmanager
@@ -74,18 +81,52 @@ def record(store, match):
               "VALUES (?, ?, ?, ?, ?, ?, ?)", match["id"], match["bot_tier"], match["map"], match["mode"],
               int(won), match["ended"], fmt)
         for account, name in sorted(players.items()):
-            update_rating(query, account, name, won, OPPONENTS[fmt])
+            update_rating(query, account, name, won, OPPONENTS[fmt], fmt, match["map"])
         return True
 
 
-def update_rating(query, account, name, won, opponent):
-    rating, wins, losses, streak = query(
-        "SELECT bot_challenge_rating, wins, losses, streak FROM challenge_players WHERE account = ? FOR UPDATE",
-        account).fetchone() or (1200, 0, 0, 0)
+def _apply_elo(rating, wins, losses, streak, won, opponent):
     expected = 1 / (1 + 10 ** ((opponent - rating) / 400))
     rating = round(rating + 24 * (int(won) - expected))
-    query("REPLACE INTO challenge_players (account, name, bot_challenge_rating, wins, losses, streak) VALUES (?, ?, ?, ?, ?, ?)",
-          account, name, rating, wins + int(won), losses + int(not won), streak + 1 if won else 0)
+    return rating, wins + int(won), losses + int(not won), streak + 1 if won else 0
+
+
+def _parse_splits(raw):
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def update_rating(query, account, name, won, opponent, fmt=None, map_name=None):
+    row = query(
+        "SELECT bot_challenge_rating, wins, losses, streak, splits_json FROM challenge_players WHERE account = ? FOR UPDATE",
+        account).fetchone()
+    rating, wins, losses, streak, raw_splits = row if row else (1200, 0, 0, 0, "{}")
+    rating, wins, losses, streak = _apply_elo(rating, wins, losses, streak, won, opponent)
+    splits = _parse_splits(raw_splits)
+    keys = []
+    if fmt in OPPONENTS:
+        keys.append(f"{fmt}|all")
+    if map_name in MAPS:
+        keys.append(f"all|{map_name}")
+    if fmt in OPPONENTS and map_name in MAPS:
+        keys.append(f"{fmt}|{map_name}")
+    for key in keys:
+        cur = splits.get(key)
+        if isinstance(cur, list) and len(cur) == 4 and all(isinstance(v, int) for v in cur):
+            sr, sw, sl, ss = cur
+        else:
+            sr, sw, sl, ss = 1200, 0, 0, 0
+        splits[key] = list(_apply_elo(sr, sw, sl, ss, won, opponent))
+    encoded = json.dumps(splits, separators=(",", ":"), sort_keys=True) if splits else "{}"
+    query(
+        "REPLACE INTO challenge_players (account, name, bot_challenge_rating, wins, losses, streak, splits_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        account, name, rating, wins, losses, streak, encoded)
 
 
 @map_db_errors
@@ -100,7 +141,29 @@ def leaderboard(store):
                        "ORDER BY bot_tier, map_name, mode, match_format").fetchall()
         bots = [dict(bot_tier=t, map=m, mode=mode, format=fmt, wins=n-int(w), losses=int(w),
                      win_rate=round(100 * (n-int(w)) / n, 1)) for t, m, mode, fmt, n, w in groups]
-        return dict(players=players, bots=bots)
+        buckets = {}
+        for account, name, raw_splits in query(
+                "SELECT account, name, splits_json FROM challenge_players WHERE splits_json != '{}'").fetchall():
+            for key, stats in _parse_splits(raw_splits).items():
+                if key not in VALID_BRACKETS:
+                    continue
+                if not (isinstance(stats, list) and len(stats) == 4 and all(isinstance(v, int) for v in stats)):
+                    continue
+                r, w, l, s = stats
+                if w + l <= 0:
+                    continue
+                buckets.setdefault(key, []).append((r, w, name, account, l, s))
+        brackets = {}
+        for key in sorted(buckets):
+            rows = sorted(buckets[key], key=lambda item: (-item[0], -item[1], item[2], item[3]))[:50]
+            brackets[key] = [
+                dict(name=name, bot_challenge_rating=r, wins=w, losses=l, streak=s)
+                for r, w, name, _account, l, s in rows
+            ]
+        result = dict(players=players, bots=bots)
+        if brackets:
+            result["brackets"] = brackets
+        return result
 
 
 async def serve(hub, request):

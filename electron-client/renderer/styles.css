@@ -924,21 +924,358 @@ button.ping-bars:focus-visible {
 }
 
 /* ==================== VIEW 1: MAIN HUB LOBBIES (LIST & COMPACT TILES) ==================== */
-.challenge-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 8px; }
-#challengeOptions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#challengeOptions button { background: #192d29; border: 1px solid #527269; color: #ecf5ea; }
-#challengeOptions button:hover { border-color: #ffda82; }
-#challengeOptions button[aria-pressed="true"] { color: #13211b; background: #ffda82; }
-#challengeHint { color: #bce9ce; font-size: 13px; }
-#slayers { position: fixed; inset: 0; margin: auto; width: min(560px, 92vw); max-height: 80vh; overflow-y: auto; padding: 22px; color: #f7eed7; background: #172421; border: 1px solid #be9b58; border-radius: 16px; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6); }
+/* Rated Bot Challenge */
+.challenge-actions, #challengeOptions, #slayers {
+  --challenge-gold: color-mix(in srgb, var(--gold) 42%, #ffca66);
+  --challenge-edge: color-mix(in srgb, var(--border-gold) 48%, #eeb95961);
+  --challenge-cedar: color-mix(in srgb, var(--clay) 35%, #c45b25);
+  --challenge-tint: color-mix(in srgb, var(--challenge-gold) 10%, transparent);
+  --challenge-sheen:
+    radial-gradient(ellipse 340px 150px at 3% 0%, color-mix(in srgb, var(--challenge-cedar) 22%, transparent), transparent),
+    linear-gradient(112deg, var(--challenge-tint), transparent 68%, var(--challenge-tint)), var(--card-surface);
+  --challenge-green: color-mix(in srgb, var(--emerald) 20%, #14844f);
+  --challenge-win: color-mix(in srgb, var(--challenge-green) 15%, #8bf6bd);
+  --challenge-loss: color-mix(in srgb, var(--challenge-cedar) 18%, #ffaba9);
+  --challenge-ember: color-mix(in srgb, var(--challenge-cedar) 14%, #ffb65b);
+  --challenge-muted: color-mix(in srgb, var(--text-muted) 50%, var(--text));
+  --challenge-shadow: rgb(0 0 0 / 56%);
+  --challenge-backdrop: rgb(3 6 10 / 72%);
+  --challenge-white: #fff;
+}
+.challenge-actions, #challengeOptions {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 9px 12px; border-radius: 11px; border: 1px solid var(--challenge-edge);
+  background: var(--challenge-sheen); box-shadow: inset 0 1px var(--challenge-tint);
+}
+.challenge-intro, .challenge-buttons, #slayerActions, .slayer-match-actions {
+  display: flex; align-items: center; gap: 8px;
+}
+.challenge-intro { flex: 1 1 310px; min-width: 0; gap: 11px; }
+.challenge-intro h2 { color: var(--challenge-gold); font-size: 14px; letter-spacing: 0.01em; }
+.challenge-intro p, .slayer-header p {
+  color: var(--text-dim); font-size: 11px; line-height: 1.45; margin-top: 2px; text-wrap: pretty;
+}
+.challenge-crest {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+  border: 1px solid var(--challenge-edge); border-radius: 10px; color: var(--challenge-gold);
+  background: linear-gradient(145deg, var(--challenge-tint), transparent), var(--card-surface);
+  box-shadow: inset 0 0 12px var(--challenge-tint);
+}
+.challenge-crest svg { width: 72%; height: 72%; }
+.challenge-buttons, #slayerActions, #challengeHint { margin-inline-start: auto; }
+.challenge-actions .btn-sm, #slayers .btn-sm {
+  height: 32px; padding-inline: 12px; border-radius: 7px;
+  font-size: 12px; text-transform: none; letter-spacing: 0.01em;
+}
+:is(.challenge-actions, #slayers) .btn-emerald {
+  background: linear-gradient(color-mix(in srgb, var(--challenge-green) 90%, var(--emerald-hi)),
+    color-mix(in srgb, var(--challenge-green) 78%, #052a1d));
+  color: var(--challenge-white); border-color: color-mix(in srgb, var(--challenge-green), var(--challenge-win));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--challenge-green) 18%, transparent);
+}
+:is(.challenge-actions, #slayers) .btn-gold-outline {
+  color: var(--challenge-gold); border-color: var(--challenge-edge); background: var(--challenge-tint);
+}
+:is(.challenge-actions, #challengeOptions, #slayers) button:focus-visible {
+  outline: 2px solid var(--challenge-gold); outline-offset: 2px;
+}
+.challenge-segments {
+  display: flex; align-items: stretch; gap: 2px; padding: 3px; max-width: 100%;
+  background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 9px;
+}
+.challenge-segments button {
+  flex: auto; min-height: 27px; padding: 3px 10px; border-radius: 6px;
+  color: var(--text-dim); font-size: 11px; font-weight: 700;
+  border: 1px solid transparent; transition: background 120ms, color 120ms;
+}
+.challenge-segments button:hover:not(:disabled) { color: var(--text); background: var(--glass-hover); }
+.challenge-segments button[aria-pressed="true"] {
+  background: var(--challenge-tint); border-color: var(--challenge-edge);
+  color: var(--challenge-gold); box-shadow: inset 0 1px var(--challenge-tint);
+}
+.challenge-maps, .challenge-maps button { border-radius: 999px; }
+.challenge-maps button { font-size: 10px; letter-spacing: 0.035em; }
+#challengeOptions { padding: 7px 10px; }
+#challengeHint {
+  display: inline-flex; gap: 7px; align-items: center; padding: 6px 10px; border-radius: 999px;
+  background: var(--challenge-tint); color: var(--challenge-gold); font-size: 11px; font-weight: 700;
+}
+#challengeHint::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+#challengeHint.is-ready {
+  color: var(--challenge-win); background: color-mix(in srgb, var(--challenge-green) 16%, transparent);
+}
+
+/* The header and filter controls stay outside the one scrolling region. */
+#slayers[open] {
+  position: fixed; inset: 0; margin: auto; padding: 0;
+  width: min(880px, 94vw); max-width: none; height: 88dvh; max-height: min(88dvh, 840px);
+  display: flex; flex-direction: column; overflow: hidden;
+  color: var(--text); background: var(--modal-bg); border: 1px solid var(--challenge-edge);
+  border-radius: 17px; box-shadow: 0 28px 90px var(--challenge-shadow);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
 #slayers:modal { overscroll-behavior: contain; }
-#slayers::backdrop { background: rgb(0 0 0 / 66%); backdrop-filter: blur(6px); overflow: hidden; overscroll-behavior: contain; }
-#slayers form { float: right; }
-#slayers h2, #slayers h3 { color: #ffda82; margin: 0 0 12px; }
-#slayers h3 { margin-top: 22px; }
-#slayers p { line-height: 1.5; color: #ccdbd3; }
-.slayer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding: 10px 0; border-top: 1px solid #405048; font-variant-numeric: tabular-nums; }
-.slayer-row strong { color: #93edbd; }
+#slayers::backdrop {
+  background: var(--challenge-backdrop); backdrop-filter: blur(8px);
+  overflow: hidden; overscroll-behavior: contain;
+}
+.slayer-header {
+  display: grid; flex: none; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0 10px; padding: 16px 20px; background: var(--challenge-sheen);
+  border-bottom: 1px solid var(--challenge-edge);
+}
+.slayer-header .challenge-crest { grid-row: 1 / 3; width: 46px; height: 46px; border-radius: 13px; margin-right: 3px; }
+#slayerTitle { grid-area: 1 / 2; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: var(--challenge-gold); }
+.slayer-header p { grid-row: 2; grid-column: 2; font-size: 12px; }
+#btnRefreshSlayers, .slayer-header form { grid-row: 1 / 3; }
+#slayers .modal-close { font-size: 23px; border-color: var(--border-strong); }
+.slayer-filters {
+  display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 11px 20px; background: var(--modal-nav-bg); border-bottom: 1px solid var(--border-strong);
+}
+#slayerActions { flex-wrap: wrap; justify-content: flex-end; }
+#slayerResults {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 16px 20px 20px; scrollbar-gutter: stable; outline-offset: -3px;
+}
+#slayerResults > * + * { margin-top: 18px; }
+.slayer-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 10px; }
+.slayer-heading h3 { font-size: 15px; letter-spacing: -0.01em; }
+.slayer-heading > :last-child:not(h3) { margin-inline-start: auto; }
+.slayer-chip, .slayer-clan, .slayer-you, .slayer-outcome, .slayer-score, .slayer-streak, .slayer-percent {
+  display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: 11px; line-height: 1.25;
+  padding: 4px 8px; background: var(--glass-card); border-radius: 999px; border: 1px solid var(--border);
+  color: var(--text-dim); white-space: nowrap;
+}
+.slayer-heading .slayer-chip:first-of-type, .slayer-self, .slayer-you, .slayer-rating {
+  color: var(--challenge-gold); border-color: var(--challenge-edge); background: var(--challenge-tint);
+}
+.slayer-notice, .slayer-loading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 13px 15px;
+  background: var(--challenge-sheen); border: 1px solid var(--challenge-edge); border-radius: 11px;
+}
+.slayer-copy { flex: 1 1 240px; line-height: 1.45; }
+.slayer-copy strong { color: var(--challenge-gold); font-size: 13px; }
+.slayer-copy p, .slayer-fallback { color: var(--text-dim); margin-top: 3px; }
+.slayer-loading { min-height: 120px; color: var(--challenge-gold); justify-content: center; }
+.slayer-loading::before {
+  content: ""; width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--challenge-edge);
+  border-top-color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .slayer-loading::before { animation: slayer-spin 0.85s linear infinite; }
+}
+@keyframes slayer-spin { to { transform: rotate(360deg); } }
+
+.slayer-bots {
+  background: linear-gradient(145deg, var(--challenge-tint), transparent 55%), var(--card-surface);
+  padding: 14px 15px 9px; border: 1px solid var(--challenge-edge); border-radius: 12px;
+}
+.slayer-metrics { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1.15fr; gap: 7px; margin-bottom: 8px; }
+.slayer-metric {
+  display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  padding: 10px 12px; gap: 6px; background: var(--glass-card); border-radius: 8px; border: 1px solid var(--border);
+}
+.slayer-metric > span:first-child, .slayer-columns {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.055em; text-transform: uppercase; color: var(--challenge-muted);
+}
+.slayer-metric strong, .slayer-metric .slayer-percent { font-size: 19px; line-height: 1.15; }
+.slayer-breakdown {
+  display: grid; align-items: center; gap: 9px;
+  grid-template-columns: 46px minmax(80px, 1fr) 1fr 1fr 1.4fr;
+  border-top: 1px solid var(--border); padding: 6px 0;
+}
+.slayer-breakdown .slayer-chip { justify-self: start; font-size: 10px; padding: 3px 7px; }
+.slayer-bot-record { color: var(--text-dim); justify-self: end; margin-right: 8px; }
+#slayers .badge.mode {
+  justify-content: center; padding: 3px 7px; text-transform: none; font-size: 11px;
+  border-color: var(--challenge-edge); background: var(--challenge-tint); color: var(--challenge-gold);
+}
+.slayer-rate { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--challenge-gold); }
+.slayer-win, .slayer-rate.rate-win { color: var(--challenge-win); }
+.slayer-loss, .slayer-rate.rate-loss { color: var(--challenge-loss); }
+.slayer-rate.rate-bot { color: var(--challenge-ember); }
+.slayer-rate.rate-empty { color: var(--challenge-muted); }
+.slayer-bar {
+  --track: var(--border-strong);
+  --fill: currentColor;
+  appearance: none; display: block; height: 5px; border-radius: 99px; border: 0; flex: 1;
+  min-width: 0; width: 0; overflow: hidden; background: var(--track); color: inherit;
+}
+.rate-bot .slayer-bar {
+  --track: color-mix(in srgb, var(--challenge-green) 75%, var(--challenge-win));
+  --fill: linear-gradient(90deg, var(--challenge-cedar), var(--challenge-ember));
+}
+.slayer-bar::-webkit-progress-bar { background: transparent; }
+.slayer-bar::-webkit-progress-value { background: var(--fill); }
+.slayer-bar::-moz-progress-bar { background: var(--fill); }
+.slayer-percent { color: inherit; min-width: 46px; justify-content: center; padding: 3px 5px; background: color-mix(in srgb, currentColor 9%, transparent); }
+.slayer-metric .slayer-rate { flex-direction: row-reverse; gap: 10px; }
+.slayer-metric .slayer-percent { padding: 0; background: none; border: none; min-width: 0; }
+.slayer-metric .slayer-bar { height: 7px; }
+
+.slayer-columns, .slayer-row {
+  display: grid; align-items: center; grid-template-columns: 46px minmax(0, 1fr) 90px 102px 116px 66px;
+  column-gap: 10px; padding: 8px 10px; border: 1px solid transparent; text-align: center;
+}
+.slayer-columns { padding-block: 2px 6px; }
+.slayer-columns span:nth-child(2) { text-align: left; }
+.slayer-row, .slayer-match {
+  background: var(--card-surface); border: 1px solid var(--border); border-radius: 10px;
+}
+.slayer-row + .slayer-row { margin-top: 5px; }
+.slayer-row.is-current-user {
+  border-color: var(--challenge-gold);
+  background: linear-gradient(100deg, var(--challenge-tint), transparent), var(--card-surface);
+  box-shadow: inset 3px 0 var(--challenge-gold);
+}
+.slayer-rank, .slayer-emblem {
+  display: grid; place-items: center; justify-self: center; width: 32px; height: 32px;
+  font-weight: 800; border-radius: 50%; border: 1px solid var(--border-strong);
+  color: var(--text-dim); background: var(--glass-card);
+}
+.slayer-rank.rank-neutral { border-radius: 8px; font-size: 11px; }
+.slayer-rank.rank-gold { --metal: #fac65b; }
+.slayer-rank.rank-silver { --metal: #c0cede; }
+.slayer-rank.rank-bronze { --metal: #df9769; }
+.slayer-rank:not(.rank-neutral) {
+  --patina: color-mix(in srgb, var(--metal) 64%, #271507);
+  color: #28190c; border-color: var(--metal);
+  background: repeating-linear-gradient(160deg, transparent 0 2px, #ffffff1a 2px 3px),
+    linear-gradient(135deg, var(--metal), color-mix(in srgb, var(--metal), #fff) 33%, var(--metal) 60%, var(--patina));
+  box-shadow: inset 0 0 0 2px var(--patina), inset 0 0 0 3px var(--metal), 0 1px 7px color-mix(in srgb, var(--metal) 18%, transparent);
+}
+.slayer-player { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.slayer-emblem {
+  flex: none; width: 28px; height: 28px; font-size: 10px; color: var(--text);
+  background: linear-gradient(135deg, var(--border-strong), transparent), var(--bg-elev);
+}
+.slayer-name, .slayer-clan, .slayer-score span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slayer-clan, .slayer-you { font-size: 10px; padding: 3px 5px; border-radius: 5px; }
+.slayer-clan { display: block; flex: none; max-width: 35%; }
+.slayer-you { flex: none; font-size: 9px; }
+.slayer-rating, .slayer-streak, .slayer-record { justify-self: center; font-weight: 700; white-space: nowrap; }
+.slayer-rating { font-size: 14px; padding: 4px 7px; border: 1px solid var(--challenge-edge); border-radius: 7px; }
+.slayer-rating small { font-size: 9px; letter-spacing: 0.03em; }
+.slayer-record { color: var(--challenge-muted); }
+.slayer-streak { justify-content: center; min-width: 36px; }
+.slayer-streak.is-hot, .slayer-outcome.bot {
+  color: var(--challenge-ember); border-color: color-mix(in srgb, currentColor 34%, transparent);
+  background: color-mix(in srgb, var(--challenge-cedar) 16%, transparent);
+}
+.slayer-streak.is-hot { box-shadow: 0 0 11px color-mix(in srgb, var(--challenge-cedar) 20%, transparent); }
+.slayer-streak svg, .slayer-match-actions svg { width: 14px; height: 14px; }
+.slayer-match {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px;
+  margin-top: 7px; padding: 11px 12px;
+}
+.slayer-match-info, .slayer-scores { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.slayer-match-actions { grid-column: 2; grid-row: 1 / 3; }
+.slayer-time { color: var(--challenge-muted); font-size: 11px; }
+.slayer-score { max-width: 100%; padding: 3px 7px; border-radius: 5px; font-weight: 500; }
+.slayer-score strong { color: var(--text); }
+.slayer-score .slayer-win { color: var(--challenge-win); }
+.slayer-outcome.human {
+  color: var(--challenge-win); border-color: var(--border-emerald);
+  background: color-mix(in srgb, var(--challenge-green) 15%, transparent);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.challenge-actions, #challengeOptions, #slayers) {
+  --challenge-gold: color-mix(in srgb, var(--lt-accent-text) 30%, #824410);
+  --challenge-edge: color-mix(in srgb, var(--border-gold) 40%, #99531269);
+  --challenge-win: color-mix(in srgb, var(--lt-emerald-text) 50%, #07562d);
+  --challenge-loss: #a13931;
+  --challenge-ember: #983909;
+  --challenge-muted: var(--text-dim);
+  --challenge-shadow: var(--lt-shadow-lg);
+  --challenge-backdrop: var(--lt-modal-backdrop);
+}
+@media (min-width: 769px) and (max-width: 850px) {
+  .slayer-filters { gap: 8px; padding-inline: 14px; }
+  .slayer-filters .challenge-segments button { padding-inline: 8px; }
+}
+@media (max-width: 768px) {
+  #slayers[open] { width: 96vw; height: 92dvh; max-height: min(92dvh, 840px); border-radius: 13px; }
+  .slayer-header { padding: 12px; gap: 0 7px; }
+  #slayerTitle { font-size: 17px; }
+  .slayer-header p { font-size: 11px; }
+  .slayer-filters, #slayerResults { padding: 10px 12px; }
+  .slayer-filters { gap: 7px; }
+  .challenge-segments button { padding-inline: 8px; min-height: 32px; }
+  #slayers .btn-sm, .challenge-actions .btn-sm { min-height: 35px; padding-inline: 10px; }
+  .slayer-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .slayer-columns { display: none; }
+  .slayer-row {
+    grid-template-columns: 36px minmax(0, 1fr) minmax(76px, 26%) 77px; gap: 6px 8px;
+    grid-template-areas: "rank player player rating" "rank record rate streak";
+    padding: 9px 10px;
+  }
+  .slayer-rank { grid-area: rank; }
+  .slayer-player { grid-area: player; }
+  .slayer-rating { grid-area: rating; justify-self: end; }
+  .slayer-record { grid-area: record; justify-self: start; }
+  .slayer-row .slayer-rate { grid-area: rate; }
+  .slayer-streak { grid-area: streak; justify-self: end; }
+  .slayer-match { grid-template-columns: minmax(0, 1fr); }
+  .slayer-match-actions { grid-area: auto; }
+  .slayer-match-actions button { flex: auto; }
+  .slayer-match-actions button:first-child { flex-grow: 2; }
+}
+@media (max-width: 540px) {
+  .challenge-actions, #challengeOptions { padding: 9px; gap: 8px; }
+  .challenge-buttons, .challenge-segments { width: 100%; }
+  .challenge-buttons button { flex: auto; }
+  #challengeHint { margin-inline: auto; }
+  .challenge-segments button { padding-inline: 5px; }
+  .slayer-header { padding: 9px 10px; gap: 4px 5px; }
+  .slayer-header .challenge-crest { grid-row: 1; width: 34px; height: 34px; margin: 0; }
+  #slayerTitle { font-size: 15px; text-wrap: balance; }
+  #btnRefreshSlayers, .slayer-header form { grid-row: 1; }
+  #btnRefreshSlayers span { display: none; }
+  .slayer-header p { grid-column: 1 / -1; line-height: 1.4; text-wrap: balance; }
+  .slayer-filters, #slayerResults { padding: 8px 10px; }
+  .slayer-filters { gap: 5px; }
+  #slayerActions { width: 100%; justify-content: space-between; }
+  #slayerActions:empty { display: none; }
+  .slayer-filters:has([data-slayer-action="signin"]) .challenge-maps { width: auto; flex: 1; }
+  #slayerActions:has([data-slayer-action="signin"]) { width: auto; }
+  .slayer-notice { padding: 11px; }
+  .slayer-notice button { flex: auto; }
+  .slayer-bots { padding: 10px 9px 5px; }
+  .slayer-heading { gap: 5px; }
+  .slayer-heading h3 { font-size: 14px; }
+  .slayer-heading > :last-child:not(h3) { margin-inline-start: 0; }
+  .slayer-ranks h3 { width: 100%; }
+  .slayer-metric { padding: 8px; gap: 4px; }
+  .slayer-metric > span:first-child { font-size: 9px; letter-spacing: 0.025em; }
+  .slayer-metric strong, .slayer-metric .slayer-percent { font-size: 16px; }
+  .slayer-breakdown { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 5px 7px; }
+  .slayer-bot-record { grid-column: 1 / 3; justify-self: start; }
+  .slayer-breakdown .slayer-rate { min-width: 100px; }
+  .slayer-row {
+    grid-template-columns: 30px minmax(0, 1fr) minmax(64px, 26%) 64px;
+    gap: 5px 6px; padding: 8px;
+  }
+  .slayer-rank { width: 29px; height: 29px; font-size: 11px; }
+  .slayer-player { font-size: 12px; gap: 4px; }
+  .slayer-emblem { width: 23px; height: 23px; font-size: 9px; }
+  .slayer-clan, .slayer-you { padding: 2px 3px; font-size: 9px; }
+  .slayer-rating { font-size: 12px; padding: 4px 5px; }
+  .slayer-rating small { font-size: 8px; }
+  .slayer-record { font-size: 11px; }
+  .slayer-rate { gap: 4px; }
+  .slayer-percent { min-width: 37px; font-size: 10px; padding-inline: 3px; }
+  .slayer-match { padding: 10px; }
+  .slayer-time { width: 100%; }
+}
+@media (max-height: 500px) {
+  #slayers[open] { height: 92dvh; max-height: 92dvh; }
+  .slayer-header, .slayer-filters { padding-block: 5px; }
+  .slayer-header p { display: none; }
+  .slayer-header .challenge-crest { width: 32px; height: 32px; }
+  .slayer-filters { max-height: 34dvh; overflow-y: auto; }
+}
+
 .hub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .filter-pills { display: flex; gap: 6px; flex-wrap: wrap; }
 .pill {

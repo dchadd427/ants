@@ -103,6 +103,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 if "reply_to" not in {str(r[0]).lower() for r in cur.fetchall()}:
                     cur.execute("ALTER TABLE `lines` ADD COLUMN `reply_to` BIGINT NOT NULL DEFAULT 0")
                     altered = True
+                cur.execute("SHOW COLUMNS FROM `challenge_players`")
+                if "splits_json" not in {str(r[0]).lower() for r in cur.fetchall()}:
+                    cur.execute("ALTER TABLE `challenge_players` ADD COLUMN `splits_json` VARCHAR(2048) NOT NULL DEFAULT '{}'")
+                    altered = True
                 cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
                 existing = {str(r[0]).lower() for r in cur.fetchall()}
                 for col, decl in self._DC_LOG_MIGRATE_COLS:

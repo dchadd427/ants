@@ -278,14 +278,61 @@
           </div>
 
           <div class="challenge-actions">
-            <button id="btnChallenge" class="btn-sm btn-emerald" type="button">Challenge the Bot (Rated)</button>
-            <button id="btnSlayers" class="btn-sm btn-gold-outline" type="button">Bot Challenge Leaderboard</button>
+            <div class="challenge-intro">
+              <span class="challenge-crest" aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+                  <path d="M16 2 28 6v8q0 10-12 16Q4 24 4 14V6Z"/>
+                  <path d="M11 10h10v3a5 5 0 0 1-10 0ZM11 11H8q0 5 4 5m9-5h3q0 5-4 5m-4 2v4m-3 0h6"/>
+                </svg>
+              </span>
+              <div>
+                <h2>Rated Bot Challenge</h2>
+                <p>Hard CommanderBot &middot; 1v1, 2v2 Co-op &amp; 1v2 &middot; Treasure &amp; Islands</p>
+              </div>
+            </div>
+            <div class="challenge-buttons">
+              <button id="btnChallenge" class="btn-sm btn-emerald" type="button">Challenge the Bot</button>
+              <button id="btnSlayers" class="btn-sm btn-gold-outline" type="button" aria-haspopup="dialog" aria-controls="slayers">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M1 7h4v7H1zm5-5h4v12H6zm5 7h4v5h-4z"/>
+                </svg>
+                Leaderboard
+              </button>
+            </div>
           </div>
           <dialog id="slayers" closedby="any" aria-labelledby="slayerTitle">
-            <form method="dialog"><button class="btn-sm btn-gold-outline">Close</button></form>
-            <h2 id="slayerTitle">Bot Challenge Leaderboard</h2>
-            <p>Start at 1200. Only rated bot matches count here. PvP ratings stay separate.</p>
-            <div id="slayerResults" aria-live="polite"></div>
+            <header class="slayer-header">
+              <span class="challenge-crest" aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+                  <path d="M8 5h16v6q0 8-8 10-8-2-8-10ZM8 8H3q0 8 7 8m14-8h5q0 8-7 8m-6 5v4m-5 3 1-3h8l1 3Z"/>
+                  <path fill="currentColor" stroke="none" d="m16 7.5 1.5 3 3.2.5-2.4 2.3.6 3.3-2.9-1.5-2.9 1.5.6-3.3-2.4-2.3 3.2-.5Z"/>
+                </svg>
+              </span>
+              <h2 id="slayerTitle">Bot Challenge Leaderboard</h2>
+              <p>Rated vs Hard CommanderBot &middot; Start at 1200 Elo &middot; Separate from PvP</p>
+              <button id="btnRefreshSlayers" type="button" class="btn-sm btn-ghost" aria-label="Refresh standings" title="Refresh standings">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M3 14l3 4a8.5 8.5 0 0 0 14-3"/>
+                </svg>
+                <span>Refresh</span>
+              </button>
+              <form method="dialog"><button class="modal-close" aria-label="Close leaderboard">&times;</button></form>
+            </header>
+            <div class="slayer-filters">
+              <div class="challenge-segments" role="group" aria-label="Format">
+                <button type="button" data-slayer-format="all" aria-pressed="true">Overall</button>
+                <button type="button" data-slayer-format="1v1" aria-pressed="false">1v1</button>
+                <button type="button" data-slayer-format="2v2" aria-pressed="false">2v2 Co-op</button>
+                <button type="button" data-slayer-format="1v2" aria-pressed="false">1v2</button>
+              </div>
+              <div class="challenge-segments challenge-maps" role="group" aria-label="Map">
+                <button type="button" data-slayer-map="all" aria-pressed="true">All Maps</button>
+                <button type="button" data-slayer-map="TREASURE.LVL" aria-pressed="false">TREASURE</button>
+                <button type="button" data-slayer-map="ISLANDS.LVL" aria-pressed="false">ISLANDS</button>
+              </div>
+              <div id="slayerActions"></div>
+            </div>
+            <div id="slayerResults" aria-live="polite" tabindex="0"></div>
           </dialog>
           <section id="allRoomsSection">
             <div class="section-head">
@@ -369,11 +416,15 @@
           </div>
 
           <div id="challengeOptions" class="hidden" role="group" aria-label="Rated Bot Challenge">
-            <button class="btn-sm" type="button" data-format="1v1">1v1</button>
-            <button class="btn-sm" type="button" data-format="2v2">2v2 Co-op</button>
-            <button class="btn-sm" type="button" data-format="1v2">1v2 (Solo vs 2 Bots)</button>
-            <button class="btn-sm" type="button" data-map="TREASURE.LVL">TREASURE</button>
-            <button class="btn-sm" type="button" data-map="ISLANDS.LVL">ISLANDS</button>
+            <div class="challenge-segments" role="group" aria-label="Format">
+              <button type="button" data-format="1v1">1v1</button>
+              <button type="button" data-format="2v2">2v2 Co-op</button>
+              <button type="button" data-format="1v2">1v2 (Solo vs 2 Bots)</button>
+            </div>
+            <div class="challenge-segments challenge-maps" role="group" aria-label="Map">
+              <button type="button" data-map="TREASURE.LVL">TREASURE</button>
+              <button type="button" data-map="ISLANDS.LVL">ISLANDS</button>
+            </div>
             <span id="challengeHint" aria-live="polite"></span>
           </div>
           <div class="split-2 lobby-grid">

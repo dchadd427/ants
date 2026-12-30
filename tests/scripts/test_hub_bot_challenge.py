@@ -63,6 +63,33 @@ class Challenges(unittest.TestCase):
         self.assertEqual(board["players"][0]["bot_challenge_rating"], 1200)
         self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]],
                          [("1v1", 1, 0), ("1v2", 1, 1), ("2v2", 1, 1)])
+        brackets = board["brackets"]
+        self.assertEqual([p["name"] for p in brackets["2v2|all"]], ["Alice", "Bob"])
+        self.assertEqual(brackets["2v2|all"][0], dict(name="Alice", bot_challenge_rating=1200, wins=1, losses=1, streak=0))
+        self.assertEqual(brackets["1v2|all"], [dict(name="Alice", bot_challenge_rating=1209, wins=1, losses=1, streak=0)])
+        self.assertEqual(brackets["1v1|ISLANDS.LVL"], [dict(name="Alice", bot_challenge_rating=1188, wins=0, losses=1, streak=0)])
+        self.assertEqual(brackets["all|ISLANDS.LVL"][0]["name"], "Bob")
+        self.assertNotIn("all|TREASURE.LVL", brackets)
+
+    def test_previous_players_migrate_splits_column(self):
+        self.store.db.execute("ALTER TABLE challenge_players DROP COLUMN splits_json")
+        self.store.db.execute("INSERT INTO challenge_players VALUES ('legacy', 'LegacyHero', 1248, 4, 1, 2)")
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"][0], dict(name="LegacyHero", bot_challenge_rating=1248, wins=4, losses=1, streak=2))
+        self.assertNotIn("brackets", board)
+        self.assertTrue(challenge.record(self.store, duel()))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["brackets"]["1v1|TREASURE.LVL"],
+                         [dict(name="Alice", bot_challenge_rating=1212, wins=1, losses=0, streak=1)])
+
+    def test_forget_clears_bracket_standings_and_never_leaks_account(self):
+        self.assertTrue(challenge.record(self.store, duel()))
+        board = challenge.leaderboard(self.store)
+        self.assertIn("1v1|all", board["brackets"])
+        self.assertNotIn("private-account", json.dumps(board))
+        self.store.forget("private-account")
+        self.assertEqual(challenge.leaderboard(self.store)["players"], [])
+        self.assertNotIn("brackets", challenge.leaderboard(self.store))
 
     def test_eligibility(self):
         for overrides in [dict(map="SMALL.LVL"), dict(bot_challenge=False), dict(result="draw"), dict(result="cut"),
