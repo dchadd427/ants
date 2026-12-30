@@ -360,7 +360,11 @@ void Application::seed_pointer_from_window_mouse(bool has_mouse_focus, int globa
     int mx = 0;
     int my = 0;
     if (has_mouse_focus) {
-        SDL_GetMouseState(&mx, &my);
+        float mxf = 0.0f;
+        float myf = 0.0f;
+        SDL_GetMouseState(&mxf, &myf);
+        mx = static_cast<int>(mxf);
+        my = static_cast<int>(myf);
     } else {
         mx = global_x - win_x;
         my = global_y - win_y;
@@ -397,7 +401,7 @@ void Application::capture_screenshot() {
     // Bound the memory occupied by full-resolution frames during rapid presses.
     if (screenshot_writes_.size() >= 3) {
         screenshot_toast_ = "Screenshot busy";
-        screenshot_toast_until_ = SDL_GetTicks() + 2500u;
+        screenshot_toast_until_ = sdl::ticks_ms() + 2500u;
         return;
     }
     const std::time_t now = std::time(nullptr);
@@ -417,14 +421,14 @@ void Application::capture_screenshot() {
 }
 
 void Application::render_screenshot_toast() {
-    const uint32_t now = SDL_GetTicks();
+    const uint32_t now = sdl::ticks_ms();
     while (!screenshot_writes_.empty() &&
            screenshot_writes_.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         screenshot_toast_ = screenshot_writes_.front().get();
         screenshot_writes_.pop_front();
         screenshot_toast_until_ = now + 2500u;
     }
-    if (screenshot_toast_.empty() || SDL_TICKS_PASSED(now, screenshot_toast_until_)) return;
+    if (screenshot_toast_.empty() || static_cast<int32_t>(now - screenshot_toast_until_) >= 0) return;
     // Preserve the filename on narrow screens even for deeply nested folders.
     std::string label = screenshot_toast_;
     const auto slash = label.rfind('/');
@@ -458,9 +462,12 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
         const bool dummy_drv = (drv != nullptr && std::strcmp(drv, "dummy") == 0);
         has_mouse_focus = !dummy_drv && (SDL_GetMouseFocus() == window_);
         if (!dummy_drv && window_focused_ && pointer_outside_ && !pointer_left_explicitly_ && !touch_pointer_lifted_) {
+            float gxf = 0.0f, gyf = 0.0f;
             SDL_GetWindowPosition(window_, &wx, &wy);
             SDL_GetWindowSize(window_, &ww, &wh);
-            SDL_GetGlobalMouseState(&gx, &gy);
+            SDL_GetGlobalMouseState(&gxf, &gyf);
+            gx = static_cast<int>(gxf);
+            gy = static_cast<int>(gyf);
             global_inside = point_inside_window_rect(gx, gy, wx, wy, ww, wh);
         }
     }
@@ -474,7 +481,7 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
     in.has_sdl_mouse_focus = has_mouse_focus;
     in.global_mouse_inside_window = global_inside;
     in.uses_hardware_cursor_3d = uses_hw && !controller_cursor_active();
-    in.sdl_cursor_visible = config_.headless ? true : (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE);
+    in.sdl_cursor_visible = config_.headless ? true : SDL_CursorVisible();
 #if !defined(__EMSCRIPTEN__)
     in.bake_software_cursor = render_pass && screenshot_requests_ != 0 && menu_settings_.include_cursor_in_screenshots;
 #endif
@@ -487,9 +494,9 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
         seed_pointer_from_window_mouse(has_mouse_focus, gx, gy, wx, wy);
     }
     if (plan.call_sdl_show_cursor) {
-        SDL_ShowCursor(SDL_ENABLE);
+        SDL_ShowCursor();
     } else if (plan.call_sdl_hide_cursor) {
-        SDL_ShowCursor(SDL_DISABLE);
+        SDL_HideCursor();
     }
     if (renderer_ != nullptr) {
         if (plan.restore_default_os_cursor) {
@@ -550,7 +557,7 @@ void Application::close_quick_help(bool by_click) {
     quick_help_start_.reset();
     enter_map_select();
     closing_click_pending_ = by_click && joined_a_room();
-    closing_click_ms_ = SDL_GetTicks();
+    closing_click_ms_ = ants::app::sdl::ticks_ms();
 }
 
 // A left press on the setup screen. After a click closed the quick help of a machine that joined a room, a press that continues that click is not for the screen: the second
@@ -574,7 +581,7 @@ bool Application::swallow_the_rest_of_a_click(uint8_t clicks, uint32_t timestamp
 // FUN_010147c2: Enter (0x18), Esc (0x1a), C (0x43), X (0x58), c (0x63) and x (0x78) run the same callback; M and m open the More Help dialog (not built); no other key does anything
 void Application::quick_help_key(SDL_Keycode sym) {
     if (state_ != AppState::QuickHelp) return;
-    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_ESCAPE || sym == SDLK_c || sym == SDLK_x) close_quick_help(false);
+    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_ESCAPE || sym == SDLK_C || sym == SDLK_X) close_quick_help(false);
 }
 
 void Application::play_startup_sound() {

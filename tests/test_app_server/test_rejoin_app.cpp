@@ -5,9 +5,10 @@
 // and uses when a game is started again, and the start menu's "Rejoin your match". The library's own side (NetGame, PauseInfo) is test_rejoin; the file is test_rejoin_store.
 //
 // A KEY IS A SECRET: no test prints one, and the output of the program is searched for it.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/page_layout.hpp"
@@ -569,28 +570,28 @@ bool menu_has(Application& app, MenuId id) {
 void quit_by_dialog(Application& app) {
     app.hud().open_quit_dialog();
     SDL_KeyboardEvent ke{};
-    ke.type = SDL_KEYDOWN;
-    ke.keysym.sym = SDLK_y;
+    ke.type = SDL_EVENT_KEY_DOWN;
+    ke.key = SDLK_Y;
     app.handle_key_down(ke);
 }
 
 
 SDL_KeyboardEvent key_event(SDL_Keycode sym, bool repeat = false, uint16_t mod = 0) {
     SDL_KeyboardEvent ke{};
-    ke.type = SDL_KEYDOWN;
-    ke.keysym.sym = sym;
-    ke.keysym.mod = mod;
+    ke.type = SDL_EVENT_KEY_DOWN;
+    ke.key = sym;
+    ke.mod = mod;
     ke.repeat = repeat ? 1 : 0;
     return ke;
 }
 
 SDL_MouseButtonEvent mouse_event(uint32_t type, int32_t x, int32_t y) {
     SDL_MouseButtonEvent be{};
-    be.type = type;
+    be.type = static_cast<SDL_EventType>(type);
     be.button = SDL_BUTTON_LEFT;
-    be.x = x;
-    be.y = y;
-    be.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+    be.x = static_cast<float>(x);
+    be.y = static_cast<float>(y);
+    be.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     be.clicks = 1;
     return be;
 }
@@ -599,8 +600,8 @@ SDL_MouseButtonEvent mouse_event(uint32_t type, int32_t x, int32_t y) {
 void click(Application& app, const LayoutRect& r) {
     const int32_t x = r.x + r.w / 2;
     const int32_t y = r.y + r.h / 2;
-    app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONDOWN, x, y));
-    app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONUP, x, y));
+    app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+    app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
 }
 
 // The machine is dead for good: it makes no new link (a person who closed the lid), whatever its NetGame tries
@@ -682,14 +683,14 @@ Picture grab(Application& app, const fs::path& file) {
     app.render_frame();
     SDL_Surface* raw = SDL_LoadBMP(file.string().c_str());
     if (raw == nullptr) return p;
-    SDL_Surface* conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
-    SDL_FreeSurface(raw);
+    SDL_Surface* conv = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(raw);
     if (conv == nullptr) return p;
     p.w = conv->w;
     p.h = conv->h;
     p.rgba.resize(static_cast<size_t>(p.w) * static_cast<size_t>(p.h) * 4u);
     for (int32_t y = 0; y < p.h; ++y) std::memcpy(p.rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(p.w) * 4u, static_cast<const uint8_t*>(conv->pixels) + static_cast<size_t>(y) * static_cast<size_t>(conv->pitch), static_cast<size_t>(p.w) * 4u);
-    SDL_FreeSurface(conv);
+    SDL_DestroySurface(conv);
     return p;
 }
 
@@ -742,23 +743,23 @@ Reach poke(Application& app, uint32_t ant_id) {
         const int32_t x = cam.view_x + (a.px - cam.world_x);
         const int32_t y = cam.view_y + (a.py - cam.world_y);
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
-        motion.x = x;
-        motion.y = y;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.x = static_cast<float>(x);
+        motion.y = static_cast<float>(y);
         app.handle_mouse_motion(motion);
-        app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONDOWN, x, y));
-        app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONUP, x, y));
+        app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+        app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
     }
     r.click = app.hud().get_selected_ant_id() != selected;
     SDL_Event typed{};                                                                           // text is an event of the loop: it is read there
-    typed.type = SDL_TEXTINPUT;
-    typed.text.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
-    std::snprintf(typed.text.text, sizeof typed.text.text, "zz");
+    typed.type = SDL_EVENT_TEXT_INPUT;
+    typed.text.windowID = SDL_GetWindowID(ants::app::sdl::first_window());
+    typed.text.text = "zz";
     SDL_PushEvent(&typed);
     app.run_frame_with_delta(0.001f);
     r.text = !app.hud().get_chat_input().empty();
     for (int i = 0; i < 8 && !app.hud().get_chat_input().empty(); ++i) app.hud().handle_key_down(SDLK_BACKSPACE, app.sim(), app.renderer().camera(), 0, false);      // (the HUD's own: the loop's key may be swallowed)
-    app.handle_key_down(key_event(SDLK_o, false, KMOD_LCTRL));
+    app.handle_key_down(key_event(SDLK_O, false, SDL_KMOD_LCTRL));
     r.options = app.game_menu_is_open();                                                         // (the desktop's drawn menu: the panel takes the keys while it is up)
     return r;
 }
@@ -1058,8 +1059,8 @@ void run_menu_tests() {
         ASSERT_TRUE(menu.rejoin_store()->entries().empty());
         ASSERT_FALSE(fs::exists(dir / "rejoin.txt"));
         SDL_KeyboardEvent leave{};
-        leave.type = SDL_KEYDOWN;
-        leave.keysym.sym = SDLK_c;
+        leave.type = SDL_EVENT_KEY_DOWN;
+        leave.key = SDLK_C;
         menu.handle_key_down(leave);
         ASSERT_EQ(menu.state(), AppState::StartMenu);
         ASSERT_FALSE(menu.start_menu().rejoin().has_value() || menu_has(menu, MenuId::Rejoin));
@@ -1414,13 +1415,13 @@ void run_screen_tests() {
         auto& camera = app.renderer().camera();
         camera.set_origin(100, 100, bob.map_w, bob.map_h);
         const float start_x = camera.x;
-        app.handle_key_down(key_event(SDLK_a));
+        app.handle_key_down(key_event(SDLK_A));
         ASSERT_TRUE(camera.x < start_x);
         const float left_x = camera.x;
         app.handle_key_down(key_event(SDLK_RIGHT));
         ASSERT_TRUE(camera.x > left_x);
         const float before_drag = camera.x;
-        auto middle = mouse_event(SDL_MOUSEBUTTONDOWN, 40, 80);
+        auto middle = mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 40, 80);
         middle.button = SDL_BUTTON_MIDDLE;
         app.handle_mouse_button(middle);
         SDL_MouseMotionEvent motion{};
@@ -1428,7 +1429,7 @@ void run_screen_tests() {
         motion.y = 80;
         app.handle_mouse_motion(motion);
         ASSERT_TRUE(camera.x < before_drag);
-        middle.type = SDL_MOUSEBUTTONUP;
+        middle.type = SDL_EVENT_MOUSE_BUTTON_UP;
         middle.x = motion.x;
         app.handle_mouse_button(middle);
         const float before_edge = camera.x;
@@ -1443,20 +1444,20 @@ void run_screen_tests() {
         ASSERT_TRUE(app.net()->paused());
         click(app, LayoutRect{40, 40, 10, 10});
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
-        auto right = mouse_event(SDL_MOUSEBUTTONDOWN, 140, 140);
+        auto right = mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 140, 140);
         right.button = SDL_BUTTON_RIGHT;
         app.handle_mouse_button(right);
         ASSERT_FALSE(app.hud().is_input_captured());
-        right.type = SDL_MOUSEBUTTONUP;
+        right.type = SDL_EVENT_MOUSE_BUTTON_UP;
         app.handle_mouse_button(right);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         click(app, buttons.keep);
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.keep_pressed; }, 3000));
         ASSERT_TRUE(app.net_overlay_now().vote.count == "0 of 2 voted to continue" && w.status("RA-21").votes_continue == 0);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);                                     // the click did not reach the map
-        app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONDOWN, buttons.go_on.x + 3, buttons.go_on.y + 3));
+        app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, buttons.go_on.x + 3, buttons.go_on.y + 3));
         ASSERT_FALSE(app.hud().is_input_captured());                                             // (the button took the press: the map has no rubber band)
-        app.handle_mouse_button(mouse_event(SDL_MOUSEBUTTONUP, buttons.go_on.x - 40, buttons.go_on.y + 3));    // released beside it: nothing
+        app.handle_mouse_button(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, buttons.go_on.x - 40, buttons.go_on.y + 3));    // released beside it: nothing
         w.run(300);
         ASSERT_TRUE(app.net_overlay_now().vote.keep_pressed && w.status("RA-21").votes_continue == 0);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
@@ -1754,9 +1755,9 @@ void run_way_back_tests() {
                 blocked = poke(app, ant);
                 const auto pointer_at = [&app](int32_t x, int32_t y) {                           // (the game's own cursor is on the picture: the pictures below are compared with the pointer in one place)
                     SDL_MouseMotionEvent motion{};
-                    motion.type = SDL_MOUSEMOTION;
-                    motion.x = x;
-                    motion.y = y;
+                    motion.type = SDL_EVENT_MOUSE_MOTION;
+                    motion.x = static_cast<float>(x);
+                    motion.y = static_cast<float>(y);
                     app.handle_mouse_motion(motion);
                 };
                 pointer_at(560, 380);
@@ -1778,7 +1779,7 @@ void run_way_back_tests() {
                 ASSERT_EQ(plain.differing(grab(app, dir / "ra13-c.bmp")), int64_t{0});            // (the screen is as it was)
                 app.handle_key_down(key_event(SDLK_ESCAPE));
                 ASSERT_TRUE(app.hud().is_quit_dialog_open());
-                app.handle_key_down(key_event(SDLK_n));                                           // N is No as well
+                app.handle_key_down(key_event(SDLK_N));                                           // N is No as well
                 ASSERT_FALSE(app.hud().is_quit_dialog_open());
             }
             if (poked && !now.catching && !app.net()->paused()) break;
@@ -2218,7 +2219,7 @@ void run_way_back_tests() {
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);                                      // (the Esc that asks deselects nothing)
         app.handle_key_down(key_event(SDLK_ESCAPE, true));                                        // the key is held: its repeats do not close the dialog that it opened
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
-        app.handle_key_down(key_event(SDLK_n));                                                   // No
+        app.handle_key_down(key_event(SDLK_N));                                                   // No
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
         app.handle_key_down(key_event(SDLK_ESCAPE));
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
@@ -2227,7 +2228,7 @@ void run_way_back_tests() {
         ASSERT_TRUE(app.is_running() && app.net()->pause_info().reconnecting && app.rejoin_store()->entries().size() == 1);
         app.handle_key_down(key_event(SDLK_ESCAPE));
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
-        app.handle_key_down(key_event(SDLK_y));                                                   // Yes: the match is left for good
+        app.handle_key_down(key_event(SDLK_Y));                                                   // Yes: the match is left for good
         ASSERT_FALSE(app.is_running());
         ASSERT_EQ(app.net()->phase(), NetGame::Phase::Off);
         ASSERT_TRUE(app.rejoin_store()->entries().empty());
@@ -2321,7 +2322,7 @@ namespace {
 void shot(Application& app, const std::string& path) {
     SDL_WindowEvent we;
     std::memset(&we, 0, sizeof(we));
-    we.event = SDL_WINDOWEVENT_LEAVE;
+    we.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
     app.handle_window_event(we);                                    // (the pointer is outside: the game's cursor is not drawn on the picture)
     app.renderer().request_screenshot(path);
     app.render_frame();
@@ -2406,7 +2407,7 @@ int make_shots(const std::string& out, bool wide) {
                 shot(second, out + "/07_catching_up.bmp");
                 second.handle_key_down(key_event(SDLK_ESCAPE));
                 shot(second, out + "/08_catching_up_esc.bmp");
-                second.handle_key_down(key_event(SDLK_n));
+                second.handle_key_down(key_event(SDLK_N));
                 shown = true;
             }
         }

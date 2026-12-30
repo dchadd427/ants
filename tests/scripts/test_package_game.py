@@ -978,7 +978,7 @@ class ThePackagedGame(unittest.TestCase):
         os_name = pg.default_os()
         cls.licenses = []                                                                            # (the license texts that the libraries' own folders do not have: the DLLs of the Windows build lie beside the program, and nothing near them says what they are)
         if os_name == "windows":
-            make_licenses(os.path.join(cls.tmp.name, "license-texts"), ("SDL2", "SDL2_ttf", "freetype", "harfbuzz"))
+            make_licenses(os.path.join(cls.tmp.name, "license-texts"), ("SDL2", "SDL2_ttf", "SDL3", "SDL3_ttf", "freetype", "harfbuzz"))
             cls.licenses = ["--licenses", os.path.join(cls.tmp.name, "license-texts")]
         result = run_tool("package", "--os", os_name, "--build-dir", os.path.join(REPO, "build"), "--out", cls.out, "--stage-only", "--allow-dev-build", *cls.licenses)
         if result.returncode != 0:
@@ -1001,7 +1001,7 @@ class ThePackagedGame(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(elsewhere, "Original-Ants")))
         home = os.path.join(self.tmp.name, "home")
         os.makedirs(home, exist_ok=True)
-        env = dict(os.environ, HOME=home, XDG_DATA_HOME=os.path.join(home, "share"), APPDATA=os.path.join(home, "AppData"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        env = dict(os.environ, HOME=home, XDG_DATA_HOME=os.path.join(home, "share"), APPDATA=os.path.join(home, "AppData"), SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy")
         return subprocess.run([self.program, *args], capture_output=True, text=True, cwd=elsewhere, env=env, timeout=120, **extra), elsewhere
 
     def test_it_finds_its_archive_maps_and_fonts_beside_itself_and_draws_a_page_from_any_working_folder(self):

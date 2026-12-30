@@ -31,7 +31,7 @@ bool face_draws_all(TTF_Font* font, const std::string& text) {
         else return false;
         if (i + n > text.size()) return false;
         for (size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
-        if (cp >= 0x20 && TTF_GlyphIsProvided(font, static_cast<Uint16>(cp)) == 0) return false;
+        if (cp >= 0x20 && !TTF_FontHasGlyph(font, static_cast<Uint32>(cp))) return false;
         i += n;
     }
     return true;
@@ -94,7 +94,7 @@ TTF_Font* Renderer::dialog_font(int32_t em_tenths) const {
     if (!ttf_initialized_ || dialog_path_.empty() || dialog_face_ok_ == 0 || em_tenths <= 0) return nullptr;
     const auto it = dialog_fonts_.find(em_tenths);
     if (it != dialog_fonts_.end()) return it->second;
-    TTF_Font* font = TTF_OpenFont(dialog_path_.c_str(), std::max(2, static_cast<int>(std::lround(em_tenths * 2.0 / 10.0))));
+    TTF_Font* font = TTF_OpenFont(dialog_path_.c_str(), static_cast<float>(std::max(2, static_cast<int>(std::lround(em_tenths * 2.0 / 10.0)))));
     if (font == nullptr) {
         if (dialog_face_ok_ < 0) {
             dialog_face_ok_ = 0;
@@ -123,7 +123,7 @@ int32_t Renderer::dialog_text_width(const std::string& text, int32_t em_tenths) 
         logical_w = face_text_width(text, em_tenths);       // (a name in letters that the windows' face lacks: the game's face, which has them)
     } else {
         int w = 0, h = 0;
-        if (TTF_SizeUTF8(font, text.c_str(), &w, &h) != 0) return 0;
+        if (!TTF_GetStringSize(font, text.c_str(), 0, &w, &h)) return 0;
         logical_w = (w + 1) / 2;
     }
     if (text_width_cache_.size() >= kMaxWidthCacheEntries) text_width_cache_.clear();
@@ -136,7 +136,7 @@ void Renderer::draw_dialog_text(const std::string& text, int32_t x, int32_t base
     TTF_Font* font = dialog_font(em_tenths);
     if (font == nullptr) return;
     if (!face_draws_all(font, text) && face_font(em_tenths) != nullptr) { draw_face_text(text, x, baseline, color, em_tenths); return; }       // (as dialog_text_width)
-    const int32_t top = baseline - (TTF_FontAscent(font) + 1) / 2;
+    const int32_t top = baseline - (TTF_GetFontAscent(font) + 1) / 2;
     // the ink is drawn three times, a third of a pixel apart, which thickens the thin strokes of the face by about that much (the drawn lettering has a stroke of 0.03 em round it)
     const auto draw = [&](ants::assets::ColorRGBA c, float dx, float dy) {
         const uint8_t eff_alpha = scaled_alpha(c.a);
@@ -147,12 +147,12 @@ void Renderer::draw_dialog_text(const std::string& text, int32_t x, int32_t base
             if (dialog_cache_.size() >= kMaxDialogLines) {
                 evict_oldest_half_text_cache(dialog_cache_);
             }
-            SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), SDL_Color{c.r, c.g, c.b, 255});
+            SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, SDL_Color{c.r, c.g, c.b, 255});
             if (surf == nullptr) return;
             const TextureHandle tex = backend_->create_texture_from_surface(surf);
             const int32_t lw = (surf->w + 1) / 2;
             const int32_t lh = (surf->h + 1) / 2;
-            SDL_FreeSurface(surf);
+            SDL_DestroySurface(surf);
             if (!tex) return;
             backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
             backend_->set_texture_blend_mode(tex, BlendMode::Blend);
@@ -176,7 +176,7 @@ TTF_Font* Renderer::face_font(int32_t em_tenths) const {
     if (!ttf_initialized_ || ttf_path_.empty() || em_tenths <= 0) return nullptr;
     const auto it = face_fonts_.find(em_tenths);
     if (it != face_fonts_.end()) return it->second;
-    TTF_Font* font = TTF_OpenFont(ttf_path_.c_str(), std::max(2, static_cast<int>(std::lround(em_tenths * 2.0 / 10.0))));
+    TTF_Font* font = TTF_OpenFont(ttf_path_.c_str(), static_cast<float>(std::max(2, static_cast<int>(std::lround(em_tenths * 2.0 / 10.0)))));
     face_fonts_[em_tenths] = font;
     return font;
 }
@@ -193,7 +193,7 @@ int32_t Renderer::face_text_width(const std::string& text, int32_t em_tenths) co
     const auto it = text_width_cache_.find(key);
     if (it != text_width_cache_.end()) return it->second;
     int w = 0, h = 0;
-    if (TTF_SizeUTF8(font, text.c_str(), &w, &h) != 0) return 0;
+    if (!TTF_GetStringSize(font, text.c_str(), 0, &w, &h)) return 0;
     const int32_t logical_w = (w + 1) / 2;
     if (text_width_cache_.size() >= kMaxWidthCacheEntries) text_width_cache_.clear();
     text_width_cache_.emplace(key, logical_w);
@@ -212,12 +212,12 @@ void Renderer::draw_face_text(const std::string& text, int32_t x, int32_t baseli
         if (face_cache_.size() >= kMaxDialogLines) {
             evict_oldest_half_text_cache(face_cache_);
         }
-        SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), SDL_Color{color.r, color.g, color.b, 255});
+        SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, SDL_Color{color.r, color.g, color.b, 255});
         if (surf == nullptr) return;
         const TextureHandle tex = backend_->create_texture_from_surface(surf);
         const int32_t lw = (surf->w + 1) / 2;
         const int32_t lh = (surf->h + 1) / 2;
-        SDL_FreeSurface(surf);
+        SDL_DestroySurface(surf);
         if (!tex) return;
         backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
         backend_->set_texture_blend_mode(tex, BlendMode::Blend);
@@ -225,7 +225,7 @@ void Renderer::draw_face_text(const std::string& text, int32_t x, int32_t baseli
     } else {
         it->second.last_frame = text_frame_counter_;
     }
-    const int32_t top = baseline - (TTF_FontAscent(font) + 1) / 2;
+    const int32_t top = baseline - (TTF_GetFontAscent(font) + 1) / 2;
     const SDL_Rect dst = placed(x, top, it->second.width, it->second.height);
     backend_->set_texture_alpha_mod(it->second.texture, eff_alpha);
     backend_->copy(it->second.texture, nullptr, &dst);

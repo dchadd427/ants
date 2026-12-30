@@ -11,15 +11,7 @@
 #include <cstdint>
 #include <string>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include "ants_app/map_preview.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"

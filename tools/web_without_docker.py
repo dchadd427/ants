@@ -59,7 +59,7 @@ IGNORED = ("EXPOSE", "HEALTHCHECK", "CMD", "ENTRYPOINT", "LABEL", "MAINTAINER", 
 SKIPPED_STAGES = ("emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env")        # stages that only prepare a build image (system packages, Emscripten's libraries and ports): here the emsdk is installed by ensure_emsdk and the ports by prepare_ports, and nothing is installed on this machine
 CACHE_MOUNT = re.compile(r"^(?:--mount=type=cache(?:,[\w=/.-]+)*\s+)+")      # RUN --mount=type=cache,target=...: BuildKit's cache of the build (ccache); this tool has none, and the command runs as it is without it
 MOUSE = "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"       # a fine pointer that hovers: a desktop's
-PORTS_OF_FLAGS = {("USE_SDL", "2"): "sdl2", ("USE_SDL_TTF", "2"): "sdl2_ttf"}   # -sUSE_SDL=2 -sUSE_SDL_TTF=2 of the CMake files; the other ports come from `deps` of the port files
+PORTS_OF_FLAGS = {("USE_SDL", "2"): "sdl2", ("USE_SDL_TTF", "2"): "sdl2_ttf", ("USE_SDL", "3"): "sdl3", ("USE_SDL_TTF", "3"): "sdl3_ttf"}   # -sUSE_SDL=2/3 or --use-port=sdl3 of the CMake files; the other ports come from `deps` of the port files
 
 
 class ToolError(Exception):
@@ -490,7 +490,12 @@ def port_info(emsdk, name):
         text = read_text(port_file(emsdk, name))
     except OSError:
         raise ToolError("Emscripten has no port %s (%s)" % (name, port_file(emsdk, name)))
-    constants = dict(re.findall(r"^(TAG|VERSION)\s*=\s*'([^']*)'", text, re.M))
+    constants = {}
+    for key, val in re.findall(r"^(TAG|VERSION)\s*=\s*f?'([^']*)'", text, re.M):
+        try:
+            constants[key] = val.format(**constants)
+        except KeyError:
+            constants[key] = val
     match = re.search(r"fetch_project\(\s*'%s'\s*,\s*f?'([^']+)'" % re.escape(name), text)
     if not match:
         raise ToolError("the port file of %s has no fetch_project('%s', 'address') that this tool can read" % (name, name))
@@ -505,18 +510,22 @@ def port_info(emsdk, name):
 def ports_to_get(context, emsdk):
     """[(port, address)] of every port that the context's CMake files ask Emscripten for (-sUSE_SDL=2 ...) and of what those need."""
     texts = []
-    for path in ("CMakeLists.txt", os.path.join("src", "ants_app", "CMakeLists.txt")):
+    for path in ("CMakeLists.txt", os.path.join("cmake", "ants_sdl3.cmake"), os.path.join("src", "ants_app", "CMakeLists.txt")):
         try:
             texts.append(read_text(os.path.join(context, path)))
         except OSError:
             pass
+    joined = "\n".join(texts)
     queue = []
-    for flag, value in sorted(set(re.findall(r"-sUSE_([A-Z0-9_]+)=(\d+)", "\n".join(texts)))):
+    for flag, value in sorted(set(re.findall(r"-sUSE_([A-Z0-9_]+)=(\d+)", joined))):
         port = PORTS_OF_FLAGS.get(("USE_" + flag, value))
         if port:
             queue.append(port)
         else:
             say("warning: CMake asks for -sUSE_%s=%s, which this tool has no port for: Emscripten downloads it itself" % (flag, value))
+    for port in sorted(set(re.findall(r"--use-port=([a-z0-9_]+)", joined))):
+        if port not in queue:
+            queue.append(port)
     found = {}
     while queue:
         name = queue.pop(0)

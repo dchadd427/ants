@@ -99,7 +99,7 @@ int make_shots(const std::string& dir, bool wide) {
     shot(app, dir + "/15_first_panel_notice.png");
     // what the review fixes added: a character that the fields cannot take, the copy that failed, a server that does not offer the map, the first panel after a lost game with the old code
     click(app, MenuId::JoinWithCode);
-    press(app, SDLK_a, KMOD_CTRL);
+    press(app, SDLK_A, SDL_KMOD_CTRL);
     type_text(app, "caf\xC3\xA9-room");
     shot(app, dir + "/16_join_refused_character.png");
     press(app, SDLK_ESCAPE);
@@ -181,7 +181,7 @@ int run_real_fill(const std::string& address) {
     hall.step(700);
     if (app.state() != AppState::MapSelect || !app.map_select().leads_server_room()) return fail("the leader's screen did not come");
     if (app.map_select().room().status != "Press START: the empty seats get Medium bots.") return fail("the status line says \"" + app.map_select().room().status + "\"");
-    app.room_key_down(SDLK_s, 0, false);                                               // START, alone
+    app.room_key_down(SDLK_S, 0, false);                                               // START, alone
     if (!hall.until([&]() { return app.state() == AppState::Playing; }, 30000)) return fail("the match did not start (the status line: \"" + app.map_select().room().status + "\")");
     if (app.sim().roster_mask() != 0x0F) return fail("the roster is not all four seats");
     for (uint8_t seat = 1; seat < 4; ++seat) {

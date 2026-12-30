@@ -185,7 +185,7 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
         }
 
         SDL_Color sc{color.r, color.g, color.b, 255};
-        SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), sc);
+        SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, sc);
         if (surf) {
             const TextureHandle tex = backend_->create_texture_from_surface(surf);
             if (tex) {
@@ -199,10 +199,10 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
                 const SDL_Rect dst = placed(x, y, squeezed(lw), lh);
                 backend_->set_texture_alpha_mod(tex, eff_alpha);
                 backend_->copy(tex, nullptr, &dst);
-                SDL_FreeSurface(surf);
+                SDL_DestroySurface(surf);
                 return;
             }
-            SDL_FreeSurface(surf);
+            SDL_DestroySurface(surf);
         }
     }
 #endif
@@ -251,7 +251,7 @@ int32_t Renderer::get_text_width(const std::string& text, FontSize size) const {
         const auto it = text_width_cache_.find(key);
         if (it != text_width_cache_.end()) return it->second;
         int w = 0, h = 0;
-        if (TTF_SizeUTF8(font, text.c_str(), &w, &h) == 0) {
+        if (TTF_GetStringSize(font, text.c_str(), 0, &w, &h)) {
             const int32_t logical_w = (w + 1) / 2;
             if (text_width_cache_.size() >= 1024u) text_width_cache_.clear();
             text_width_cache_.emplace(key, logical_w);

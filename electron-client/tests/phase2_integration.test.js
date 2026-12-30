@@ -1696,12 +1696,12 @@ test('Track 19: ants publish target, Windows SDL2 DLL bundling, intact macOS/Lin
     repo: 'ants',
   });
 
-  // 2. Windows installer bundles ants.exe alongside both SDL2 runtime DLLs into bin/
+  // 2. Windows installer bundles ants.exe alongside both SDL3 runtime DLLs into bin/
   const winExtras = pkg.build.win && Array.isArray(pkg.build.win.extraResources) ? pkg.build.win.extraResources : [];
   assert.deepEqual(winExtras, [
     { from: '../build/src/ants_app/Release/ants.exe', to: 'bin/ants.exe' },
-    { from: '../build/src/ants_app/Release/SDL2.dll', to: 'bin/SDL2.dll' },
-    { from: '../build/src/ants_app/Release/SDL2_ttf.dll', to: 'bin/SDL2_ttf.dll' },
+    { from: '../build/src/ants_app/Release/SDL3.dll', to: 'bin/SDL3.dll' },
+    { from: '../build/src/ants_app/Release/SDL3_ttf.dll', to: 'bin/SDL3_ttf.dll' },
   ]);
 
   // 3. macOS and Linux extraResources remain intact

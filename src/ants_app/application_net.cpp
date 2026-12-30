@@ -406,7 +406,7 @@ void Application::pump_network(float dt, double gap_seconds) {
         // Public lobby rooms expire from GET /lobbies after 30 min of idle: refresh every 15 min while the leader holds the room open.
         if (net_->phase() == net::NetGame::Phase::Room && net_->is_leader() &&
             net_->room().lobby() && net_->room().is_public() && !net_->room().starting()) {
-            const uint32_t now_ms = SDL_GetTicks();
+            const uint32_t now_ms = ants::app::sdl::ticks_ms();
             if (last_public_refresh_ms_ == 0u) {
                 last_public_refresh_ms_ = now_ms;
             } else if (static_cast<uint32_t>(now_ms - last_public_refresh_ms_) >= 15u * 60u * 1000u) {
@@ -427,7 +427,7 @@ void Application::pump_network(float dt, double gap_seconds) {
             for (const auto& slot : net_->room().slots) players += slot.state != net::SlotState::Empty ? 1u : 0u;
             if (players >= config_.net_start_when) {
                 start_when_pressed_ms_ = net_time_ms_;
-                map_select_.handle_key_down(SDLK_s);
+                map_select_.handle_key_down(SDLK_S);
             }
         }
     }
@@ -643,13 +643,13 @@ void Application::room_key_down(SDL_Keycode key, uint16_t modifiers, bool repeat
             return;                                                                    // while the input is open the screen's own keys (S, Q, X, Enter, the arrows) do nothing
         }
     }
-    if (!repeat && key == SDLK_t && (modifiers & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 && room_chat_available()) {
+    if (!repeat && key == SDLK_T && (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0 && room_chat_available()) {
         room_chat_.open(true);
         return;
     }
     // The key that closed the input is still under the player's finger, or its twin follows (a second Enter, the S of "ss" typed from habit): START is not for those. A key that comes
     // 400 ms after the closing is a new decision. (Leave, the map and the other keys are not held back: they cannot start anything.)
-    const bool starts = key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_s;
+    const bool starts = key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_S;
     if (starts && net_time_ms_ - room_chat_closed_ms_ < RoomChatInput::kGuardMs) return;
     map_select_.handle_key_down(key, repeat);
 }
@@ -668,7 +668,7 @@ bool Application::room_mouse_down(int32_t x, int32_t y, uint8_t button) {
         // press would start the match. The rule of the quick help's closing click (swallow_closing_click): a press that SDL counts as part of the sequence (clicks above 1), or that comes within
         // the double-click time of this one, does nothing; the first press after that is a new click, the screen's. (In every room that has a chat input: a host's too.)
         closing_click_pending_ = true;
-        closing_click_ms_ = SDL_GetTicks();
+        closing_click_ms_ = ants::app::sdl::ticks_ms();
         return true;
     }
     if (!room_chat_available()) return false;
@@ -866,14 +866,14 @@ NetOverlayLayout Application::overlay_layout(const NetOverlayLine& line) const {
 
 // The vote block's keys (default F2 keep waiting, F3 continue without player; customizable via HotkeyMap).
 bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
-    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, key.keysym.sym, key.keysym.mod);
-    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, key.keysym.sym, key.keysym.mod);
+    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, static_cast<int32_t>(key.key), key.mod);
+    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, static_cast<int32_t>(key.key), key.mod);
     if (!is_wait && !is_cont) return false;
     if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
     if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;               // a dialog takes every key
     if (!net_->pause_info().vote_open) return false;
-    const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
-                                      key.keysym.sym >= 32 && key.keysym.sym <= 126;
+    const bool unmodified_printable = (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0 &&
+                                      key.key >= 32 && key.key <= 126;
     if (unmodified_printable && hud_.chat_takes_text()) return false;
     if (key.repeat == 0) net_->vote(is_wait, false, vote_level_);
     return true;
@@ -882,7 +882,9 @@ bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
 // The vote block's buttons are the button class of the original's screens: the press captures, the release inside the same button is the choice, and what the button took never reaches the map
 bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
-    const bool down = button.type == SDL_MOUSEBUTTONDOWN;
+    const bool down = button.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    const int32_t bx = static_cast<int32_t>(button.x);
+    const int32_t by = static_cast<int32_t>(button.y);
     if (hud_.is_modal_open() || game_menu_open_) {
         if (!down && button.button == SDL_BUTTON_LEFT && vote_press_.captured) {
             vote_press_ = {};
@@ -895,13 +897,13 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
         if (button.button == SDL_BUTTON_MIDDLE) disconnect_dragging_ = false;
         if (down) {
             SDL_KeyboardEvent key{};
-            key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
-            key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
-            if (key.keysym.sym != 0 && handle_vote_key(key)) return true;
-            if (key.keysym.sym != 0 && hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) {
+            key.key = static_cast<SDL_Keycode>(hotkey_keycode_for_mouse_button(button.button));
+            key.mod = static_cast<SDL_Keymod>(SDL_GetModState());
+            if (key.key != 0 && handle_vote_key(key)) return true;
+            if (key.key != 0 && hotkeys_.matches(HotkeyAction::QuitDialog, static_cast<int32_t>(key.key), key.mod)) {
                 hud_.open_quit_dialog();
-            } else if (button.button == SDL_BUTTON_MIDDLE && hud_.over_map(button.x, button.y)) {
-                disconnect_dragging_ = !overlay_layout(net_overlay_now()).panel.contains(button.x, button.y);
+            } else if (button.button == SDL_BUTTON_MIDDLE && hud_.over_map(bx, by)) {
+                disconnect_dragging_ = !overlay_layout(net_overlay_now()).panel.contains(bx, by);
             }
         }
         return true;
@@ -911,10 +913,10 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     DisconnectAction choice{};
     const auto layout = overlay_layout(line);
     // Keep the release captured even when a minimap click moves the camera.
-    if (down && line.modal && renderer_ && !layout.panel.contains(button.x, button.y) && hud_.over_minimap(button.x, button.y)) {
-        hud_.pan_camera_to_minimap(renderer_->camera(), current_level_.width(), current_level_.height(), button.x, button.y);
+    if (down && line.modal && renderer_ && !layout.panel.contains(bx, by) && hud_.over_minimap(bx, by)) {
+        hud_.pan_camera_to_minimap(renderer_->camera(), current_level_.width(), current_level_.height(), bx, by);
     }
-    const bool consumed = vote_press_.pointer(layout, line.subject, down, button.x, button.y, choice);
+    const bool consumed = vote_press_.pointer(layout, line.subject, down, bx, by, choice);
     const auto previous_level = vote_level_;
     if (choice == DisconnectAction::Easy) vote_level_ = net::FillLevel::Easy;
     if (choice == DisconnectAction::Medium) vote_level_ = net::FillLevel::Medium;
@@ -1175,8 +1177,8 @@ void Application::render_connections() {
 bool Application::handle_connections_mouse(const SDL_MouseButtonEvent& button) {
     if (button.button != SDL_BUTTON_LEFT) return false;
     const bool there = network_active() && state_ == AppState::Playing && !scorecard_.is_open() && net_->phase() == net::NetGame::Phase::Playing && !hud_.is_modal_open() &&
-                       connections_hit_.w > 0 && connections_hit_.contains(button.x, button.y);
-    if (button.type == SDL_MOUSEBUTTONDOWN) {
+                       connections_hit_.w > 0 && connections_hit_.contains(static_cast<int32_t>(button.x), static_cast<int32_t>(button.y));
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         connections_press_ = there;
         return there;
     }

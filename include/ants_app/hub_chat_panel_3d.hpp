@@ -10,15 +10,7 @@
 #include <string_view>
 #include <vector>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/renderer.hpp"

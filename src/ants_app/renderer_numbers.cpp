@@ -23,7 +23,7 @@ std::string Renderer::choose_number_face(const std::string& text_face, const std
     if (text_face.empty()) return std::string();
 #ifdef ANTS_ENABLE_SDL_TTF
     if (TTF_WasInit() != 0) {
-        TTF_Font* probe = TTF_OpenFont(black_file.c_str(), 24);
+        TTF_Font* probe = TTF_OpenFont(black_file.c_str(), 24.0f);
         if (probe != nullptr) {
             TTF_CloseFont(probe);
             return black_file;
@@ -173,7 +173,7 @@ namespace {
 // The text as the font is asked for it: the minus sign is the font's own U+2212 where it has one (the hyphen is too short beside a plus)
 std::string font_text(const std::string& text, TTF_Font* font) {
     std::string out;
-    const bool has_minus = TTF_GlyphIsProvided(font, 0x2212) != 0;
+    const bool has_minus = TTF_FontHasGlyph(font, 0x2212);
     for (char c : text) {
         if (c == '-' && has_minus) out += "\xE2\x88\x92";
         else out += c;
@@ -204,10 +204,10 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     }
     if (number_pictures_.size() >= kMaxNumberPictures) evict_number_pictures();      // (a bound, not a working size: the oldest quarter goes)
     if (font_per_point_ <= 0.0) {                      // (how tall a digit is per point of the face: measured once, on a probe)
-        TTF_Font* probe = TTF_OpenFont(number_path_.c_str(), 200);
+        TTF_Font* probe = TTF_OpenFont(number_path_.c_str(), 200.0f);
         if (probe == nullptr) return nullptr;
         int minx = 0, maxx = 0, miny = 0, maxy = 0, adv = 0;
-        TTF_GlyphMetrics(probe, '0', &minx, &maxx, &miny, &maxy, &adv);
+        TTF_GetGlyphMetrics(probe, '0', &minx, &maxx, &miny, &maxy, &adv);
         TTF_CloseFont(probe);
         font_per_point_ = static_cast<double>(maxy - miny) / 200.0;
         if (font_per_point_ <= 0.05) { font_per_point_ = 0.0; return nullptr; }
@@ -220,8 +220,8 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     if (df == nullptr) {
         if (digit_fonts_.size() >= kMaxNumberFonts) evict_number_fonts();
         const int32_t point = std::max(4, static_cast<int32_t>(std::lround(static_cast<double>(digit_px) / font_per_point_)));
-        TTF_Font* fill = TTF_OpenFont(number_path_.c_str(), point);
-        TTF_Font* edge = plain ? nullptr : TTF_OpenFont(number_path_.c_str(), point);       // (a plain size needs no outlined copy of the face)
+        TTF_Font* fill = TTF_OpenFont(number_path_.c_str(), static_cast<float>(point));
+        TTF_Font* edge = plain ? nullptr : TTF_OpenFont(number_path_.c_str(), static_cast<float>(point));       // (a plain size needs no outlined copy of the face)
         number_font_opens_ += plain ? 1 : 2;
         if (fill == nullptr || (!plain && edge == nullptr)) {
             if (fill) TTF_CloseFont(fill);
@@ -243,8 +243,8 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     const std::string utf8 = font_text(text, fill);
     const SDL_Color white{255, 255, 255, 255};
     const SDL_Color black{0, 0, 0, 255};
-    SDL_Surface* fs = TTF_RenderUTF8_Blended(fill, utf8.c_str(), white);
-    SDL_Surface* es = edge != nullptr ? TTF_RenderUTF8_Blended(edge, utf8.c_str(), black) : nullptr;
+    SDL_Surface* fs = TTF_RenderText_Blended(fill, utf8.c_str(), 0, white);
+    SDL_Surface* es = edge != nullptr ? TTF_RenderText_Blended(edge, utf8.c_str(), 0, black) : nullptr;
     SDL_Surface* out = nullptr;
     NumberPicture pic;
     pic.text = text;
@@ -253,10 +253,10 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     if (fs != nullptr && (plain || (es != nullptr && es->w >= fs->w && es->h >= fs->h))) {
         const int32_t out_w = plain ? fs->w : es->w;
         const int32_t out_h = plain ? fs->h : es->h;
-        out = SDL_CreateRGBSurfaceWithFormat(0, out_w, out_h, 32, SDL_PIXELFORMAT_ARGB8888);
+        out = SDL_CreateSurface(out_w, out_h, SDL_PIXELFORMAT_ARGB8888);
         if (out != nullptr) {
-            SDL_FillRect(out, nullptr, 0);
-            SDL_Surface* e32 = plain ? nullptr : SDL_ConvertSurfaceFormat(es, SDL_PIXELFORMAT_ARGB8888, 0);
+            SDL_FillSurfaceRect(out, nullptr, 0);
+            SDL_Surface* e32 = plain ? nullptr : SDL_ConvertSurface(es, SDL_PIXELFORMAT_ARGB8888);
             if (e32 != nullptr) {
                 SDL_LockSurface(e32);
                 for (int32_t y = 0; y < e32->h; ++y) {                  // (the outline's near black, about 85 %, as the old numbers' outline)
@@ -269,7 +269,7 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
                 SDL_UnlockSurface(e32);
                 SDL_SetSurfaceBlendMode(e32, SDL_BLENDMODE_NONE);
                 SDL_BlitSurface(e32, nullptr, out, nullptr);
-                SDL_FreeSurface(e32);
+                SDL_DestroySurface(e32);
             }
             SDL_SetSurfaceBlendMode(fs, SDL_BLENDMODE_BLEND);
             SDL_Rect at{(out_w - fs->w) / 2, (out_h - fs->h) / 2, 0, 0};
@@ -284,17 +284,17 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
             }
             // the box of what shows: the digits' height (the '0' of this face, from its top to its bottom, outline round it), the text's width (first glyph's left edge to the last one's right edge)
             int minx = 0, maxx = 0, miny = 0, maxy = 0, adv = 0;
-            TTF_GlyphMetrics(fill, '0', &minx, &maxx, &miny, &maxy, &adv);
+            TTF_GetGlyphMetrics(fill, '0', &minx, &maxx, &miny, &maxy, &adv);
             const auto code = [](char c) { return c == '-' ? uint16_t{0x2212} : static_cast<uint16_t>(static_cast<unsigned char>(c)); };
             int fminx = 0, fmaxx = 0, fminy = 0, fmaxy = 0, fadv = 0;
-            TTF_GlyphMetrics(fill, code(text.front()), &fminx, &fmaxx, &fminy, &fmaxy, &fadv);
+            TTF_GetGlyphMetrics(fill, code(text.front()), &fminx, &fmaxx, &fminy, &fmaxy, &fadv);
             int lminx = 0, lmaxx = 0, lminy = 0, lmaxy = 0, ladv = 0;
-            TTF_GlyphMetrics(fill, code(text.back()), &lminx, &lmaxx, &lminy, &lmaxy, &ladv);
+            TTF_GetGlyphMetrics(fill, code(text.back()), &lminx, &lmaxx, &lminy, &lmaxy, &ladv);
             const int32_t left = at.x + std::max(0, fminx) - o;
             const int32_t right = at.x + fs->w - std::max(0, ladv - lmaxx) + o;
             pic.box_x = std::max(0, left);
             pic.box_w = std::max(1, std::min(out->w, right) - pic.box_x);
-            pic.box_y = std::max(0, at.y + TTF_FontAscent(fill) - maxy - o);
+            pic.box_y = std::max(0, at.y + TTF_GetFontAscent(fill) - maxy - o);
             pic.box_h = std::min(out->h - pic.box_y, (maxy - miny) + 2 * o);
             pic.w = out->w;
             pic.h = out->h;
@@ -305,9 +305,9 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
             }
         }
     }
-    if (out) SDL_FreeSurface(out);
-    if (fs) SDL_FreeSurface(fs);
-    if (es) SDL_FreeSurface(es);
+    if (out) SDL_DestroySurface(out);
+    if (fs) SDL_DestroySurface(fs);
+    if (es) SDL_DestroySurface(es);
     pic.used = ++number_tick_;
     number_pictures_.push_back(pic);
     return pic.texture ? &number_pictures_.back() : nullptr;

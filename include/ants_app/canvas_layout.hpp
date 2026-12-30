@@ -2,7 +2,7 @@
 
 // The canvas (widescreen work, milestone M2): the picture that the window shows, and how it sits in the window.
 //
-// The game draws into SDL's LOGICAL canvas (SDL_RenderSetLogicalSize): a size of its own that the picture's shape gives, 960 x 540 (16:9, the default of a game that is started from the command line), 960 x 600 (16:10, for
+// The game draws into SDL's LOGICAL canvas (SDL_SetRenderLogicalPresentation): a size of its own that the picture's shape gives, 960 x 540 (16:9, the default of a game that is started from the command line), 960 x 600 (16:10, for
 // laptops and 16:10 monitors), 960 x 640 (3:2), 1200 x 540 (20:9, phones held sideways), 1260 x 540 (21:9, ultrawide monitors), 1920 x 540 (32:9) or 640 x 480 (the original's, `--aspect 4:3`), which SDL scales into the window
 // by the largest scale that fits, centred, with bars where the shapes differ (nearest-neighbour filtering). The shape can be changed while a match runs (Application::set_aspect). The scale is a whole number when
 // the window is a multiple of the canvas (1920 x 1080 shows 960 x 540 at 2x, 3840 x 2160 at 4x) and fractional otherwise (2560 x 1440 at 2.667x, 1280 x 720 at 1.333x); a window of

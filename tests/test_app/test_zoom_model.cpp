@@ -15,7 +15,7 @@
 //   * the wheel: the notches and the precise deltas, the natural-scrolling flip, the accumulation, the pauses and the reversals;
 //   * the settings key.
 // Usage: test_zoom_model. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>

@@ -34,11 +34,42 @@ jobs:
         with:
           persist-credentials: false
 
-      # python3-yaml: tests/scripts/test_ci_workflow*.py parses the workflow YAML structurally; cmake + SDL2 headers let test_ci_workflow_private.py verify CMake test registration without compiling.
-      - name: Install CMake, SDL2, SDL2_ttf, and PyYAML
+      # python3-yaml: tests/scripts/test_ci_workflow*.py parses the workflow YAML structurally; cmake + cached SDL3 prefix let test_ci_workflow_private.py verify CMake test registration without compiling the game.
+      - name: Install CMake, Ninja, SDL3 build deps, and PyYAML
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libsdl2-dev libsdl2-ttf-dev python3-yaml
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev python3-yaml
+
+      - name: Restore SDL3 and SDL3_ttf
+        id: sdl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-3.2.30-ttf-3.2.2-harfbuzz-licenses-v1
+
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
+          printf '%s  %s\n' \
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | sha256sum -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
+          cmake --build ttf-build
+          cmake --install ttf-build
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
+
+      - name: Export SDL3 prefix for CMake
+        run: echo "CMAKE_PREFIX_PATH=$HOME/sdl3" >> "$GITHUB_ENV"
 
       - name: Repository hygiene, version consistency, and portable paths
         run: |

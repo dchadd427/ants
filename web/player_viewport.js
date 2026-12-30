@@ -1071,8 +1071,17 @@ var antsGameTouches = function () { return 0; };
         }
         return n;
     }
+    // SDL3's Emscripten backend listens on pointerdown (which Chrome fires before touchstart).
+    // Reset stale lost-finger state in pointerdown capture BEFORE SDL3 registers finger 1,
+    // rather than cancelling inside touchstart after SDL3 already tracked the new finger.
+    boxElement.addEventListener('pointerdown', function (e) {
+        if (e && e.pointerType === 'touch' && count === 0) { live = {}; tellGame(); }
+    }, { capture: true, passive: true });
     boxElement.addEventListener('touchstart', function (e) {
-        if (othersOnTheBox(e) === 0) { live = {}; count = 0; tellGame(); }
+        if (othersOnTheBox(e) === 0) {
+            live = {}; count = 0;
+            if (typeof window.PointerEvent !== 'function') tellGame();
+        }
         eachTouch(e, function (t) { if (inside(t.target) && !live[t.identifier]) { live[t.identifier] = true; ++count; } });
     }, { capture: true, passive: true });
     window.addEventListener('touchend', function (e) {

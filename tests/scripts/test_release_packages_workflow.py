@@ -225,11 +225,11 @@ class TheWorkflow(unittest.TestCase):
             self.assertIn('-DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES"', line, "every build of the job is for both kinds of Mac")
 
     def test_the_license_texts_of_the_libraries_are_given_to_the_tool_by_the_jobs_that_have_no_package_manager(self):
-        for system in ("windows", "macos"):
+        # All three release builds bundle SDL3 + SDL3_ttf built/fetched outside the distro package manager, so all three pass --licenses.
+        for system in ("windows", "macos", "linux"):
             packaging = [step for step in steps_of(self.jobs[system]) if "package_game.py package" in step.get("run", "")]
             self.assertEqual(len(packaging), 1, system)
             self.assertIn("--licenses", packaging[0]["run"], system)
-        self.assertNotIn("--licenses", "\n".join(scripts_of(self.jobs["linux"])), "a distribution's libraries have their copyright files in the package that owns them")
 
     def test_every_system_builds_with_release_build_on_and_never_allows_dev_build(self):
         for system in SYSTEMS:

@@ -285,7 +285,10 @@ def check_data_names(names, root: Path | None = None) -> None:
 LICENSE_FILE_NAME = re.compile(r"^(LICEN[CS]E|UNLICENSE|COPYING|COPYRIGHT|NOTICE|LGPL|GPL|AGPL|MIT|BSD|APACHE)([-_.].*)?$", re.I)
 # The libraries that a library carries inside it (statically linked): the SDL2_ttf of the Visual C++ build and of the macOS build (SDL's own vendored FreeType and HarfBuzz) need their texts too. On
 # Linux the distribution's SDL2_ttf links them as libraries of their own, which are found by name.
-CARRIED_LIBRARIES = {"windows": {"SDL2_ttf": ("freetype", "harfbuzz")}, "macos": {"SDL2_ttf": ("freetype", "harfbuzz")}}
+CARRIED_LIBRARIES = {
+    "windows": {"SDL2_ttf": ("freetype", "harfbuzz"), "SDL3_ttf": ("freetype", "harfbuzz")},
+    "macos": {"SDL2_ttf": ("freetype", "harfbuzz"), "SDL3_ttf": ("freetype", "harfbuzz")},
+}
 
 
 def library_family(file_name: str) -> str:
@@ -1136,7 +1139,7 @@ def check(args) -> int:
             raise PackageError("%s: %s" % (archive.name, "; ".join(problems)))
         elsewhere = Path(work) / "elsewhere"
         elsewhere.mkdir()
-        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy")
         before = snapshot(folder)
         said = subprocess.run([str(program), "--version"], capture_output=True, text=True, cwd=elsewhere, env=env, timeout=120)
         print(said.stdout.strip())

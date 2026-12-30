@@ -1,7 +1,7 @@
 #pragma once
 
 // glTF 2.0 (.glb) rigid-node mesh merger, RGBA32F pose texture baker, and shared GL texture cache.
-// Separates pure-CPU parsing & animation baking (testable without a GPU under SDL_VIDEODRIVER=dummy)
+// Separates pure-CPU parsing & animation baking (testable without a GPU under SDL_VIDEO_DRIVER=dummy)
 // from OpenGL 3.3 Core / WebGL2 GPU upload via ants::gl::*.
 
 #include "ants_app/gl_api.hpp"

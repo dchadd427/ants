@@ -108,12 +108,12 @@
           "to": "bin/ants.exe"
         },
         {
-          "from": "../build/src/ants_app/Release/SDL2.dll",
-          "to": "bin/SDL2.dll"
+          "from": "../build/src/ants_app/Release/SDL3.dll",
+          "to": "bin/SDL3.dll"
         },
         {
-          "from": "../build/src/ants_app/Release/SDL2_ttf.dll",
-          "to": "bin/SDL2_ttf.dll"
+          "from": "../build/src/ants_app/Release/SDL3_ttf.dll",
+          "to": "bin/SDL3_ttf.dll"
         }
       ]
     },

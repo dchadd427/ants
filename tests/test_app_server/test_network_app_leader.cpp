@@ -1,5 +1,6 @@
 // Tests of the network in the application: the leader of a dedicated server's room, ping and delay, the hidden page of the web build
 #include "network_app_fixtures.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 
 // The first player in the room of a dedicated server is its LEADER (protocol 7): its setup screen is the host's, with START, in a "server room" mode
@@ -129,7 +130,7 @@ void run_leader_tests() {
             ASSERT_TRUE(app.map_select().is_locked());
             click_start(app);
             app.map_select().handle_key_down(SDLK_RETURN);
-            app.map_select().handle_key_down(SDLK_s);
+            app.map_select().handle_key_down(SDLK_S);
             hall.step(300);
             ASSERT_EQ(server.status("LEAD-APP").ignored_start_requests, 0u);                // nothing was sent
             ASSERT_TRUE(server.status("LEAD-APP").state == server::RoomState::Loading);
@@ -178,7 +179,7 @@ void run_leader_tests() {
             ASSERT_EQ(room.status, std::string(sim::strings::text(sim::strings::kWaitingForHost)));
             ASSERT_TRUE(MapSelectScreen::row_seats(room) == Rows({1, 0, -1, -1}));          // itself first, then the other
             app.map_select().handle_key_down(SDLK_RETURN);
-            app.map_select().handle_key_down(SDLK_s);
+            app.map_select().handle_key_down(SDLK_S);
             click_start(app);
             hall.step(1000);
             const server::RoomStatus s = server.status("LEAD-SWITCH");
@@ -266,9 +267,9 @@ void run_leader_tests() {
     const auto button_event = [](Uint32 type, Uint8 clicks) {
         SDL_Event e{};
         e.type = type;
-        e.button.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
+        e.button.windowID = SDL_GetWindowID(ants::app::sdl::first_window());
         e.button.button = SDL_BUTTON_LEFT;
-        e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         e.button.clicks = clicks;
         e.button.x = 1160;
         e.button.y = 900;
@@ -276,12 +277,12 @@ void run_leader_tests() {
     };
     const auto key_event = [](SDL_Keycode sym, bool repeat) {
         SDL_Event e{};
-        e.type = SDL_KEYDOWN;
-        e.key.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
-        e.key.state = SDL_PRESSED;
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.windowID = SDL_GetWindowID(ants::app::sdl::first_window());
+        e.key.down = true;
         e.key.repeat = repeat ? 1 : 0;
-        e.key.keysym.sym = sym;
-        e.key.keysym.scancode = SDL_GetScancodeFromKey(sym);
+        e.key.key = sym;
+        e.key.scancode = SDL_GetScancodeFromKey(sym, nullptr);
         SDL_PushEvent(&e);
     };
 
@@ -298,25 +299,25 @@ void run_leader_tests() {
         // two players are in: a request of the leader now starts the match, so whatever reaches START shows
         app.finish_loading();
         ASSERT_EQ(app.state(), AppState::QuickHelp);
-        button_event(SDL_MOUSEBUTTONDOWN, 1);                                       // the click on START! of the quick help
-        button_event(SDL_MOUSEBUTTONUP, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);                                       // the click on START! of the quick help
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_EQ(app.state(), AppState::MapSelect);
         ASSERT_EQ(app.mouse_screen_x(), 580);                                       // (the window point is the picture point (580, 450): on both buttons)
         ASSERT_EQ(app.mouse_screen_y(), 450);
         ASSERT_TRUE(app.map_select().leads_server_room() && app.closing_click_pending());
         ASSERT_FALSE(app.quick_help_start_button().pressed());
-        button_event(SDL_MOUSEBUTTONDOWN, 2);                                       // the second click of the double click (SDL counts it): it would press the leader's START
-        button_event(SDL_MOUSEBUTTONUP, 2);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 2);                                       // the second click of the double click (SDL counts it): it would press the leader's START
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 2);
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.map_select().start_button().pressed());
         ASSERT_TRUE(app.map_select().start_button().hovered());                     // (the pointer is on it: a hover, nothing pressed)
-        button_event(SDL_MOUSEBUTTONDOWN, 3);                                       // and a third
-        button_event(SDL_MOUSEBUTTONUP, 3);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 3);                                       // and a third
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 3);
         app.run_frame_with_delta(0.001f);
         SDL_Delay(150);
-        button_event(SDL_MOUSEBUTTONDOWN, 1);                                       // a click that SDL does not count as part of the sequence (a hand moves the pointer more than a pixel
-        button_event(SDL_MOUSEBUTTONUP, 1);                                         // between the clicks of a double click), 150 ms later: still within the double-click time
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);                                       // a click that SDL does not count as part of the sequence (a hand moves the pointer more than a pixel
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);                                         // between the clicks of a double click), 150 ms later: still within the double-click time
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.map_select().start_button().pressed());
         hall.step(800);
@@ -328,13 +329,13 @@ void run_leader_tests() {
             ASSERT_TRUE(s.state == server::RoomState::Waiting && s.ignored_start_requests == 0 && s.joined == 2);      // nothing was asked of the server
         }
         SDL_Delay(600);                                                             // the double-click time is over
-        button_event(SDL_MOUSEBUTTONDOWN, 2);                                       // (a press that SDL counts as part of a sequence is swallowed whenever it comes: SDL decides that)
-        button_event(SDL_MOUSEBUTTONUP, 2);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 2);                                       // (a press that SDL counts as part of a sequence is swallowed whenever it comes: SDL decides that)
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 2);
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.map_select().start_button().pressed());
         ASSERT_TRUE(app.closing_click_pending());
-        button_event(SDL_MOUSEBUTTONDOWN, 1);                                       // a click that begins now: the screen's. START asks, and the server starts the match with the two of them
-        button_event(SDL_MOUSEBUTTONUP, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);                                       // a click that begins now: the screen's. START asks, and the server starts the match with the two of them
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.closing_click_pending());
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
@@ -355,7 +356,7 @@ void run_leader_tests() {
         ASSERT_TRUE(hall.until([&]() { return bob.net.phase() == net::NetGame::Phase::Room && app.net()->room().slots[1].state == net::SlotState::Client; }, 8000));
         app.finish_loading();
         ASSERT_EQ(app.state(), AppState::QuickHelp);
-        button_event(SDL_MOUSEBUTTONDOWN, 1);                                       // a press on START! of the quick help that is still held when a key closes the quick help
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);                                       // a press on START! of the quick help that is still held when a key closes the quick help
         app.run_frame_with_delta(0.001f);
         ASSERT_TRUE(app.quick_help_start_button().pressed());
         key_event(SDLK_RETURN, false);                                              // Enter closes it ...
@@ -366,9 +367,9 @@ void run_leader_tests() {
         key_event(SDLK_RETURN, true);                                               // ... and is held: its repeats, and the repeats of S
         key_event(SDLK_RETURN, true);
         key_event(SDLK_KP_ENTER, true);
-        key_event(SDLK_s, true);
+        key_event(SDLK_S, true);
         key_event(SDLK_RETURN, true);
-        button_event(SDL_MOUSEBUTTONUP, 1);                                         // and the mouse button of the press that began on the quick help is released over START
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);                                         // and the mouse button of the press that began on the quick help is released over START
         app.run_frame_with_delta(0.001f);
         hall.step(800);
         ASSERT_EQ(app.state(), AppState::MapSelect);
@@ -378,8 +379,8 @@ void run_leader_tests() {
             ASSERT_TRUE(s.state == server::RoomState::Waiting && s.ignored_start_requests == 0 && s.joined == 2);
         }
         ASSERT_FALSE(app.closing_click_pending());                                  // a key that closes the quick help leaves no memory of a click behind
-        button_event(SDL_MOUSEBUTTONDOWN, 1);                                       // so a fresh click, here a moment after the key (inside the double-click time), is the screen's:
-        button_event(SDL_MOUSEBUTTONUP, 1);                                         // START asks, and the server starts the match
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);                                       // so a fresh click, here a moment after the key (inside the double-click time), is the screen's:
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);                                         // START asks, and the server starts the match
         app.run_frame_with_delta(0.001f);
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_TRUE(server.status("LEAD-KEY").state == server::RoomState::Running && server.status("LEAD-KEY").joined == 2);
@@ -398,8 +399,8 @@ void run_leader_tests() {
         ASSERT_TRUE(hall.until([&]() { return bob.net.phase() == net::NetGame::Phase::Room && app.net()->room().slots[1].state == net::SlotState::Client; }, 8000));
         ASSERT_FALSE(app.closing_click_pending());
         app.finish_loading();
-        button_event(SDL_MOUSEBUTTONDOWN, 1);
-        button_event(SDL_MOUSEBUTTONUP, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_EQ(app.state(), AppState::MapSelect);
         ASSERT_TRUE(app.closing_click_pending());
@@ -426,15 +427,15 @@ void run_leader_tests() {
         Duo duo{app, bob};
         ASSERT_TRUE(duo.until([&]() { return app.net()->room().slots[1].state == net::SlotState::Client && app.net()->can_start(); }, 8000));
         app.finish_loading();
-        button_event(SDL_MOUSEBUTTONDOWN, 1);
-        button_event(SDL_MOUSEBUTTONUP, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 1);
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_EQ(app.state(), AppState::MapSelect);
         ASSERT_FALSE(app.closing_click_pending());                                  // a host is not a machine that joined a room: nothing is held back
-        button_event(SDL_MOUSEBUTTONDOWN, 2);
+        button_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 2);
         app.run_frame_with_delta(0.001f);
         ASSERT_TRUE(app.map_select().start_button().pressed());                     // the second click presses the host's START
-        button_event(SDL_MOUSEBUTTONUP, 2);
+        button_event(SDL_EVENT_MOUSE_BUTTON_UP, 2);
         app.run_frame_with_delta(0.001f);
         ASSERT_TRUE(duo.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_EQ(app.sim().roster_mask(), 0x03);
@@ -446,12 +447,12 @@ void run_leader_tests() {
     const auto wide_button = [](Uint32 type, int32_t x, int32_t y, Uint8 clicks) {
         SDL_Event e{};
         e.type = type;
-        e.button.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
+        e.button.windowID = SDL_GetWindowID(ants::app::sdl::first_window());
         e.button.button = SDL_BUTTON_LEFT;
-        e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         e.button.clicks = clicks;
-        e.button.x = x;
-        e.button.y = y;
+        e.button.x = static_cast<float>(x);
+        e.button.y = static_cast<float>(y);
         SDL_PushEvent(&e);
     };
 
@@ -480,21 +481,21 @@ void run_leader_tests() {
         ASSERT_EQ(app.state(), AppState::QuickHelp);
         ASSERT_TRUE(app.picture() == LayoutRect({0, 0, 960, 540}));                 // (the quick help is the whole canvas: its wide page)
         ASSERT_TRUE(app.quick_help_start_button().up_rect() == ButtonRect({849, 497, 98, 27}));
-        wide_button(SDL_MOUSEBUTTONDOWN, 895, 510, 1);                              // the click on START! of the quick help (in the bottom right corner)
-        wide_button(SDL_MOUSEBUTTONUP, 895, 510, 1);
+        wide_button(SDL_EVENT_MOUSE_BUTTON_DOWN, 895, 510, 1);                              // the click on START! of the quick help (in the bottom right corner)
+        wide_button(SDL_EVENT_MOUSE_BUTTON_UP, 895, 510, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_EQ(app.state(), AppState::MapSelect);
         ASSERT_TRUE(app.picture() == LayoutRect({0, 0, 960, 540}));
         ASSERT_TRUE(app.closing_click_pending());
         ASSERT_TRUE(app.map_select().start_button().hovered());                     // (the pointer is where the click was, over the wide START: a hover, nothing pressed)
         ASSERT_FALSE(app.map_select().start_button().pressed());
-        wide_button(SDL_MOUSEBUTTONDOWN, 895, 512, 1);                              // a quick click on the wide START: the rest of the gesture (within the double-click time), swallowed
-        wide_button(SDL_MOUSEBUTTONUP, 895, 512, 1);
+        wide_button(SDL_EVENT_MOUSE_BUTTON_DOWN, 895, 512, 1);                              // a quick click on the wide START: the rest of the gesture (within the double-click time), swallowed
+        wide_button(SDL_EVENT_MOUSE_BUTTON_UP, 895, 512, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.map_select().start_button().pressed());
         ASSERT_TRUE(app.map_select().start_button().hovered());                     // (the pointer is there: a hover, nothing pressed)
-        wide_button(SDL_MOUSEBUTTONDOWN, 895, 512, 2);                              // a second click that SDL counts
-        wide_button(SDL_MOUSEBUTTONUP, 895, 512, 2);
+        wide_button(SDL_EVENT_MOUSE_BUTTON_DOWN, 895, 512, 2);                              // a second click that SDL counts
+        wide_button(SDL_EVENT_MOUSE_BUTTON_UP, 895, 512, 2);
         app.run_frame_with_delta(0.001f);
         hall.step(800);
         ASSERT_EQ(app.state(), AppState::MapSelect);
@@ -504,8 +505,8 @@ void run_leader_tests() {
             ASSERT_TRUE(s.state == server::RoomState::Waiting && s.ignored_start_requests == 0 && s.joined == 2);      // nothing was asked of the server
         }
         SDL_Delay(600);                                                             // the double-click time is over
-        wide_button(SDL_MOUSEBUTTONDOWN, 895, 512, 1);                              // a click that begins now: the screen's. START asks, and the server starts the match with the two of them
-        wide_button(SDL_MOUSEBUTTONUP, 895, 512, 1);
+        wide_button(SDL_EVENT_MOUSE_BUTTON_DOWN, 895, 512, 1);                              // a click that begins now: the screen's. START asks, and the server starts the match with the two of them
+        wide_button(SDL_EVENT_MOUSE_BUTTON_UP, 895, 512, 1);
         app.run_frame_with_delta(0.001f);
         ASSERT_FALSE(app.closing_click_pending());
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));

@@ -48,11 +48,11 @@ void run_start_menu_app_options_tests() {
         ASSERT_TRUE(app.init(cfg));
         click(app, MenuId::JoinWithCode);
         click(app, MenuId::Code);
-        press(app, SDLK_v, KMOD_GUI);
+        press(app, SDLK_V, SDL_KMOD_GUI);
         ASSERT_EQ(app.start_menu().code(), std::string("k7m2xq"));
-        press(app, SDLK_a, KMOD_CTRL);
+        press(app, SDLK_A, SDL_KMOD_CTRL);
         clipboard = "another-1";
-        press(app, SDLK_v, KMOD_CTRL);
+        press(app, SDLK_V, SDL_KMOD_CTRL);
         ASSERT_EQ(app.start_menu().code(), std::string("another-1"));
         press(app, SDLK_ESCAPE);
         menu_host(app, "Hostess", 0, 1);
@@ -74,15 +74,15 @@ void run_start_menu_app_options_tests() {
         Application app;
         Hall hall{&server, &app, {}, nullptr, false};
         ASSERT_TRUE(app.init(menu_config(server.address(), temp.file("s.ini"))));         // no clipboard hooks: the defaults, SDL's own
-        ASSERT_EQ(SDL_SetClipboardText("  k7m2xq \n"), 0);
+        ASSERT_TRUE(SDL_SetClipboardText("  k7m2xq \n"));
         click(app, MenuId::JoinWithCode);
         click(app, MenuId::Code);
-        press(app, SDLK_v, KMOD_GUI);
+        press(app, SDLK_V, SDL_KMOD_GUI);
         ASSERT_EQ(app.start_menu().code(), std::string("k7m2xq"));
         press(app, SDLK_ESCAPE);
         menu_host(app, "Hostess", 0, 1);
         ASSERT_TRUE(hall.until([&]() { return on_panel(app, MenuPanel::Room); }, 8000));
-        ASSERT_EQ(SDL_SetClipboardText("something else"), 0);
+        ASSERT_TRUE(SDL_SetClipboardText("something else"));
         click(app, MenuId::Copy);
         char* text = SDL_GetClipboardText();
         ASSERT_TRUE(text != nullptr);
@@ -298,14 +298,14 @@ void run_start_menu_app_options_tests() {
         ASSERT_TRUE(app.start_menu().find_element(MenuId::HostOnline, host));
         const int32_t x = host.rect.x + host.rect.w / 2;
         const int32_t y = host.rect.y + host.rect.h / 2;
-        push(mouse_event(SDL_MOUSEMOTION, x, y));
-        push(mouse_event(SDL_MOUSEBUTTONDOWN, x, y));
-        push(mouse_event(SDL_MOUSEBUTTONUP, x, y));
+        push(mouse_event(SDL_EVENT_MOUSE_MOTION, x, y));
+        push(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+        push(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
         app.run_frame_with_delta(0.016f);
         ASSERT_EQ(app.start_menu().panel(), MenuPanel::Host);
         SDL_Event quit;
         std::memset(&quit, 0, sizeof(quit));
-        quit.type = SDL_QUIT;
+        quit.type = SDL_EVENT_QUIT;
         push(quit);
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.is_running());
@@ -321,11 +321,11 @@ void run_start_menu_app_options_tests() {
         const int32_t x = single.rect.x + single.rect.w / 2;
         const int32_t y = single.rect.y + single.rect.h / 2;
         const size_t base = app.audio_mixer().active_channel_count();
-        app.handle_menu_event(mouse_event(SDL_MOUSEMOTION, x, y));
+        app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_MOTION, x, y));
         ASSERT_EQ(app.audio_mixer().active_channel_count(), base);                           // the hover makes no sound
-        app.handle_menu_event(mouse_event(SDL_MOUSEBUTTONDOWN, x, y));
+        app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
         ASSERT_EQ(app.audio_mixer().active_channel_count(), base + 1);                       // the click at the press
-        app.handle_menu_event(mouse_event(SDL_MOUSEBUTTONUP, x, y));
+        app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
         ASSERT_EQ(app.start_menu().panel(), MenuPanel::Single);
         press(app, SDLK_ESCAPE);
         click(app, MenuId::JoinWithCode);
@@ -413,7 +413,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.swallow_menu_gesture(2, 0x7FFFFFFFu));
             ASSERT_TRUE(app.menu_gesture_pending());
             // a click after the double-click time is a new click: the screen's, and the rule ends
-            ASSERT_FALSE(app.swallow_menu_gesture(1, SDL_GetTicks() + Application::kDoubleClickMs + 50));
+            ASSERT_FALSE(app.swallow_menu_gesture(1, ants::app::sdl::ticks_ms() + Application::kDoubleClickMs + 50));
             ASSERT_FALSE(app.menu_gesture_pending());
             queue_click(entry, 1);
             app.run_frame_with_delta(0.016f);
@@ -436,7 +436,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.start_menu().bots().empty());
             ASSERT_TRUE(read_file(temp.file("b.ini")).find("bots") == std::string::npos);   // nothing was saved
             // a cycler is clicked twice on purpose when the panel is the same: a double click on a row changes it twice (no screen changed)
-            ASSERT_FALSE(app.swallow_menu_gesture(1, SDL_GetTicks() + 2 * Application::kDoubleClickMs));
+            ASSERT_FALSE(app.swallow_menu_gesture(1, ants::app::sdl::ticks_ms() + 2 * Application::kDoubleClickMs));
             const Pt row = middle_of(app, MenuId::Seat2);
             queue_click(row, 1);
             queue_click(row, 2);
@@ -474,8 +474,8 @@ void run_start_menu_app_options_tests() {
         }
         {   // the loading screen: its closing click and the second click on "Quit" ended the program
             Application app;
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                                      // a real window without a screen (as test 7.8e of the integration suite has)
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                                      // a real window without a screen (as test 7.8e of the integration suite has)
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             ApplicationConfig cfg = menu_config("127.0.0.1:1", ini(temp, "e.ini"));
             cfg.headless = false;
             cfg.skip_intro = false;
@@ -535,9 +535,9 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing; }, 20000));
             hall.step(6000);
             SDL_KeyboardEvent q_ev{};
-            q_ev.type = SDL_KEYDOWN;
-            q_ev.keysym.sym = SDLK_q;
-            q_ev.keysym.mod = KMOD_LCTRL;
+            q_ev.type = SDL_EVENT_KEY_DOWN;
+            q_ev.key = SDLK_Q;
+            q_ev.mod = SDL_KMOD_LCTRL;
             app.handle_key_down(q_ev);
             ASSERT_TRUE(app.hud().is_quit_dialog_open());
             const Pt yes{204, 272};                                                           // the Yes button (180, 260, 49 x 24)
@@ -624,21 +624,21 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(read_file(temp.file("d.ini")).find("name=Zed") == std::string::npos);   // not yet: the field was not left
             SDL_Event quit;
             std::memset(&quit, 0, sizeof(quit));
-            quit.type = SDL_QUIT;
+            quit.type = SDL_EVENT_QUIT;
             queue_event(quit);
             app.run_frame_with_delta(0.016f);
             ASSERT_FALSE(app.is_running());
             ASSERT_HAS(read_file(temp.file("d.ini")), "name=Zed");
         }
-        {   // an input method's composition in progress is not text: only what it commits (SDL_TEXTINPUT) is
+        {   // an input method's composition in progress is not text: only what it commits (SDL_EVENT_TEXT_INPUT) is
             Application app;
             ASSERT_TRUE(app.init(menu_config(server.address(), ini(temp, "e.ini"))));
             click(app, MenuId::JoinWithCode);
             ASSERT_EQ(app.start_menu().selected(), MenuId::Code);
             SDL_Event editing;
             std::memset(&editing, 0, sizeof(editing));
-            editing.type = SDL_TEXTEDITING;
-            std::snprintf(editing.edit.text, sizeof(editing.edit.text), "%s", "ni");
+            editing.type = SDL_EVENT_TEXT_EDITING;
+            editing.edit.text = "ni";
             editing.edit.length = 2;
             app.handle_menu_event(editing);
             ASSERT_EQ(app.start_menu().code(), std::string(""));
@@ -659,7 +659,7 @@ void run_start_menu_app_options_tests() {
             app.pump_network(0.01f);
             ASSERT_EQ(app.state(), AppState::MapSelect);
             ASSERT_FALSE(app.network_active());
-            app.map_select().handle_key_down(SDLK_q);                                         // Leave
+            app.map_select().handle_key_down(SDLK_Q);                                         // Leave
             ASSERT_FALSE(app.is_running());
         }
         {
@@ -673,18 +673,18 @@ void run_start_menu_app_options_tests() {
             ASSERT_EQ(app.state(), AppState::Playing);
             for (int i = 0; i < 160; ++i) app.update_simulation(0.05f);                      // the "get ready" dialog is over
             SDL_KeyboardEvent q_ev{};
-            q_ev.type = SDL_KEYDOWN;
-            q_ev.keysym.sym = SDLK_q;
-            q_ev.keysym.mod = KMOD_LCTRL;
+            q_ev.type = SDL_EVENT_KEY_DOWN;
+            q_ev.key = SDLK_Q;
+            q_ev.mod = SDL_KMOD_LCTRL;
             app.handle_key_down(q_ev);
             ASSERT_TRUE(app.hud().is_quit_dialog_open());
             SDL_KeyboardEvent y_ev{};
-            y_ev.type = SDL_KEYDOWN;
-            y_ev.keysym.sym = SDLK_y;
+            y_ev.type = SDL_EVENT_KEY_DOWN;
+            y_ev.key = SDLK_Y;
             app.handle_key_down(y_ev);
             ASSERT_TRUE(app.is_running());                                                     // (unconditional 3D mode: leaving a single-player match returns to Map Selection lobby instead of exiting the app)
             ASSERT_EQ(app.state(), AppState::MapSelect);
-            app.map_select().handle_key_down(SDLK_q);                                         // Leave from MapSelect still exits cleanly
+            app.map_select().handle_key_down(SDLK_Q);                                         // Leave from MapSelect still exits cleanly
             ASSERT_FALSE(app.is_running());
         }
         for (const bool holds : {false, true}) {   // the room closes under a player who sits at seat 1 with the quit dialog, the match's quick help and the options open: back at the menu with all of them closed, seat 0 again (a server that holds no seats says "lost"; the default's answer is the way back's refusal)
@@ -965,7 +965,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.map_select().leads_server_room());
             ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Medium bots."));
             const size_t channels = app.audio_mixer().active_channel_count();
-            app.room_key_down(SDLK_s, 0, false);                                               // START, alone: one person is enough with a fill
+            app.room_key_down(SDLK_S, 0, false);                                               // START, alone: one person is enough with a fill
             ASSERT_EQ(app.audio_mixer().active_channel_count(), channels);                     // (no can't-go cue)
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing; }, 20000));
             const server::RoomStatus s = server.status(code);
@@ -1059,7 +1059,7 @@ void run_start_menu_app_options_tests() {
         hall.step(700);
         ASSERT_EQ(app.map_select().room().status, std::string("Press START MATCH when all players are Ready."));
         const size_t channels = app.audio_mixer().active_channel_count();
-        app.room_key_down(SDLK_s, 0, false);                                                   // alone and without a fill: the can't-go cue, as ever
+        app.room_key_down(SDLK_S, 0, false);                                                   // alone and without a fill: the can't-go cue, as ever
         ASSERT_EQ(app.audio_mixer().active_channel_count(), channels + 1);
         hall.step(1000);
         ASSERT_TRUE(server.status("JOIN-FILL").state == server::RoomState::Waiting && server.status("JOIN-FILL").bots.empty());
@@ -1091,7 +1091,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.state() == AppState::MapSelect && app.map_select().leads_server_room() && app.map_select().wide_layout());
             ASSERT_TRUE(app.map_select().chat_panel().visible && app.map_select().chat_panel().lines.empty());     // (the second room starts with an empty box)
             ASSERT_EQ(app.map_select().fill_footer()[1], std::string("Medium bots"));
-            app.room_key_down(SDLK_t, 0, false);
+            app.room_key_down(SDLK_T, 0, false);
             app.room_text_input("t");
             app.room_text_input("half a line");
             hall.step(30);
@@ -1100,7 +1100,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.net()->chat("only the leader here"));
             ASSERT_TRUE(hall.until([&]() { return app.map_select().chat_panel().lines.size() == 1; }, 8000));
             hall.step(500);
-            app.room_key_down(SDLK_q, 0, false);                                               // Leave Game: back at the menu, the room is gone
+            app.room_key_down(SDLK_Q, 0, false);                                               // Leave Game: back at the menu, the room is gone
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::StartMenu && app.net() == nullptr; }, 8000));
             ASSERT_FALSE(app.map_select().chat_panel().visible);
             ASSERT_TRUE(app.map_select().chat_panel().lines.empty() && app.map_select().chat_panel().typed.empty() && !app.map_select().chat_panel().caret);
@@ -1145,7 +1145,7 @@ void run_start_menu_app_options_tests() {
             ASSERT_TRUE(app.state() == AppState::MapSelect && app.map_select().leads_server_room());
             const std::string status = app.map_select().room().status;                         // (the plan in the longest way that fits the label)
             ASSERT_TRUE(status.find("Easy") != std::string::npos && status.find("Hard") != std::string::npos && status.find("Green + Red") != std::string::npos);
-            app.room_key_down(SDLK_s, 0, false);                                               // START, alone
+            app.room_key_down(SDLK_S, 0, false);                                               // START, alone
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing; }, 20000));
             const server::RoomStatus s = server.status(code);
             ASSERT_TRUE(s.state == server::RoomState::Running && s.joined == 3 && s.bots.size() == 2);

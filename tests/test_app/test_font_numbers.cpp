@@ -6,7 +6,7 @@
 //   * the shrink of a damage or heal number (health::scale_at: 1 at birth, 0.7 at its end, ease-out) about its own middle: it stays over the ant while it gets smaller;
 //   * begin_native / end_native put SDL's logical size and the clip back; the cache of pictures and fonts is bounded; with no face the classic numbers are drawn.
 // Usage: test_font_numbers. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cmath>
 #include <cstdio>
@@ -19,6 +19,7 @@
 #include "zoom_scene.hpp"
 
 #include "ants_app/floating_text_scale.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
@@ -286,27 +287,27 @@ void test_output_and_cache(const assets::AssetArchive& arc) {
     rig.renderer.refit_canvas();
     {
         int lw = 0, lh = 0;
-        SDL_RenderGetLogicalSize(sdl, &lw, &lh);
+        SDL_GetRenderLogicalPresentation(sdl, &lw, &lh, nullptr);
         check(lw == kWideW && lh == kWideH, "the logical size is the canvas's");
         const SDL_Rect clip{10, 20, 300, 200};
-        SDL_RenderSetClipRect(sdl, &clip);
+        SDL_SetRenderClipRect(sdl, &clip);
         const Renderer::NativeFrame f = rig.renderer.begin_native();
         check(f.on && std::fabs(f.scale - 2.0) < 1e-9, "begin_native: the output has 2 pixels to a canvas pixel");
-        SDL_RenderGetLogicalSize(sdl, &lw, &lh);
+        SDL_GetRenderLogicalPresentation(sdl, &lw, &lh, nullptr);
         check(lw == 0 && lh == 0, "...and SDL's logical size is off while the numbers are copied");
         SDL_Rect inside{};
-        SDL_RenderGetClipRect(sdl, &inside);
+        SDL_GetRenderClipRect(sdl, &inside);
         check(inside.x == f.x + 20 && inside.y == f.y + 40 && inside.w == 600 && inside.h == 400, "...the clip is the same rectangle in output pixels");
         rig.renderer.end_native(f);
-        SDL_RenderGetLogicalSize(sdl, &lw, &lh);
+        SDL_GetRenderLogicalPresentation(sdl, &lw, &lh, nullptr);
         check(lw == kWideW && lh == kWideH, "end_native: the logical size is the canvas's again");
         SDL_Rect back{};
-        SDL_RenderGetClipRect(sdl, &back);
-        check(SDL_RenderIsClipEnabled(sdl) == SDL_TRUE && back.x == 10 && back.y == 20 && back.w == 300 && back.h == 200, "...and the clip is the one that was set");
-        SDL_RenderSetClipRect(sdl, nullptr);
+        SDL_GetRenderClipRect(sdl, &back);
+        check(SDL_RenderClipEnabled(sdl) == true && back.x == 10 && back.y == 20 && back.w == 300 && back.h == 200, "...and the clip is the one that was set");
+        SDL_SetRenderClipRect(sdl, nullptr);
         const Renderer::NativeFrame g = rig.renderer.begin_native();
         rig.renderer.end_native(g);
-        check(SDL_RenderIsClipEnabled(sdl) == SDL_FALSE, "...a canvas with no clip stays without one");
+        check(SDL_RenderClipEnabled(sdl) == false, "...a canvas with no clip stays without one");
     }
     {   // a whole frame with all three kinds leaves the logical size and the clip as they were
         rig.look(500.0, 400.0, 1.0f);
@@ -319,7 +320,7 @@ void test_output_and_cache(const assets::AssetArchive& arc) {
         rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
         rig.renderer.set_health_changes(nullptr, 0);
         int lw = 0, lh = 0;
-        SDL_RenderGetLogicalSize(sdl, &lw, &lh);
+        SDL_GetRenderLogicalPresentation(sdl, &lw, &lh, nullptr);
         check(lw == kWideW && lh == kWideH, "after a frame with hit points, a damage number and a score: the logical size is the canvas's");
     }
     {   // output resolution: the glyphs are made at the output's size (a number twice as tall in output pixels on an output twice as big)
@@ -409,9 +410,9 @@ Picture shoot_output(PixelRig& rig, hc::ChangeTracker* tracker, int64_t now) {
     rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
     rig.renderer.set_health_changes(nullptr, 0);
     Picture p;
-    SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &p.w, &p.h);
+    ants::app::sdl::render_output_size(rig.renderer.get_sdl_renderer(), &p.w, &p.h);
     p.px.assign(static_cast<size_t>(p.w) * static_cast<size_t>(p.h) * 4u, 0);
-    SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, p.px.data(), p.w * 4);
+    ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), nullptr, p.px.data(), p.w * 4);
     return p;
 }
 
@@ -524,9 +525,9 @@ void test_phone_digits_have_no_border(const assets::AssetArchive& arc) {
             rig.renderer.begin_frame();
             rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
             Picture none;
-            SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &none.w, &none.h);
+            ants::app::sdl::render_output_size(rig.renderer.get_sdl_renderer(), &none.w, &none.h);
             none.px.assign(static_cast<size_t>(none.w) * static_cast<size_t>(none.h) * 4u, 0);
-            SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, none.px.data(), none.w * 4);
+            ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), nullptr, none.px.data(), none.w * 4);
             rig.renderer.set_health_marks(kNumbers, c.per_css);
             rig.renderer.begin_frame();
             rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -534,7 +535,7 @@ void test_phone_digits_have_no_border(const assets::AssetArchive& arc) {
             with.w = none.w;
             with.h = none.h;
             with.px.assign(none.px.size(), 0);
-            SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, with.px.data(), with.w * 4);
+            ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), nullptr, with.px.data(), with.w * 4);
             const Box d = delta(none, with);
             const std::string tag = "output x" + std::to_string(c.k) + ", " + num(c.per_css) + " picture pixels per CSS pixel: ";
             check(d.n > 30, tag + "the numbers are drawn (" + std::to_string(d.n) + " pixels changed)");
@@ -621,9 +622,9 @@ void test_hidpi_scaling(const assets::AssetArchive& arc) {
         rig.look(500.0, 400.0, 1.0f);
         auto read_out = [&]() {
             Picture p;
-            SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &p.w, &p.h);
+            ants::app::sdl::render_output_size(rig.renderer.get_sdl_renderer(), &p.w, &p.h);
             p.px.assign(static_cast<size_t>(p.w) * static_cast<size_t>(p.h) * 4u, 0);
-            SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, p.px.data(), p.w * 4);
+            ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), nullptr, p.px.data(), p.w * 4);
             return p;
         };
         const Picture base = shoot_output(rig, nullptr, 0);
@@ -646,7 +647,7 @@ void test_hidpi_scaling(const assets::AssetArchive& arc) {
         score_b = delta(base, read_out());
         // Verify logical size was never altered or left off
         int lw = 0, lh = 0;
-        SDL_RenderGetLogicalSize(rig.renderer.get_sdl_renderer(), &lw, &lh);
+        SDL_GetRenderLogicalPresentation(rig.renderer.get_sdl_renderer(), &lw, &lh, nullptr);
         check(lw == kWideW && lh == kWideH, "logical size stays intact across all 4 floating text types");
     };
 
@@ -686,8 +687,8 @@ void test_hidpi_scaling(const assets::AssetArchive& arc) {
 }  // namespace
 
 int main(int, char**) {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_rule();
     SDL_Init(SDL_INIT_VIDEO);
     assets::AssetArchive arc;

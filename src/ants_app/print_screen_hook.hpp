@@ -4,11 +4,6 @@
 #include "print_screen_press.hpp"
 #include <atomic>
 #include <windows.h>
-#if __has_include(<SDL_syswm.h>)
-#include <SDL_syswm.h>
-#else
-#include <SDL2/SDL_syswm.h>
-#endif
 
 namespace ants::app {
 
@@ -18,10 +13,8 @@ class PrintScreenHook {
 public:
     explicit PrintScreenHook(SDL_Window* window) {
         if (!window) return;
-        SDL_SysWMinfo info{};
-        SDL_VERSION(&info.version);
-        if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
-        hwnd_ = info.info.win.window;
+        hwnd_ = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+        if (hwnd_ == nullptr) return;
         hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard, GetModuleHandleW(nullptr), 0);
         if (hook_) active_ = this;
         else SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Print Screen hook unavailable, using SDL");

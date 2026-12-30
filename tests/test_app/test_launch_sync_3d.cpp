@@ -217,7 +217,7 @@ int main(int argc, char* argv[]) {
             ASSERT_FALSE(ui.on_mouse_down(sr.x + 20, sr.y + 12, SDL_BUTTON_LEFT, 1280, 720));
             ASSERT_EQ(ui.on_mouse_up(sr.x + 20, sr.y + 12, SDL_BUTTON_LEFT, 1280, 720), LaunchSyncAction::None);
         }
-        for (SDL_Keycode k : {SDLK_s, SDLK_RETURN, SDLK_KP_ENTER, SDLK_UP, SDLK_DOWN, SDLK_t}) {
+        for (SDL_Keycode k : {SDLK_S, SDLK_RETURN, SDLK_KP_ENTER, SDLK_UP, SDLK_DOWN, SDLK_T}) {
             ASSERT_EQ(ui.on_key(k, 0, false), LaunchSyncAction::None);
         }
 

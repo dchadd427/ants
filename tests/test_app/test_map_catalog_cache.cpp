@@ -577,7 +577,7 @@ int main(int argc, char* argv[]) {
         ScopedTempDir tmp("mc6");
         const std::vector<uint8_t> sample_png = make_solid_png(64, 64, 56, 180, 110);
 
-        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
             ASSERT_TRUE(false);
         } else {
             // Try real OpenGL 3.3 Core window first; gracefully fall back to hidden software window if headless/dummy.
@@ -585,11 +585,11 @@ int main(int argc, char* argv[]) {
             bool using_gl = false;
             Renderer renderer;
             assets::AssetArchive dummy_assets;
-            const char* drv = std::getenv("SDL_VIDEODRIVER");
+            const char* drv = std::getenv("SDL_VIDEO_DRIVER");
             const bool is_dummy = (drv != nullptr && std::strcmp(drv, "dummy") == 0);
             if (!is_dummy) {
                 Gl2dBackend::configure_gl_attributes();
-                win = SDL_CreateWindow("ants_test_mc6", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                win = SDL_CreateWindow("ants_test_mc6",
                                        640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
                 if (win != nullptr && renderer.init(win, dummy_assets, BackendKind::Gl2d)) {
                     using_gl = true;
@@ -599,7 +599,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (!using_gl) {
-                win = SDL_CreateWindow("ants_test_mc6_sw", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                win = SDL_CreateWindow("ants_test_mc6_sw",
                                        640, 480, SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(win != nullptr);
                 ASSERT_TRUE(renderer.init(win, dummy_assets, BackendKind::Sdl2d));

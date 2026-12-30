@@ -9,7 +9,7 @@
 //   - the attack click on an enemy ant that walks: the share of the clicks that are still an attack when the order lands;
 //   - the hop of a re-order: the engine puts a walking ant on the middle of its tile when it is given a new order, and the picture draws no jump of it, in a game of one machine and over a link.
 // The numbers are printed (ANTS_LINK_TABLE=1 plays the whole grid); the assertions hold what the prediction promises.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include "shaped_link_fixtures.hpp"
 #include "ants_app/health_changes.hpp"

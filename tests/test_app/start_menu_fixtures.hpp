@@ -336,7 +336,7 @@ inline std::vector<Variant> all_variants() {
     v.push_back({"the room, copy failed", [](Rig& r) {
         r.clipboard.writable = false;
         r.menu.show_room("k7m2xq", 2, 4);
-        r.key(SDLK_c, KMOD_GUI);
+        r.key(SDLK_C, SDL_KMOD_GUI);
     }});
     return v;
 }

@@ -66,6 +66,7 @@ int explicit_slot_of(int slot_field, std::string_view code) noexcept {
     return (s >= 1 && s <= kMaxLobbySlot) ? s : 0;
 }
 
+#if !defined(__EMSCRIPTEN__)
 double random_jitter_unit() noexcept {
     try {
         const uint32_t raw = default_random_u32();
@@ -74,6 +75,7 @@ double random_jitter_unit() noexcept {
         return 0.5;
     }
 }
+#endif
 
 }  // namespace
 

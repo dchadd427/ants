@@ -624,7 +624,7 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(rig.pictures->ready((rig.dir.path / "report-map.lvl").string()));
             const std::string report = read_file(fs::path(rig.config.dir) / "report.txt");
             ASSERT_TRUE(report.find("fds:\n") != std::string::npos);                    // (none above the three that are the child's own: nothing after "fds:")
-            for (const char* name : {"SDL_AUDIODRIVER", "SDL_RENDER_DRIVER", "SDL_VIDEODRIVER"}) ASSERT_TRUE(report.find(name) != std::string::npos);
+            for (const char* name : {"SDL_AUDIO_DRIVER", "SDL_RENDER_DRIVER", "SDL_VIDEO_DRIVER"}) ASSERT_TRUE(report.find(name) != std::string::npos);
             for (const char* name : {"PATH", "HOME", "USER", "ANTS_"}) ASSERT_TRUE(report.substr(report.find("env:"), report.find("stdin:") - report.find("env:")).find(name) == std::string::npos);          // (nothing of the server's)
             ASSERT_TRUE(report.find("stdin: 0\n") != std::string::npos);
             ASSERT_TRUE(report.find("cwd: /\n") != std::string::npos);                  // (the root folder, never the server's own: /results holds the control secret and the database)

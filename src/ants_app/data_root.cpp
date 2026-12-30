@@ -5,15 +5,7 @@
 #include <system_error>
 
 #if !defined(__EMSCRIPTEN__)
-  #if defined(__has_include)
-    #if __has_include(<SDL.h>)
-      #include <SDL.h>
-    #elif __has_include(<SDL2/SDL.h>)
-      #include <SDL2/SDL.h>
-    #endif
-  #else
-    #include <SDL2/SDL.h>
-  #endif
+  #include <SDL3/SDL.h>
 #endif
 
 namespace ants::app {
@@ -24,11 +16,9 @@ std::string program_folder() {
 #if defined(__EMSCRIPTEN__)
     return {};
 #else
-    char* base = SDL_GetBasePath();                       // (SDL_free'd: SDL's own memory)
+    const char* base = SDL_GetBasePath();                 // (SDL3 owns and caches it: not freed)
     if (base == nullptr) return {};
-    std::string folder = base;
-    SDL_free(base);
-    return folder;
+    return std::string(base);
 #endif
 }
 

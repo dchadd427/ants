@@ -333,15 +333,15 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(hud.get_selected_ant_ids().empty());
         // Ctrl+S gives the Stop order to a selection that the shown world has; `b` is only the engine's, so the keys do nothing for it
         hud.select_ant(b);
-        hud.handle_key_down('s', engine, cam, KMOD_CTRL);
+        hud.handle_key_down('s', engine, cam, SDL_KMOD_CTRL);
         ASSERT_TRUE(sink.log.empty());
         hud.select_ant(c);
-        hud.handle_key_down('s', engine, cam, KMOD_CTRL);
+        hud.handle_key_down('s', engine, cam, SDL_KMOD_CTRL);
         ASSERT_EQ(sink.log.size(), 1u);
         ASSERT_TRUE(sink.log[0].type == sim::CommandType::Stop);
         // Ctrl+A: the own ants of the shown world, and no other
         hud.clear_selection();
-        hud.handle_key_down('a', engine, cam, KMOD_CTRL);
+        hud.handle_key_down('a', engine, cam, SDL_KMOD_CTRL);
         ASSERT_TRUE(hud.is_ant_selected(a) && hud.is_ant_selected(c) && !hud.is_ant_selected(b));
         ASSERT_EQ(hud.get_selected_ant_ids().size(), 2u);
         // the pedestals: the Stop pedestal does nothing for a selection that only the engine has, and stops one that the shown world has

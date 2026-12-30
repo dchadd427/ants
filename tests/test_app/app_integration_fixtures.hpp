@@ -22,6 +22,7 @@
 #endif
 
 #include "ants_assets/asset_archive.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_sim/effect_specs.hpp"
@@ -245,15 +246,15 @@ struct PointerRig {
     SDL_Window* window{nullptr};
     uint32_t id{0};
 
-    explicit PointerRig(Application& a) : app(a), window(SDL_GetWindowFromID(1)), id(window != nullptr ? SDL_GetWindowID(window) : 0) {}
+    explicit PointerRig(Application& a) : app(a), window(ants::app::sdl::first_window()), id(window != nullptr ? SDL_GetWindowID(window) : 0) {}
     void motion(int x, int y, Uint32 state = 0, Uint32 which = 0) const {
         SDL_Event e{};
-        e.type = SDL_MOUSEMOTION;
+        e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = id;
         e.motion.which = which;
         e.motion.state = state;
-        e.motion.x = x;
-        e.motion.y = y;
+        e.motion.x = static_cast<float>(x);
+        e.motion.y = static_cast<float>(y);
         SDL_PushEvent(&e);
     }
     // a left button event; `window_id` 0 is an event of no window (SDL had no mouse focus); `clicks` is SDL's count of the click sequence (2: the second click of a double click)
@@ -263,10 +264,10 @@ struct PointerRig {
         e.button.windowID = window_id < 0 ? id : static_cast<Uint32>(window_id);
         e.button.which = which;
         e.button.button = SDL_BUTTON_LEFT;
-        e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         e.button.clicks = clicks;
-        e.button.x = x;
-        e.button.y = y;
+        e.button.x = static_cast<float>(x);
+        e.button.y = static_cast<float>(y);
         SDL_PushEvent(&e);
     }
     // a key event; `repeat` is the auto-repeat of a held key
@@ -274,17 +275,16 @@ struct PointerRig {
         SDL_Event e{};
         e.type = type;
         e.key.windowID = id;
-        e.key.state = type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
+        e.key.down = type == SDL_EVENT_KEY_DOWN;
         e.key.repeat = repeat ? 1 : 0;
-        e.key.keysym.sym = sym;
-        e.key.keysym.scancode = SDL_GetScancodeFromKey(sym);
+        e.key.key = sym;
+        e.key.scancode = SDL_GetScancodeFromKey(sym, nullptr);
         SDL_PushEvent(&e);
     }
-    void window_event(Uint8 what) const {
+    void window_event(SDL_EventType what) const {
         SDL_Event e{};
-        e.type = SDL_WINDOWEVENT;
         e.window.windowID = id;
-        e.window.event = what;
+        e.type = what;
         SDL_PushEvent(&e);
     }
     void deliver() const { app.run_frame_with_delta(0.001f); }

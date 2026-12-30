@@ -2,6 +2,7 @@
 // NetGame over loopback sockets), and the file that it keeps of each is played again by the replay player on the engine alone. A recording stands for the match exactly when that replay reaches the
 // state in which the match ended: the same state hash, every order at its turn.
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/standard_bot.hpp"
 #include "ants_ai/tactics.hpp"
@@ -138,16 +139,16 @@ std::vector<uint32_t> ants_of(const sim::SimulationEngine& s, uint8_t player) {
 
 void press(Application& app, SDL_Keycode key, uint16_t mod = 0) {
     SDL_KeyboardEvent ev{};
-    ev.type = SDL_KEYDOWN;
-    ev.keysym.sym = key;
-    ev.keysym.mod = mod;
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key = key;
+    ev.mod = mod;
     app.handle_key_down(ev);
 }
 
 // Ctrl+Q and Yes: the quit that ends a match with one other side left
 void quit_match(Application& app) {
-    press(app, SDLK_q, KMOD_LCTRL);
-    press(app, SDLK_y);
+    press(app, SDLK_Q, SDL_KMOD_LCTRL);
+    press(app, SDLK_Y);
 }
 
 // What the application kept, read back
@@ -1978,13 +1979,13 @@ int main(int argc, char* argv[]) {
             const float x = app.renderer().camera().x;
             const float y = app.renderer().camera().y;
             SDL_MouseMotionEvent m{};
-            m.type = SDL_MOUSEMOTION;
-            m.x = spot[0];
-            m.y = spot[1];
+            m.type = SDL_EVENT_MOUSE_MOTION;
+            m.x = static_cast<float>(spot[0]);
+            m.y = static_cast<float>(spot[1]);
             app.handle_mouse_motion(m);
             for (int i = 0; i < 4; ++i) app.handle_camera_panning(0.060f);
-            m.x = mid_x;
-            m.y = mid_y;
+            m.x = static_cast<float>(mid_x);
+            m.y = static_cast<float>(mid_y);
             app.handle_mouse_motion(m);
             if (app.renderer().camera().x != x || app.renderer().camera().y != y) return true;
         }
@@ -2015,26 +2016,24 @@ int main(int argc, char* argv[]) {
             const int32_t width = w.app.layout().width;
             const int32_t height = w.app.layout().height;
             SDL_MouseMotionEvent m{};
-            m.type = SDL_MOUSEMOTION;
+            m.type = SDL_EVENT_MOUSE_MOTION;
             m.x = 1;
-            m.y = height / 2;
+            m.y = static_cast<float>(height / 2);
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_x == 0 && c.world_y == 0);
             // Focus loss stops edge-scroll immediately even at a scrollable edge
             SDL_WindowEvent blur{};
-            blur.type = SDL_WINDOWEVENT;
-            blur.event = SDL_WINDOWEVENT_FOCUS_LOST;
+            blur.type = SDL_EVENT_WINDOW_FOCUS_LOST;
             w.app.handle_window_event(blur);
-            m.x = width / 2;
-            m.y = height - 2;
+            m.x = static_cast<float>(width / 2);
+            m.y = static_cast<float>(height - 2);
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_y == 0);
             // Regaining focus restores normal Manual edge-scroll
             SDL_WindowEvent focus{};
-            focus.type = SDL_WINDOWEVENT;
-            focus.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+            focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
             w.app.handle_window_event(focus);
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
@@ -2050,21 +2049,21 @@ int main(int argc, char* argv[]) {
             const int32_t sx = view.x + view.w / 2;
             const int32_t sy = view.y + view.h / 2;
             SDL_MouseMotionEvent m{};
-            m.type = SDL_MOUSEMOTION;
-            m.x = sx;
-            m.y = sy;
+            m.type = SDL_EVENT_MOUSE_MOTION;
+            m.x = static_cast<float>(sx);
+            m.y = static_cast<float>(sy);
             v.app.handle_mouse_motion(m);
             SDL_MouseButtonEvent dn{};
-            dn.type = SDL_MOUSEBUTTONDOWN;
+            dn.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             dn.button = SDL_BUTTON_RIGHT;
-            dn.x = sx;
-            dn.y = sy;
+            dn.x = static_cast<float>(sx);
+            dn.y = static_cast<float>(sy);
             v.app.handle_mouse_button(dn);
-            m.x = sx + dx;
-            m.y = sy + dy;
+            m.x = static_cast<float>(sx + dx);
+            m.y = static_cast<float>(sy + dy);
             v.app.handle_mouse_motion(m);
             SDL_MouseButtonEvent up = dn;
-            up.type = SDL_MOUSEBUTTONUP;
+            up.type = SDL_EVENT_MOUSE_BUTTON_UP;
             up.x = m.x;
             up.y = m.y;
             v.app.handle_mouse_button(up);
@@ -2106,17 +2105,16 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(v.app.auto_camera().target(target) && !v.app.auto_camera().gliding());
         const LayoutRect view = v.app.layout().view();
         SDL_MouseMotionEvent m{};
-        m.type = SDL_MOUSEMOTION;
-        m.x = view.x + view.w / 2;
-        m.y = view.y + view.h / 2;
+        m.type = SDL_EVENT_MOUSE_MOTION;
+        m.x = static_cast<float>(view.x + view.w / 2);
+        m.y = static_cast<float>(view.y + view.h / 2);
         v.app.handle_mouse_motion(m);
         const float zoom_before = v.app.renderer().camera().zoom;
         SDL_MouseWheelEvent wheel{};
-        wheel.type = SDL_MOUSEWHEEL;
-        wheel.y = 1;
-        wheel.preciseY = 1.0f;
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        wheel.y = 1.0f;                                   // (SDL3: the precise amount)
         wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-        wheel.timestamp = 1000;
+        wheel.timestamp = ants::app::sdl::ms_to_event_ns(1000);
         v.app.handle_mouse_wheel(wheel);
         v.frames(2);
         const ViewportCamera& cam = v.app.renderer().camera();
@@ -2143,13 +2141,13 @@ int main(int argc, char* argv[]) {
         // the minimap: a press and the pointer held off the middle of the minimap steer the view
         const LayoutRect mini = v.app.layout().minimap();
         SDL_MouseButtonEvent press{};
-        press.type = SDL_MOUSEBUTTONDOWN;
+        press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         press.button = SDL_BUTTON_LEFT;
-        press.x = mini.x + mini.w / 2;
-        press.y = mini.y + mini.h / 2;
+        press.x = static_cast<float>(mini.x + mini.w / 2);
+        press.y = static_cast<float>(mini.y + mini.h / 2);
         v.app.handle_mouse_motion(m);
-        m.x = mini.x + 1;
-        m.y = mini.y + mini.h / 2;
+        m.x = static_cast<float>(mini.x + 1);
+        m.y = static_cast<float>(mini.y + mini.h / 2);
         v.app.handle_mouse_motion(m);
         press.x = m.x;
         press.y = m.y;
@@ -2160,7 +2158,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(cam.x != x || cam.y != y);
         ASSERT_EQ(v.value(ReplayValue::Camera), 0);
         SDL_MouseButtonEvent release = press;
-        release.type = SDL_MOUSEBUTTONUP;
+        release.type = SDL_EVENT_MOUSE_BUTTON_UP;
         v.app.handle_mouse_button(release);
         v.app.shutdown();
     } TEST_END();
@@ -2211,16 +2209,15 @@ int main(int argc, char* argv[]) {
         const double map_y = static_cast<double>(v.app.sim().get_world_state().height) * 16.0;
         const LayoutRect view = v.app.layout().view();
         SDL_MouseMotionEvent m{};
-        m.type = SDL_MOUSEMOTION;
-        m.x = view.x + (map_x > before.x ? view.w * 9 / 10 : view.w / 10);
-        m.y = view.y + (map_y > before.y ? view.h * 9 / 10 : view.h / 10);
+        m.type = SDL_EVENT_MOUSE_MOTION;
+        m.x = static_cast<float>(view.x + (map_x > before.x ? view.w * 9 / 10 : view.w / 10));
+        m.y = static_cast<float>(view.y + (map_y > before.y ? view.h * 9 / 10 : view.h / 10));
         v.app.handle_mouse_motion(m);
         SDL_MouseWheelEvent wheel{};
-        wheel.type = SDL_MOUSEWHEEL;
-        wheel.y = 1;
-        wheel.preciseY = 1.0f;
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        wheel.y = 1.0f;                                   // (SDL3: the precise amount)
         wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-        wheel.timestamp = 1000;
+        wheel.timestamp = ants::app::sdl::ms_to_event_ns(1000);
         const float zoom_before = cam.zoom;
         v.app.handle_mouse_wheel(wheel);
         ASSERT_TRUE(cam.zoom != zoom_before);
@@ -2293,18 +2290,18 @@ int main(int argc, char* argv[]) {
         // Minimap click & drag blocked while locked
         const LayoutRect mini = v.app.layout().minimap();
         SDL_MouseMotionEvent mm{};
-        mm.type = SDL_MOUSEMOTION;
-        mm.x = mini.x + 2;
-        mm.y = mini.y + 2;
+        mm.type = SDL_EVENT_MOUSE_MOTION;
+        mm.x = static_cast<float>(mini.x + 2);
+        mm.y = static_cast<float>(mini.y + 2);
         v.app.handle_mouse_motion(mm);
         SDL_MouseButtonEvent mp{};
-        mp.type = SDL_MOUSEBUTTONDOWN;
+        mp.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         mp.button = SDL_BUTTON_LEFT;
         mp.x = mm.x;
         mp.y = mm.y;
         v.app.handle_mouse_button(mp);
         for (int i = 0; i < 6; ++i) v.app.handle_camera_panning(0.060f);
-        mp.type = SDL_MOUSEBUTTONUP;
+        mp.type = SDL_EVENT_MOUSE_BUTTON_UP;
         v.app.handle_mouse_button(mp);
         ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
@@ -2312,11 +2309,11 @@ int main(int argc, char* argv[]) {
 
         // Right-mouse map drag blocked while locked
         const LayoutRect view = v.app.layout().view();
-        mm.x = view.x + view.w / 2;
-        mm.y = view.y + view.h / 2;
+        mm.x = static_cast<float>(view.x + view.w / 2);
+        mm.y = static_cast<float>(view.y + view.h / 2);
         v.app.handle_mouse_motion(mm);
         SDL_MouseButtonEvent rd{};
-        rd.type = SDL_MOUSEBUTTONDOWN;
+        rd.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         rd.button = SDL_BUTTON_RIGHT;
         rd.x = mm.x;
         rd.y = mm.y;
@@ -2324,7 +2321,7 @@ int main(int argc, char* argv[]) {
         mm.x += 50;
         mm.y += 40;
         v.app.handle_mouse_motion(mm);
-        rd.type = SDL_MOUSEBUTTONUP;
+        rd.type = SDL_EVENT_MOUSE_BUTTON_UP;
         rd.x = mm.x;
         rd.y = mm.y;
         v.app.handle_mouse_button(rd);
@@ -2332,10 +2329,10 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
 
         // K hotkey toggles Lock off and back on; explicit SetCamera(0) clears Lock
-        press(v.app, SDLK_k);
+        press(v.app, SDLK_K);
         ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
         ASSERT_FALSE(v.app.hud().minimap_pan_locked());
-        press(v.app, SDLK_k);
+        press(v.app, SDLK_K);
         ASSERT_EQ(v.value(ReplayValue::CameraLock), 1);
         v.app.replay_control(ReplayControl::SetCamera, 0);
         ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
@@ -2373,15 +2370,15 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(mine.empty());
         const auto press_at = [&](int32_t x, int32_t y, uint8_t button, bool down) {
             SDL_MouseMotionEvent m{};
-            m.type = SDL_MOUSEMOTION;
-            m.x = x;
-            m.y = y;
+            m.type = SDL_EVENT_MOUSE_MOTION;
+            m.x = static_cast<float>(x);
+            m.y = static_cast<float>(y);
             v.app.handle_mouse_motion(m);
             SDL_MouseButtonEvent b{};
-            b.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+            b.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
             b.button = button;
-            b.x = x;
-            b.y = y;
+            b.x = static_cast<float>(x);
+            b.y = static_cast<float>(y);
             v.app.handle_mouse_button(b);
         };
         const auto drag_box = [&]() {                                               // a drag box round the ant that is there, the corner of the picture the near one
@@ -2394,7 +2391,7 @@ int main(int argc, char* argv[]) {
         drag_box();
         ASSERT_TRUE(picked());
         hud.clear_selection();
-        press(v.app, SDLK_a, KMOD_LCTRL);
+        press(v.app, SDLK_A, SDL_KMOD_LCTRL);
         ASSERT_FALSE(hud.get_selected_ant_ids().empty());
         hud.clear_selection();
         hud.set_view_only(true);
@@ -2418,8 +2415,8 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(markers, 0);                                                      // (no order marker, white on the ground or red on an ant)
         ASSERT_FALSE(picked());
         // the keys
-        for (const SDL_Keycode key : {SDLK_a, SDLK_h, SDLK_n, SDLK_p, SDLK_s}) {
-            press(v.app, key, KMOD_LCTRL);
+        for (const SDL_Keycode key : {SDLK_A, SDLK_H, SDLK_N, SDLK_P, SDLK_S}) {
+            press(v.app, key, SDL_KMOD_LCTRL);
             ASSERT_FALSE(picked());
         }
         // the pointer over an ant is the plain arrow, not the pick cursor
@@ -2511,10 +2508,10 @@ int main(int argc, char* argv[]) {
             if (!app.game_menu_set(game_menu::kAntHealth, when)) return false;
             app.render_frame();
             int ow = 0, oh = 0;
-            if (SDL_GetRendererOutputSize(app.renderer().get_sdl_renderer(), &ow, &oh) != 0 || ow < cw || oh < ch || ow % cw != 0 || oh % ch != 0 || ow / cw != oh / ch) return false;
+            if (!ants::app::sdl::render_output_size(app.renderer().get_sdl_renderer(), &ow, &oh) || ow < cw || oh < ch || ow % cw != 0 || oh % ch != 0 || ow / cw != oh / ch) return false;
             const int32_t k = ow / cw;
             std::vector<uint8_t> full(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0);
-            if (SDL_RenderReadPixels(app.renderer().get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, full.data(), ow * 4) != 0) return false;
+            if (!ants::app::sdl::read_pixels_rgba32(app.renderer().get_sdl_renderer(), nullptr, full.data(), ow * 4)) return false;
             px.assign(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4u, 0);
             for (int32_t y = 0; y < ch; ++y) {
                 for (int32_t x = 0; x < cw; ++x) {
@@ -2964,26 +2961,26 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
         // Shift+2 switches Solo Vision to Seat 1 without disturbing FollowPlayer
-        press(v.app, SDLK_2, KMOD_LSHIFT);
+        press(v.app, SDLK_2, SDL_KMOD_LSHIFT);
         ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
 
         // Pressing Shift+2 again toggles back to All Vision
-        press(v.app, SDLK_2, KMOD_LSHIFT);
+        press(v.app, SDLK_2, SDL_KMOD_LSHIFT);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
         // Pressing V while following Seat 0 activates Solo Vision for Seat 0; V again restores All Vision
-        press(v.app, SDLK_v);
+        press(v.app, SDLK_V);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_v);
+        press(v.app, SDLK_V);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
         // Shift+1 -> Seat 0; Shift+0 -> All Vision; absent Seat 3 (Shift+4 on 0x03 roster) -> ignored
-        press(v.app, SDLK_1, KMOD_RSHIFT);
+        press(v.app, SDLK_1, SDL_KMOD_RSHIFT);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_4, KMOD_LSHIFT);
+        press(v.app, SDLK_4, SDL_KMOD_LSHIFT);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_0, KMOD_LSHIFT);
+        press(v.app, SDLK_0, SDL_KMOD_LSHIFT);
         ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
         v.app.shutdown();
     } TEST_END();

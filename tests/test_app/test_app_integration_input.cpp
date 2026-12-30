@@ -1,5 +1,6 @@
 // Application integration tests: suites 7 and 8 (input scheme, marquee selection, right-click abilities, unit health, map select)
 #include "app_integration_fixtures.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_ai/bot_names.hpp"
 
 // ============================================================================
@@ -174,26 +175,26 @@ void run_suite_7_input_controls() {
         ASSERT_EQ(hud.get_selected_ant_ids().size(), 0u);
 
         // 'Ctrl+A' key selects all friendly units
-        hud.handle_key_down('a', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('a', sim, camera, SDL_KMOD_CTRL);
         ASSERT_EQ(hud.get_selected_ant_ids().size(), 3u);
 
         // 'Ctrl+N' key cycles to next ant
         hud.select_ant(a1);
-        hud.handle_key_down('n', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('n', sim, camera, SDL_KMOD_CTRL);
         ASSERT_EQ(hud.get_selected_ant_id(), a2);
 
-        hud.handle_key_down('n', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('n', sim, camera, SDL_KMOD_CTRL);
         ASSERT_EQ(hud.get_selected_ant_id(), a3);
 
-        hud.handle_key_down('n', sim, camera, KMOD_CTRL); // Wrap around
+        hud.handle_key_down('n', sim, camera, SDL_KMOD_CTRL); // Wrap around
         ASSERT_EQ(hud.get_selected_ant_id(), a1);
 
         // 'Ctrl+P' key cycles to previous ant
-        hud.handle_key_down('p', sim, camera, KMOD_CTRL); // Wrap around backwards
+        hud.handle_key_down('p', sim, camera, SDL_KMOD_CTRL); // Wrap around backwards
         ASSERT_EQ(hud.get_selected_ant_id(), a3);
 
         // 'Ctrl+C' does nothing: the original has no such key (FUN_0102609a)
-        hud.handle_key_down('c', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('c', sim, camera, SDL_KMOD_CTRL);
         ASSERT_EQ(hud.get_selected_ant_id(), a3);
 
         // 'Esc' deselects everything (FUN_01028c44(0)); it does not open the quit dialog
@@ -203,11 +204,11 @@ void run_suite_7_input_controls() {
         ASSERT_FALSE(hud.is_quit_dialog_open());
 
         // 'Ctrl+H' selects the home hill (no hatch, no scrolling)
-        hud.handle_key_down('h', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('h', sim, camera, SDL_KMOD_CTRL);
         ASSERT_EQ(hud.get_selected_base_team_id(), 0);
 
         // 'Ctrl+Q' starts the quit flow like the Quit button; in its dialog Enter does nothing, Esc answers No
-        hud.handle_key_down('q', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('q', sim, camera, SDL_KMOD_CTRL);
         ASSERT_TRUE(hud.is_quit_dialog_open());
         hud.handle_key_down(SDLK_RETURN, sim, camera);
         ASSERT_TRUE(hud.is_quit_dialog_open());
@@ -360,8 +361,8 @@ void run_suite_7_input_controls() {
         }
         {   // the web page's order: the loading screen, then the quick help, then the match, with no setup screen in between
             const std::filesystem::path settings = temp_path_of_this_run("ants_play_settings").replace_extension(".ini");
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             Application app;
             ApplicationConfig cfg = config(true, true);
             cfg.headless = false;
@@ -472,12 +473,12 @@ void run_suite_7_input_controls() {
             }
             ASSERT_TRUE(app.hud().get_selected_ant_ids().empty() && app.hud().get_selected_ant_id() == 0u);
             SDL_KeyboardEvent ev{};
-            ev.type = SDL_KEYDOWN;
-            ev.keysym.sym = SDLK_a;
-            ev.keysym.mod = KMOD_LCTRL;
+            ev.type = SDL_EVENT_KEY_DOWN;
+            ev.key = SDLK_A;
+            ev.mod = SDL_KMOD_LCTRL;
             app.handle_key_down(ev);                                                  // Ctrl+A selects every ant in a match
-            ev.keysym.sym = SDLK_F1;
-            ev.keysym.mod = 0;
+            ev.key = SDLK_F1;
+            ev.mod = 0;
             app.handle_key_down(ev);
             ASSERT_TRUE(app.hud().get_selected_ant_ids().empty() && !app.hud().is_quick_help_open());
             ASSERT_TRUE(app.hud().is_match_countdown_active() && app.sim().current_tick() == 0);
@@ -1287,11 +1288,11 @@ void run_suite_7_input_controls() {
         ASSERT_EQ(app.renderer().camera().world_y, init_cam_y);
 
         // Keyboard keys (W, S, Up, Down, Left, Right) must NOT pan the camera at all
-        const int32_t pan_test_keys[] = { SDLK_w, SDLK_s, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, 'w', 's', 'a', 'd' };
+        const int32_t pan_test_keys[] = { SDLK_W, SDLK_S, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, 'w', 's', 'a', 'd' };
         for (int32_t k : pan_test_keys) {
             SDL_KeyboardEvent key{};
-            key.type = SDL_KEYDOWN;
-            key.keysym.sym = k;
+            key.type = SDL_EVENT_KEY_DOWN;
+            key.key = static_cast<SDL_Keycode>(k);
             app.handle_key_down(key);
             for (int i = 0; i < 5; ++i) {
                 app.handle_camera_panning(0.020f);
@@ -1303,7 +1304,7 @@ void run_suite_7_input_controls() {
         // Simulate actual mouse motion into the 12 px band of the top-left corner (x=10, y=10): the arrow shows, but only the 5 px
         // inner strip scrolls (Ants.exe FUN_01026aa3), so the view stays
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.x = 10;
         motion.y = 10;
         app.handle_mouse_motion(motion);
@@ -1383,11 +1384,11 @@ void run_suite_7_input_controls() {
         ASSERT_FALSE(app.pointer_outside());
         ASSERT_GT(rig.view_y(), y1);
         // a button event beyond the picture lands on the edge too (here the press and the release are also beyond the window: see 7.8c for what the release does)
-        rig.button(SDL_MOUSEBUTTONDOWN, -4000, 40000);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, -4000, 40000);
         rig.deliver();
         ASSERT_EQ(app.mouse_screen_x(), 0);
         ASSERT_EQ(app.mouse_screen_y(), 479);
-        rig.button(SDL_MOUSEBUTTONUP, -4000, 40000);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_UP, -4000, 40000);
         rig.deliver();
         ASSERT_EQ(app.mouse_screen_x(), 0);
         ASSERT_EQ(app.mouse_screen_y(), 479);
@@ -1421,8 +1422,8 @@ void run_suite_7_input_controls() {
             rig.motion(300, 200);
             rig.deliver();
             ASSERT_EQ(app.mouse_screen_x(), 150);
-            rig.button(SDL_MOUSEBUTTONDOWN, 40000, -4000);                         // beyond the top right corner
-            rig.button(SDL_MOUSEBUTTONUP, 40000, -4000);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 40000, -4000);                         // beyond the top right corner
+            rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 40000, -4000);
             rig.deliver();
             ASSERT_EQ(app.mouse_screen_x(), 639);
             ASSERT_EQ(app.mouse_screen_y(), 0);
@@ -1451,14 +1452,14 @@ void run_suite_7_input_controls() {
         // the press on the map, a drag out of the window to the right, the release out there; SDL on macOS sends no LEAVE after it (the capture of the drag
         // ends with the release)
         rig.motion(500, 400);                                                      // picture (250, 200): the map
-        rig.button(SDL_MOUSEBUTTONDOWN, 500, 400);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 500, 400);
         rig.motion(1000, 450, SDL_BUTTON_LMASK);
         rig.motion(1900, 480, SDL_BUTTON_LMASK);                                   // beyond the window's right edge: picture (950, 240)
         rig.deliver();
         ASSERT_EQ(app.mouse_screen_x(), 639);                                      // while the button is held the pointer stays on the edge pixel, as the
         ASSERT_EQ(app.mouse_screen_y(), 240);                                      // one-monitor original's pointer on its screen
         ASSERT_FALSE(app.pointer_outside());
-        rig.button(SDL_MOUSEBUTTONUP, 1900, 480);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 1900, 480);
         rig.deliver();
         ASSERT_TRUE(app.pointer_outside());                                        // the pointer has gone: no cursor, no hover, no edge scroll
         ASSERT_EQ(app.mouse_screen_x(), 639);                                      // (its last position is kept: the pointer is one global)
@@ -1477,9 +1478,9 @@ void run_suite_7_input_controls() {
         // the web build: the pointer leaves the canvas while the button is held (a LEAVE: no capture there), the release comes afterwards and names no window
         // (SDL has no mouse focus then, so it did not map the position to the picture either)
         rig.motion(4, 240);                                                        // picture (2, 120): the west scroll strip
-        rig.button(SDL_MOUSEBUTTONDOWN, 4, 240);
-        rig.window_event(SDL_WINDOWEVENT_LEAVE);
-        rig.button(SDL_MOUSEBUTTONUP, 4, 240, 0, 0);                               // window position (4, 240), windowID 0
+        rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 4, 240);
+        rig.window_event(SDL_EVENT_WINDOW_MOUSE_LEAVE);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 4, 240, 0, 0);                               // window position (4, 240), windowID 0
         rig.deliver();
         ASSERT_TRUE(app.pointer_outside());
         rig.center();
@@ -1491,8 +1492,8 @@ void run_suite_7_input_controls() {
         SDL_SetWindowSize(rig.window, 1920, 960);                                  // a wide window: the picture 1280 x 960 in the middle, bars of 320 px
         rig.deliver();
         rig.motion(100, 480);                                                      // the left bar: picture (-110, 240), the pointer on (0, 240)
-        rig.button(SDL_MOUSEBUTTONDOWN, 100, 480);
-        rig.button(SDL_MOUSEBUTTONUP, 100, 480);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 100, 480);
+        rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 100, 480);
         rig.deliver();
         ASSERT_EQ(app.mouse_screen_x(), 0);
         ASSERT_EQ(app.mouse_screen_y(), 240);
@@ -1519,8 +1520,8 @@ void run_suite_7_input_controls() {
         rig.deliver();
         auto tap = [&](int x, int y, Uint32 which) {                               // what SDL sends for a tap: a motion, the press, the release
             rig.motion(x, y, 0, which);
-            rig.button(SDL_MOUSEBUTTONDOWN, x, y, which);
-            rig.button(SDL_MOUSEBUTTONUP, x, y, which);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, which);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_UP, x, y, which);
             rig.deliver();
         };
         // the places: the left bar (window x 100: the pointer on picture x 0) and the picture's own 5 px strip (window x 324: picture x 2)
@@ -1554,8 +1555,8 @@ void run_suite_7_input_controls() {
         // 2.28 give none, so SDL holds nothing there: the requests are checked everywhere, the focus part only where the driver moves the focus.
         const std::filesystem::path settings = temp_path_of_this_run("ants_grab_settings").replace_extension(".ini");
         auto open = [&](Application& app, bool fullscreen) {
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             ApplicationConfig cfg;
             cfg.headless = false;
             cfg.skip_intro = true;                                                 // the setup screen at once
@@ -1565,27 +1566,27 @@ void run_suite_7_input_controls() {
         };
         auto frame = [](Application& app) { app.run_frame_with_delta(0.001f); };
         auto asked = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_MOUSE_GRABBED) != 0; };     // the game's request
-        auto held = [](SDL_Window* w) { return SDL_GetWindowMouseGrab(w) == SDL_TRUE; };                      // SDL's grab
+        auto held = [](SDL_Window* w) { return SDL_GetWindowMouseGrab(w) == true; };                      // SDL's grab
         auto focused = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0; };
         {
             Application app;
             ASSERT_TRUE(open(app, true));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
-            ASSERT_TRUE((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP);
+            ASSERT_TRUE(ants::app::sdl::is_desktop_fullscreen(window));
             ASSERT_TRUE(asked(window));                                            // --fullscreen: asked for from the start
             ASSERT_EQ(held(window), focused(window));                              // ... and held while the window has the focus
-            SDL_SetWindowFullscreen(window, 0);                                    // back to a window
+            ants::app::sdl::set_windowed(window);                                 // back to a window
             frame(app);
             ASSERT_FALSE(asked(window));
             ASSERT_FALSE(held(window));
-            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);        // and fullscreen again
+            ants::app::sdl::set_desktop_fullscreen(window);        // and fullscreen again
             frame(app);
             ASSERT_TRUE(asked(window));
             ASSERT_EQ(held(window), focused(window));
             if (focused(window)) {                                                 // (a driver that moves the focus: SDL 2.32's dummy driver)
                 auto focus_elsewhere = [&]() {
-                    SDL_Window* other = SDL_CreateWindow("other", 0, 0, 64, 64, SDL_WINDOW_SHOWN);   // (the dummy driver gives a window that is shown the focus)
+                    SDL_Window* other = SDL_CreateWindow("other", 64, 64, 0);   // (the dummy driver gives a window that is shown the focus)
                     frame(app);
                     return other;
                 };
@@ -1603,12 +1604,12 @@ void run_suite_7_input_controls() {
                 ASSERT_TRUE(asked(window));
                 focus_back(other);
                 ASSERT_TRUE(focused(window));
-                ASSERT_TRUE((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP);
+                ASSERT_TRUE(ants::app::sdl::is_desktop_fullscreen(window));
                 ASSERT_TRUE(held(window));
                 // the window leaves fullscreen while another window has the focus: when the focus returns it is a plain window, and nothing holds the pointer
                 other = focus_elsewhere();
                 ASSERT_TRUE(other != nullptr);
-                SDL_SetWindowFullscreen(window, 0);
+                ants::app::sdl::set_windowed(window);
                 frame(app);
                 ASSERT_FALSE(asked(window));
                 focus_back(other);
@@ -1622,14 +1623,14 @@ void run_suite_7_input_controls() {
         {
             Application app;
             ASSERT_TRUE(open(app, false));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             ASSERT_FALSE(asked(window));                                           // a window: the pointer is free (four games on one screen, other programs)
             ASSERT_FALSE(held(window));
             frame(app);
             ASSERT_FALSE(asked(window));
             ASSERT_FALSE(held(window));
-            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+            ants::app::sdl::set_desktop_fullscreen(window);
             frame(app);
             ASSERT_TRUE(asked(window));
             ASSERT_EQ(held(window), focused(window));
@@ -1644,11 +1645,11 @@ void run_suite_7_input_controls() {
         std::error_code ignore;
         std::filesystem::remove(settings, ignore);
         const std::string tiny = "Original-Ants/Maps/TINY.LVL";
-        auto is_fs = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0; };
+        auto is_fs = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0; };
         auto asked = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_MOUSE_GRABBED) != 0; };
         auto open = [&](Application& app, bool windowed_cli = false, bool grid = false) {
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             ApplicationConfig cfg;
             cfg.headless = false;
             cfg.skip_intro = true;
@@ -1668,7 +1669,7 @@ void run_suite_7_input_controls() {
         {   // 1. Default: menus stay windowed (free mouse); starting a match enters fullscreen + grabs; returning to MapSelect restores windowed + frees mouse
             Application app;
             ASSERT_TRUE(open(app));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             ASSERT_FALSE(is_fs(window));
             ASSERT_FALSE(asked(window));
@@ -1699,7 +1700,7 @@ void run_suite_7_input_controls() {
         {   // 3. Next launch remembers fullscreen=off: match stays windowed with free mouse, and toggling back to fullscreen grabs again
             Application app;
             ASSERT_TRUE(open(app));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_FALSE(is_fs(window));
@@ -1711,7 +1712,7 @@ void run_suite_7_input_controls() {
         {   // 4. --windowed overrides saved fullscreen=on for this run without clobbering it, keeping mouse free for title-bar dragging (#495)
             Application app;
             ASSERT_TRUE(open(app, true, false));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_FALSE(is_fs(window));
@@ -1722,7 +1723,7 @@ void run_suite_7_input_controls() {
         {   // 5. --grid test rig neither auto-fullscreens nor grabs in windowed mode
             Application app;
             ASSERT_TRUE(open(app, false, true));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_FALSE(is_fs(window));
@@ -1734,7 +1735,7 @@ void run_suite_7_input_controls() {
             {
                 Application app;
                 ASSERT_TRUE(open(app));
-                SDL_Window* window = SDL_GetWindowFromID(1);
+                SDL_Window* window = ants::app::sdl::first_window();
                 ASSERT_TRUE(window != nullptr);
                 ASSERT_FALSE(is_fs(window));
                 ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Borderless)));
@@ -1783,7 +1784,7 @@ void run_suite_7_input_controls() {
             {
                 Application app;
                 ASSERT_TRUE(open(app));
-                SDL_Window* window = SDL_GetWindowFromID(1);
+                SDL_Window* window = ants::app::sdl::first_window();
                 ASSERT_TRUE(window != nullptr);
                 ASSERT_TRUE(is_fs(window));                                         // relaunch opens directly in Borderless menus
                 ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Windowed)));
@@ -1806,7 +1807,7 @@ void run_suite_7_input_controls() {
             {   // Relaunch restores Windowed + 1280x720
                 Application app;
                 ASSERT_TRUE(open(app));
-                SDL_Window* window = SDL_GetWindowFromID(1);
+                SDL_Window* window = ants::app::sdl::first_window();
                 ASSERT_TRUE(window != nullptr);
                 ASSERT_FALSE(is_fs(window));
                 int ww = 0, wh = 0;
@@ -1826,8 +1827,8 @@ void run_suite_7_input_controls() {
         // SDL's own arithmetic, pinned in test_canvas_layout), and a driver whose display happens to have the canvas's shape has no bars to test.
         const std::filesystem::path settings = temp_path_of_this_run("ants_bars_settings").replace_extension(".ini");
         auto open = [&](Application& app, Aspect aspect) {
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             ApplicationConfig cfg;
             cfg.headless = false;
             cfg.skip_intro = true;                                                 // the setup screen at once (no match: nothing is written at the end)
@@ -1840,9 +1841,9 @@ void run_suite_7_input_controls() {
         {
             Application app;
             ASSERT_TRUE(open(app, Aspect::Wide16x9));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
-            ASSERT_TRUE((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP);
+            ASSERT_TRUE(ants::app::sdl::is_desktop_fullscreen(window));
             app.run_frame_with_delta(0.001f);
             int w = 0;
             int h = 0;
@@ -1852,10 +1853,10 @@ void run_suite_7_input_controls() {
             if (fit.bar_top() >= 4 && fit.bar_bottom() >= 4) {
                 auto at = [&](int wx, int wy) {
                     SDL_Event e{};
-                    e.type = SDL_MOUSEMOTION;
+                    e.type = SDL_EVENT_MOUSE_MOTION;
                     e.motion.windowID = SDL_GetWindowID(window);
-                    e.motion.x = wx;
-                    e.motion.y = wy;
+                    e.motion.x = static_cast<float>(wx);
+                    e.motion.y = static_cast<float>(wy);
                     SDL_PushEvent(&e);
                     app.run_frame_with_delta(0.001f);
                 };
@@ -1883,10 +1884,10 @@ void run_suite_7_input_controls() {
         {                                                                          // the other way: the original's 4:3 picture in a wide window has its bars at the sides
             Application app;
             ASSERT_TRUE(open(app, Aspect::Classic4x3));
-            SDL_Window* window = SDL_GetWindowFromID(1);
+            SDL_Window* window = ants::app::sdl::first_window();
             ASSERT_TRUE(window != nullptr);
             app.run_frame_with_delta(0.001f);
-            SDL_SetWindowFullscreen(window, 0);                                    // a window of the shape of a 16:10 screen (what the way out of fullscreen can give, and the shape that fullscreen has there)
+            ants::app::sdl::set_windowed(window);                                 // a window of the shape of a 16:10 screen (what the way out of fullscreen can give, and the shape that fullscreen has there)
             SDL_SetWindowSize(window, 1440, 900);
             app.run_frame_with_delta(0.001f);
             int w = 0;
@@ -1896,10 +1897,10 @@ void run_suite_7_input_controls() {
             if (w == 1440 && h == 900 && fit.bar_left() > 4) {
                 auto at = [&](int wx, int wy) {
                     SDL_Event e{};
-                    e.type = SDL_MOUSEMOTION;
+                    e.type = SDL_EVENT_MOUSE_MOTION;
                     e.motion.windowID = SDL_GetWindowID(window);
-                    e.motion.x = wx;
-                    e.motion.y = wy;
+                    e.motion.x = static_cast<float>(wx);
+                    e.motion.y = static_cast<float>(wy);
                     SDL_PushEvent(&e);
                     app.run_frame_with_delta(0.001f);
                 };
@@ -1973,7 +1974,7 @@ void run_suite_8_unit_health_and_map_select() {
         screen.set_on_quit([&]() { ++leaves; });
 
         // The keys that the original's handler does not know do nothing: digits, Left / Right, Space, F, D, Esc, Tab, letters
-        const SDL_Keycode dead[] = {SDLK_1, SDLK_4, SDLK_6, SDLK_LEFT, SDLK_RIGHT, SDLK_SPACE, SDLK_f, SDLK_d, SDLK_ESCAPE, SDLK_TAB, SDLK_a, SDLK_y, SDLK_n, SDLK_F1, SDLK_BACKSPACE};
+        const SDL_Keycode dead[] = {SDLK_1, SDLK_4, SDLK_6, SDLK_LEFT, SDLK_RIGHT, SDLK_SPACE, SDLK_F, SDLK_D, SDLK_ESCAPE, SDLK_TAB, SDLK_A, SDLK_Y, SDLK_N, SDLK_F1, SDLK_BACKSPACE};
         for (SDL_Keycode k : dead) screen.handle_key_down(k);
         ASSERT_EQ(screen.get_selected_index(), 0);
         ASSERT_EQ(starts, 0);
@@ -1984,14 +1985,14 @@ void run_suite_8_unit_health_and_map_select() {
         screen.handle_key_down(SDLK_DOWN);
         screen.handle_key_down(SDLK_DOWN);
         screen.handle_key_down(SDLK_DOWN);                                          // SMALL.LVL
-        for (SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_s}) {
+        for (SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_S}) {
             started_map.clear();
             screen.handle_key_down(k);
             ASSERT_TRUE(started_map.find("SMALL.LVL") != std::string::npos);
         }
         ASSERT_EQ(starts, 3);
         // LEAVE: Q, q, X and x (SDL reports the letter's lower case key whatever the shift state)
-        for (SDL_Keycode k : {SDLK_q, SDLK_x}) screen.handle_key_down(k);
+        for (SDL_Keycode k : {SDLK_Q, SDLK_X}) screen.handle_key_down(k);
         ASSERT_EQ(leaves, 2);
     } TEST_END();
 
@@ -2320,14 +2321,14 @@ void run_suite_8_unit_health_and_map_select() {
 
         // Ctrl+T, Cmd+T and F3 do nothing
         SDL_KeyboardEvent key{};
-        key.type = SDL_KEYDOWN;
-        key.keysym.sym = SDLK_t;
-        key.keysym.mod = KMOD_LCTRL;
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key = SDLK_T;
+        key.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(key);
-        key.keysym.mod = KMOD_LGUI;
+        key.mod = SDL_KMOD_LGUI;
         app.handle_key_down(key);
-        key.keysym.sym = SDLK_F3;
-        key.keysym.mod = 0;
+        key.key = SDLK_F3;
+        key.mod = 0;
         app.handle_key_down(key);
         ASSERT_FALSE(app.is_tile_grid_visible());
 
@@ -2411,9 +2412,9 @@ void run_suite_8_unit_health_and_map_select() {
 
         // Ctrl+2 does nothing: the original has no key that switches the controlled team
         SDL_KeyboardEvent key_event{};
-        key_event.type = SDL_KEYDOWN;
-        key_event.keysym.sym = SDLK_2;
-        key_event.keysym.mod = KMOD_LCTRL;
+        key_event.type = SDL_EVENT_KEY_DOWN;
+        key_event.key = SDLK_2;
+        key_event.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(key_event);
         ASSERT_EQ(app.local_player_id(), 0);
 
@@ -2442,8 +2443,8 @@ void run_suite_8_unit_health_and_map_select() {
         ASSERT_EQ(cam.world_y, expected_y);
 
         // Ctrl+Tab does nothing either
-        key_event.keysym.sym = SDLK_TAB;
-        key_event.keysym.mod = KMOD_LCTRL;
+        key_event.key = SDLK_TAB;
+        key_event.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(key_event);
         ASSERT_EQ(app.local_player_id(), 2);
     } TEST_END();

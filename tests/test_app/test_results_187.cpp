@@ -12,7 +12,7 @@
 //      nothing of ants running out;
 //   7. the application: a match of the rules 187 starts with its line and ends in its results page.
 // Usage: test_results_187. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <array>
 #include <cstdint>
@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/results_layout.hpp"
@@ -90,8 +91,8 @@ std::string hex64(uint64_t v) {
 }
 
 void ensure_sdl() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);                      // nothing is shown or heard
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);                      // nothing is shown or heard
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) SDL_Init(SDL_INIT_VIDEO);
 }
 
@@ -219,7 +220,7 @@ struct RendererRig {
     RendererRig(const assets::AssetArchive& archive, int32_t w, int32_t h) : width(w), height(h) {
         const QuietStdout quiet;
         ensure_sdl();
-        win = SDL_CreateWindow("results-187", 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("results-187", w, h, SDL_WINDOW_HIDDEN);
         if (win == nullptr || !renderer.init(win, archive)) return;
         renderer.set_canvas_size(w, h);
         ok = true;
@@ -233,7 +234,7 @@ struct RendererRig {
 
     std::vector<uint8_t> read() {
         std::vector<uint8_t> px(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
-        SDL_RenderReadPixels(renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, px.data(), width * 4);
+        ants::app::sdl::read_pixels_rgba32(renderer.get_sdl_renderer(), nullptr, px.data(), width * 4);
         return px;
     }
 

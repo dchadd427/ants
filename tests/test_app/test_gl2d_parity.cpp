@@ -1,4 +1,4 @@
-// Gl2dBackend coordinate math, CLI / fallback tests (always run, including under SDL_VIDEODRIVER=dummy)
+// Gl2dBackend coordinate math, CLI / fallback tests (always run, including under SDL_VIDEO_DRIVER=dummy)
 // AND real hidden SDL_WINDOW_OPENGL OpenGL Core pixel parity tests comparing Gl2dBackend vs Sdl2dBackend
 // when a real video driver is active (pass --require-gl to fail if GL context cannot be opened).
 
@@ -154,7 +154,7 @@ void draw_primitive_scene(IRenderBackend2D& b) {
 }
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -178,16 +178,13 @@ int main(int argc, char* argv[]) {
         for (bool windows : {false, true}) {
             for (bool headless : {false, true}) {
                 for (bool opengl : {false, true}) {
-                    uint32_t flags = SDL_WINDOW_SHOWN;
-                    if (opengl) flags |= SDL_WINDOW_OPENGL;
-                    ASSERT_EQ(compute_win32_dwm_composition_plan(windows, headless, opengl, flags), inactive);
-                    ASSERT_EQ(compute_win32_dwm_composition_plan(windows, headless, opengl, flags | SDL_WINDOW_FULLSCREEN), inactive);
-                    const auto desktop = compute_win32_dwm_composition_plan(windows, headless, opengl, flags | SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    ASSERT_EQ(compute_win32_dwm_composition_plan(windows, headless, opengl, false), inactive);   // windowed, or exclusive fullscreen
+                    const auto desktop = compute_win32_dwm_composition_plan(windows, headless, opengl, true);
                     ASSERT_EQ(desktop, (windows && !headless && opengl) ? active : inactive);
                 }
             }
         }
-        ASSERT_EQ(compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_FULLSCREEN_DESKTOP), active);
+        ASSERT_EQ(compute_win32_dwm_composition_plan(true, false, true, true), active);
     } TEST_END();
 
     TEST_CASE("Gl2dBackend window_to_logical / logical_to_window handles 1x, 2x Retina, letterbox, pillarbox, and native mode") {
@@ -308,12 +305,12 @@ int main(int argc, char* argv[]) {
 
     // ------------------------------------------------------------------
     // Part 2: Real hidden OpenGL Core pixel parity (Gl2dBackend vs Sdl2dBackend)
-    // Run BEFORE headless Application::init so SDL_HINT_VIDEODRIVER stays untouched.
+    // Run BEFORE headless Application::init so SDL_HINT_VIDEO_DRIVER stays untouched.
     // ------------------------------------------------------------------
     if (!require_gl && is_dummy_driver_env()) {
-        std::cout << "  [SKIP] real OpenGL Core pixel parity tests skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] real OpenGL Core pixel parity tests skipped under SDL_VIDEO_DRIVER=dummy\n";
     } else {
-        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
             std::cout << "  [SKIP] SDL_Init(VIDEO) unavailable: " << SDL_GetError() << "\n";
             if (require_gl) ++g_test_failures;
         } else {
@@ -322,7 +319,7 @@ int main(int argc, char* argv[]) {
                 constexpr int32_t H = 200;
 
                 // 1. Sdl2dBackend reference window
-                SDL_Window* sdl_win = SDL_CreateWindow("sdl_ref", 0, 0, W, H, SDL_WINDOW_HIDDEN);
+                SDL_Window* sdl_win = SDL_CreateWindow("sdl_ref", W, H, SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(sdl_win != nullptr);
                 Sdl2dBackend sdl_be;
                 ASSERT_TRUE(sdl_be.init(sdl_win));
@@ -335,7 +332,7 @@ int main(int argc, char* argv[]) {
 
                 // 2. Gl2dBackend hidden OpenGL 3.3 Core window
                 Gl2dBackend::configure_gl_attributes();
-                SDL_Window* gl_win = SDL_CreateWindow("gl_test", 0, 0, W, H, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                SDL_Window* gl_win = SDL_CreateWindow("gl_test", W, H, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(gl_win != nullptr);
                 Gl2dBackend gl_be;
                 if (!gl_be.init(gl_win)) {
@@ -393,7 +390,7 @@ int main(int argc, char* argv[]) {
                 sim.init(lvl, 1337u);
 
                 // 1. Sdl2dBackend render_world_image + 640x480 frame
-                SDL_Window* sdl_win = SDL_CreateWindow("sdl_world", 0, 0, 640, 480, SDL_WINDOW_HIDDEN);
+                SDL_Window* sdl_win = SDL_CreateWindow("sdl_world", 640, 480, SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(sdl_win != nullptr);
                 Renderer sdl_r;
                 ASSERT_TRUE(sdl_r.init(sdl_win, arc, BackendKind::Sdl2d));
@@ -412,7 +409,7 @@ int main(int argc, char* argv[]) {
 
                 // 2. Gl2dBackend render_world_image + 640x480 frame
                 Gl2dBackend::configure_gl_attributes();
-                SDL_Window* gl_win = SDL_CreateWindow("gl_world", 0, 0, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                SDL_Window* gl_win = SDL_CreateWindow("gl_world", 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(gl_win != nullptr);
                 Renderer gl_r;
                 ASSERT_TRUE(gl_r.init(gl_win, arc, BackendKind::Gl2d));
@@ -461,7 +458,7 @@ int main(int argc, char* argv[]) {
                 constexpr int32_t kCh = 540;
                 auto render_and_measure = [&](int32_t out_w, int32_t out_h, double& w_norm, double& h_norm, double& cx_norm, double& cy_norm) {
                     Gl2dBackend::configure_gl_attributes();
-                    SDL_Window* win = SDL_CreateWindow("gl_hidpi_text", 0, 0, out_w, out_h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                    SDL_Window* win = SDL_CreateWindow("gl_hidpi_text", out_w, out_h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
                     ASSERT_TRUE(win != nullptr);
                     Renderer r;
                     ASSERT_TRUE(r.init(win, arc, BackendKind::Gl2d));
@@ -522,11 +519,11 @@ int main(int argc, char* argv[]) {
             TEST_CASE("Opaque presentation preserves default RGB and the bound offscreen framebuffer") {
                 Gl2dBackend::configure_gl_attributes();
                 std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-                    SDL_CreateWindow("gl_alpha", 0, 0, 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+                    SDL_CreateWindow("gl_alpha", 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
                 SDL_Window* win = window.get();
                 ASSERT_TRUE(win != nullptr);
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
-                const auto desktop = compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+                const auto desktop = compute_win32_dwm_composition_plan(true, false, true, true);
                 ants::app::apply_win32_dwm_composition(win, desktop);
                 ASSERT_TRUE((SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) != 0);
 #endif
@@ -584,7 +581,7 @@ int main(int argc, char* argv[]) {
                 ASSERT_NE(gl_b.swap_interval(), -1);
                 ASSERT_EQ(gl_b.swap_interval(), interval);
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
-                ants::app::apply_win32_dwm_composition(win, compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_OPENGL));
+                ants::app::apply_win32_dwm_composition(win, compute_win32_dwm_composition_plan(true, false, true, false));
                 ASSERT_TRUE((SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) != 0);
 #endif
                 gl_b.shutdown();
@@ -593,7 +590,7 @@ int main(int argc, char* argv[]) {
 
             TEST_CASE("Real OpenGL Core Gl2dBackend initializes tear-free VSync (never adaptive -1) and supports swap interval re-apply") {
                 Gl2dBackend::configure_gl_attributes();
-                SDL_Window* win = SDL_CreateWindow("gl_vsync", 0, 0, 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                SDL_Window* win = SDL_CreateWindow("gl_vsync", 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
                 ASSERT_TRUE(win != nullptr);
                 Gl2dBackend gl_b;
                 ASSERT_TRUE(gl_b.init(win));

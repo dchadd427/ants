@@ -1,5 +1,6 @@
 // Tests of the network in the application: the command line, the computer players, the window, a host, a guest
 #include "network_app_fixtures.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 void run_command_line_tests() {
     TEST_CASE("N5.1 Command Line: --name, -N<team><name> (the original's), --team-name, -pnum: (the original's spelling) and -pnum=, --host [port], --join host[:port], --port, --loopback") {
@@ -837,15 +838,15 @@ void run_bot_tests() {
             int32_t sy = 0;
             if (!app.renderer().camera().world_to_screen(a.px, a.py, sx, sy)) return false;
             SDL_MouseButtonEvent b{};
-            b.type = SDL_MOUSEBUTTONDOWN;
+            b.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             b.button = SDL_BUTTON_LEFT;
-            b.state = SDL_PRESSED;
+            b.down = true;
             b.clicks = 1;
-            b.x = sx;
-            b.y = sy;
+            b.x = static_cast<float>(sx);
+            b.y = static_cast<float>(sy);
             app.handle_mouse_button(b);
-            b.type = SDL_MOUSEBUTTONUP;
-            b.state = SDL_RELEASED;
+            b.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            b.down = false;
             app.handle_mouse_button(b);
             return true;
         }
@@ -1278,7 +1279,7 @@ void run_guest_tests() {
         app.map_select().handle_mouse_up(MapSelectScreen::BTN_DOWN_X + 3, MapSelectScreen::BTN_DOWN_Y + 3, 1);
         app.map_select().handle_key_down(SDLK_DOWN);
         app.map_select().handle_key_down(SDLK_RETURN);
-        app.map_select().handle_key_down(SDLK_s);
+        app.map_select().handle_key_down(SDLK_S);
         ASSERT_EQ(app.map_select().get_selected_index(), idx);
         ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
         ASSERT_EQ(app.state(), AppState::MapSelect);
@@ -1295,9 +1296,9 @@ void run_guest_tests() {
         ASSERT_TRUE(app.sim().state_hash() == host.sim.state_hash());
         // Ctrl+1 does nothing (the original has no team switch key); in a network game the player is its seat in any case
         SDL_KeyboardEvent key{};
-        key.type = SDL_KEYDOWN;
-        key.keysym.sym = SDLK_1;
-        key.keysym.mod = KMOD_CTRL;
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key = SDLK_1;
+        key.mod = SDL_KMOD_CTRL;
         app.handle_key_down(key);
         ASSERT_EQ(app.local_player_id(), 1);
         // play 20 s: the guest's orders go through the host and come back in the turns
@@ -1449,14 +1450,14 @@ void run_guest_tests() {
         ASSERT_FALSE(app.sim().is_match_over());
         ASSERT_EQ(app.sim().other_sides(1), 1u);                                          // two teams: the host is the one other side
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         app.handle_key_down(y_ev);
         ASSERT_TRUE(app.is_running());                                                    // the quit is the end of the match, the results follow
         ASSERT_TRUE(duo.until([&]() { return app.sim().is_match_over() && host.sim.is_match_over(); }, 4000));
@@ -1676,55 +1677,55 @@ void run_guest_tests() {
         app.hud().handle_text_input("hi Bob");
         ASSERT_EQ(app.hud().get_chat_input(), std::string("hi Bob"));
         SDL_KeyboardEvent enter{};
-        enter.type = SDL_KEYDOWN;
-        enter.keysym.sym = SDLK_RETURN;
+        enter.type = SDL_EVENT_KEY_DOWN;
+        enter.key = SDLK_RETURN;
         app.handle_key_down(enter);
         ASSERT_TRUE(app.hud().get_chat_input().empty());
         ASSERT_TRUE(hall.until([&]() { return !bob.chats.empty(); }, 3000));
         ASSERT_TRUE(bob.chats.size() == 1 && bob.chats[0].text == "hi Bob" && bob.chats[0].sender == app.local_player_id());
-        {   // a key as the keyboard makes it, through the application's own event loop: the key event, then the text event (SDL_TEXTINPUT). The letter is in the line ONCE.
+        {   // a key as the keyboard makes it, through the application's own event loop: the key event, then the text event (SDL_EVENT_TEXT_INPUT). The letter is in the line ONCE.
             SDL_Event key_event{};
-            key_event.type = SDL_KEYDOWN;
-            key_event.key.type = SDL_KEYDOWN;
-            key_event.key.state = SDL_PRESSED;
-            key_event.key.keysym.sym = SDLK_a;
+            key_event.type = SDL_EVENT_KEY_DOWN;
+            key_event.key.type = SDL_EVENT_KEY_DOWN;
+            key_event.key.down = true;
+            key_event.key.key = SDLK_A;
             SDL_PushEvent(&key_event);
             SDL_Event text_event{};
-            text_event.type = SDL_TEXTINPUT;
-            text_event.text.type = SDL_TEXTINPUT;
-            std::snprintf(text_event.text.text, sizeof text_event.text.text, "a");
+            text_event.type = SDL_EVENT_TEXT_INPUT;
+            text_event.text.type = SDL_EVENT_TEXT_INPUT;
+            text_event.text.text = "a";
             SDL_PushEvent(&text_event);
             app.run_frame_with_delta(0.001f);
             ASSERT_EQ(app.hud().get_chat_input(), std::string("a"));
         }
         SDL_KeyboardEvent a_key{};
-        a_key.type = SDL_KEYDOWN;
-        a_key.keysym.sym = SDLK_a;
-        a_key.keysym.mod = KMOD_LCTRL;
+        a_key.type = SDL_EVENT_KEY_DOWN;
+        a_key.key = SDLK_A;
+        a_key.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(a_key);                                                           // Ctrl+A selects nothing and types nothing (there is no select-all here)
         ASSERT_TRUE(app.hud().get_chat_input() == "a" && app.hud().get_selected_ant_ids().empty());
         SDL_KeyboardEvent backspace{};
-        backspace.type = SDL_KEYDOWN;
-        backspace.keysym.sym = SDLK_BACKSPACE;
+        backspace.type = SDL_EVENT_KEY_DOWN;
+        backspace.key = SDLK_BACKSPACE;
         app.handle_key_down(backspace);
         ASSERT_TRUE(app.hud().get_chat_input().empty());
         SDL_KeyboardEvent f1{};
-        f1.type = SDL_KEYDOWN;
-        f1.keysym.sym = SDLK_F1;
+        f1.type = SDL_EVENT_KEY_DOWN;
+        f1.key = SDLK_F1;
         app.handle_key_down(f1);
         ASSERT_FALSE(app.hud().is_quick_help_open());                                         // every other key stays out of the match
         app.hud().set_chat_input(std::string());
         ASSERT_TRUE(app.hud().is_match_countdown_active());
         // the Quit button's key: Ctrl+Q asks, N keeps the player in the countdown
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
         SDL_KeyboardEvent n_ev{};
-        n_ev.type = SDL_KEYDOWN;
-        n_ev.keysym.sym = SDLK_n;
+        n_ev.type = SDL_EVENT_KEY_DOWN;
+        n_ev.key = SDLK_N;
         app.handle_key_down(n_ev);
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
         ASSERT_TRUE(app.hud().is_match_countdown_active() && app.is_running());
@@ -1772,14 +1773,14 @@ void run_guest_tests() {
         ASSERT_TRUE(ana < 2 && app.net()->phase() == net::NetGame::Phase::Playing);
         hall.step(2000);
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open() && app.is_running());
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         app.handle_key_down(y_ev);
         ASSERT_FALSE(app.is_running());                                                       // the quit dialog's Yes: leave_game, not a Quit command that no turn would carry
         ASSERT_TRUE(hall.until([&]() { return bob.sim.is_match_over() && bob.sim.is_player_dropped(ana); }, 30000));       // the first turn carries the drop: Bob is the only side left
@@ -1815,8 +1816,8 @@ void run_guest_tests() {
         ASSERT_FALSE(app.hud().chat_takes_text());                                             // the dialog covers the chat as before
         app.hud().handle_text_input("hi");
         SDL_KeyboardEvent a_key{};
-        a_key.type = SDL_KEYDOWN;
-        a_key.keysym.sym = SDLK_a;
+        a_key.type = SDL_EVENT_KEY_DOWN;
+        a_key.key = SDLK_A;
         app.handle_key_down(a_key);
         ASSERT_TRUE(app.hud().get_chat_input().empty());
         ASSERT_TRUE(app.hud().status_line().text().find("Match starts") == std::string::npos);
@@ -1906,8 +1907,8 @@ void run_guest_tests() {
     } TEST_END();
 
     TEST_CASE("N5.79 Protocol 21, The Native Game's Fullscreen Button On The Countdown Card Is Wired To The Game's Fullscreen: A Click On It (Press And Release) Puts The Window Fullscreen, The Next One Takes It Back (A Real Window On SDL's Dummy Video Driver; The Page's Own Button Does It In A Browser)") {
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                                            // (SDL_Quit clears the hints: set before every start)
-        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                                            // (SDL_Quit clears the hints: set before every start)
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         Server srv;
         ASSERT_TRUE(srv.listener != nullptr);
         server::RoomSpec spec;
@@ -1936,9 +1937,9 @@ void run_guest_tests() {
         ASSERT_TRUE(app.init(cfg));
         Hall hall{srv, &app, {&bob}};
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && app.hud().is_match_countdown_active(); }, 15000));
-        SDL_Window* window = SDL_GetWindowFromID(1);
+        SDL_Window* window = ants::app::sdl::first_window();
         ASSERT_TRUE(window != nullptr);
-        const auto fullscreen = [&]() { return (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0; };
+        const auto fullscreen = [&]() { return (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0; };
         ASSERT_FALSE(fullscreen());
         const LayoutRect b = app.hud().countdown_button_rect();
         ASSERT_TRUE(app.hud().handle_mouse_down(b.x + 5, b.y + 5, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera()));
@@ -1984,7 +1985,7 @@ void run_window_tests() {
             cells[i] = app.window_rect();
             ASSERT_TRUE(cells[i].w >= kMinWindowWidth && cells[i].h >= kMinWindowHeight);
             ASSERT_TRUE(std::abs(cells[i].w * 3 - cells[i].h * 4) <= 4);              // the game's own 4:3 (to a pixel of rounding)
-            if (i == 0) ASSERT_EQ(SDL_GetDisplayUsableBounds(0, &area), 0);
+            if (i == 0) ASSERT_TRUE(ants::app::sdl::display_usable_bounds(0, &area));   // (SDL3: true on success)
             ASSERT_TRUE(cells[i].x >= area.x && cells[i].y >= area.y);
             ASSERT_TRUE(cells[i].x + cells[i].w <= area.x + area.w && cells[i].y + cells[i].h <= area.y + area.h);
         }
@@ -2000,12 +2001,11 @@ void run_window_tests() {
         ASSERT_TRUE(app.start_game("Original-Ants/Maps/SMALL.LVL"));
         app.hud().dismiss_match_start_modal();                                           // (the match start notice takes the mouse until it is gone)
         SDL_WindowEvent leave{};
-        leave.type = SDL_WINDOWEVENT;
-        leave.event = SDL_WINDOWEVENT_LEAVE;
+        leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
         SDL_WindowEvent enter = leave;
-        enter.event = SDL_WINDOWEVENT_ENTER;
+        enter.type = SDL_EVENT_WINDOW_MOUSE_ENTER;
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.x = 0;                                                                    // the left scroll strip
         motion.y = 240;
         auto scrolled = [&]() {
@@ -2031,7 +2031,7 @@ void run_window_tests() {
         ASSERT_FALSE(app.pointer_outside());
         app.handle_window_event(leave);
         SDL_MouseButtonEvent press{};
-        press.type = SDL_MOUSEBUTTONDOWN;
+        press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         press.button = SDL_BUTTON_LEFT;
         press.x = 320;
         press.y = 240;
@@ -2049,12 +2049,11 @@ void run_window_tests() {
             const int volume = app.audio_mixer().sound_volume();
             ASSERT_TRUE(volume > 0);
             SDL_WindowEvent lost{};
-            lost.type = SDL_WINDOWEVENT;
-            lost.event = SDL_WINDOWEVENT_FOCUS_LOST;
+            lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
             app.handle_window_event(lost);
             ASSERT_EQ(app.audio_mixer().sound_volume(), follow != 0 ? 0 : volume);            // a window without the focus is silent ...
             SDL_WindowEvent gained = lost;
-            gained.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+            gained.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
             app.handle_window_event(gained);
             ASSERT_EQ(app.audio_mixer().sound_volume(), volume);                               // ... and the sound is back with the focus
         }

@@ -60,7 +60,7 @@ void run_test_case(const char* name, Fn&& fn) {
 }
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -655,7 +655,7 @@ int main(int argc, char* argv[]) {
         const auto esc_act = ms.on_key(SDLK_ESCAPE, 0, false);
         ASSERT_EQ(esc_act.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
         ASSERT_FALSE(ms.is_chat_focused());
-        ms.on_key(SDLK_t, 0, false);
+        ms.on_key(SDLK_T, 0, false);
         ASSERT_TRUE(ms.is_chat_focused());
         ms.on_mouse_down(lay.preview_well.x + 10, lay.preview_well.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_FALSE(ms.is_chat_focused());
@@ -1221,7 +1221,7 @@ int main(int argc, char* argv[]) {
     const bool skip_dummy = (!require_gl && is_dummy_driver_env());
     const std::string models_dir = skip_dummy ? std::string() : ants::app::render3d::discover_models_3d_dir({}, {});
     if (skip_dummy) {
-        std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEO_DRIVER=dummy\n";
     } else if (models_dir.empty()) {
         if (require_gl) {
             std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
@@ -1236,10 +1236,9 @@ int main(int argc, char* argv[]) {
         ants::assets::LevelData treasure;
         ASSERT_TRUE(treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
 
-        ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+        ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
         ants::app::Gl2dBackend::configure_gl_attributes();
         SDL_Window* win = SDL_CreateWindow("ants_ui_screens_3d_test",
-                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                            1280, 720,
                                            SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
         ASSERT_TRUE(win != nullptr);
@@ -1508,7 +1507,6 @@ int main(int argc, char* argv[]) {
 
             ants::app::Gl2dBackend::configure_gl_attributes();
             SDL_Window* meta_win = SDL_CreateWindow("ants_meta_preview_test",
-                                                    SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                                     1280, 720,
                                                     SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
             ASSERT_TRUE(meta_win != nullptr);
@@ -1613,7 +1611,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(app.opening_fly_in().active());
 
         SDL_Event wheel{};
-        wheel.type = SDL_MOUSEWHEEL;
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
         wheel.wheel.y = 1;
         SDL_PushEvent(&wheel);
         app.run_frame_with_delta(0.016f);

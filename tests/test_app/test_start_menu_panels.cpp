@@ -24,7 +24,7 @@ void run_start_menu_panels_tests() {
         ASSERT_EQ(r.menu.selected(), MenuId::Quit);                                        // and to the bottom
         r.key(SDLK_TAB);
         ASSERT_EQ(r.menu.selected(), MenuId::Single);
-        r.key(SDLK_TAB, KMOD_SHIFT);
+        r.key(SDLK_TAB, SDL_KMOD_SHIFT);
         ASSERT_EQ(r.menu.selected(), MenuId::Quit);
         ASSERT_FALSE(r.menu.has_request());                                                // moving asks for nothing
         r.key(SDLK_ESCAPE);
@@ -459,10 +459,10 @@ void run_start_menu_panels_tests() {
         // Tab order: the name, then the rows, Continue, Back (and round)
         r.key(SDLK_TAB);
         ASSERT_EQ(r.menu.selected(), MenuId::Seat1);
-        r.key(SDLK_TAB, KMOD_SHIFT);
+        r.key(SDLK_TAB, SDL_KMOD_SHIFT);
         ASSERT_EQ(r.menu.selected(), MenuId::SingleName);
         // Enter in the field asks for the game: with the cleaned name (the blanks at both ends go), the bots and the teams of the panel; and it is written
-        r.key(SDLK_a, KMOD_CTRL);                                                          // (select the text: the next typing replaces it)
+        r.key(SDLK_A, SDL_KMOD_CTRL);                                                          // (select the text: the next typing replaces it)
         r.type("  Dave  ");
         r.key(SDLK_RETURN);
         MenuRequest request = r.take();
@@ -589,29 +589,29 @@ void run_start_menu_panels_tests() {
         Rig r;
         r.to_panel(MenuId::JoinWithCode);
         r.clipboard.text = "  Demo-Small-X7K2\r\n";
-        r.key(SDLK_v, KMOD_GUI);
+        r.key(SDLK_V, SDL_KMOD_GUI);
         ASSERT_EQ(r.menu.code(), std::string("Demo-Small-X7K2"));                          // trimmed, and the case is the server's: never changed
-        r.key(SDLK_a, KMOD_CTRL);                                                          // Ctrl+A: select all
+        r.key(SDLK_A, SDL_KMOD_CTRL);                                                          // Ctrl+A: select all
         ASSERT_TRUE(r.element(MenuId::Code).all_selected);
         r.clipboard.text = "second";
-        r.key(SDLK_v, KMOD_CTRL);                                                          // pasting replaces the selection
+        r.key(SDLK_V, SDL_KMOD_CTRL);                                                          // pasting replaces the selection
         ASSERT_EQ(r.menu.code(), std::string("second"));
-        r.key(SDLK_v, KMOD_CTRL);                                                          // and appends when nothing is selected
+        r.key(SDLK_V, SDL_KMOD_CTRL);                                                          // and appends when nothing is selected
         ASSERT_EQ(r.menu.code(), std::string("secondsecond"));
         r.clipboard.text = std::string(80, 'q');
-        r.key(SDLK_v, KMOD_GUI);
+        r.key(SDLK_V, SDL_KMOD_GUI);
         ASSERT_EQ(r.menu.code().size(), static_cast<size_t>(32));
-        r.key(SDLK_BACKSPACE, KMOD_CTRL);                                                  // Ctrl+Backspace: clear the field
+        r.key(SDLK_BACKSPACE, SDL_KMOD_CTRL);                                                  // Ctrl+Backspace: clear the field
         ASSERT_TRUE(r.menu.code().empty());
         r.key(SDLK_UP);                                                                    // the name: pasted text keeps its inner blanks
         r.clipboard.text = "Mary Ann\n";
-        r.key(SDLK_v, KMOD_GUI);
+        r.key(SDLK_V, SDL_KMOD_GUI);
         ASSERT_EQ(r.menu.name(), std::string("Mary Ann"));
         r.key(SDLK_DOWN);
         r.key(SDLK_DOWN);                                                                  // on Join: no field
         ASSERT_EQ(r.menu.selected(), MenuId::Join);
         r.clipboard.text = "nowhere";
-        r.key(SDLK_v, KMOD_GUI);
+        r.key(SDLK_V, SDL_KMOD_GUI);
         ASSERT_TRUE(r.menu.code().empty() && r.menu.name() == "Mary Ann");
         // no clipboard at all: the key does nothing
         StartMenu bare;
@@ -619,7 +619,7 @@ void run_start_menu_panels_tests() {
         bare.show_main();
         bare.on_key(SDLK_DOWN, 0);
         bare.on_key(SDLK_RETURN, 0);
-        bare.on_key(SDLK_v, KMOD_GUI);
+        bare.on_key(SDLK_V, SDL_KMOD_GUI);
         ASSERT_TRUE(bare.code().empty());
     } TEST_END();
 
@@ -854,9 +854,9 @@ void run_start_menu_panels_tests() {
         ASSERT_EQ(r.element(MenuId::Copy).text, std::string("Copied!"));
         r.menu.update(1.5f);
         ASSERT_EQ(r.element(MenuId::Copy).text, std::string("Copy"));                      // two seconds later: the word is back
-        r.key(SDLK_c, KMOD_CTRL);
+        r.key(SDLK_C, SDL_KMOD_CTRL);
         ASSERT_EQ(r.clipboard.writes.size(), static_cast<size_t>(2));
-        r.key(SDLK_c, KMOD_GUI);
+        r.key(SDLK_C, SDL_KMOD_GUI);
         ASSERT_EQ(r.clipboard.writes.size(), static_cast<size_t>(3));
         ASSERT_FALSE(r.menu.has_request());
         // Enter continues to the room, Esc and Back leave it
@@ -891,7 +891,7 @@ void run_start_menu_panels_tests() {
         StartMenu none;
         none.set_settings(MenuSettings{});
         none.show_room("code", 1, 2);
-        none.on_key(SDLK_c, KMOD_GUI);
+        none.on_key(SDLK_C, SDL_KMOD_GUI);
         ASSERT_FALSE(none.copied());
     } TEST_END();
 

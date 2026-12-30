@@ -4,7 +4,7 @@
 // application that starts in its match, and the little oracles that tell what a pixel of the view should show at a zoom. test_zoom_view*.cpp checks behaviour against independent
 // computations; test_zoom_fingerprint.cpp pins the pictures and the pointer as golden numbers; test_prestart_view.cpp draws the match's first frames. A bare host of a match of the network (Peer) and
 // the application that joins it (Duo, join_and_start) are here too.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
@@ -164,9 +165,9 @@ inline constexpr health::Setting kNumbersOnAll{health::When::All, health::Style:
 struct PixelRig {
     PixelRig(const assets::AssetArchive& archive, const std::string& map, int32_t canvas_w, int32_t canvas_h, uint32_t synthetic_tiles = 0) : arc(archive), cw(canvas_w), ch(canvas_h) {
         const QuietStdout quiet;
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
         SDL_Init(SDL_INIT_VIDEO);
-        win = SDL_CreateWindow("zoom-view", 0, 0, cw, ch, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("zoom-view", cw, ch, SDL_WINDOW_HIDDEN);
         if (win == nullptr || !renderer.init(win, archive)) return;
         renderer.set_canvas_size(cw, ch);
         layout = ScreenLayout::with_size(cw, ch);
@@ -229,7 +230,7 @@ struct PixelRig {
         p.w = cw;
         p.h = ch;
         p.px.assign(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4u, 0);
-        if (SDL_RenderReadPixels(renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, p.px.data(), cw * 4) != 0) std::fprintf(stderr, "SDL_RenderReadPixels failed: %s\n", SDL_GetError());
+        if (!ants::app::sdl::read_pixels_rgba32(renderer.get_sdl_renderer(), nullptr, p.px.data(), cw * 4)) std::fprintf(stderr, "read_pixels_rgba32 failed: %s\n", SDL_GetError());
         return p;
     }
 
@@ -445,11 +446,10 @@ inline const bool g_prediction_has_no_budget_here = (ants::net::NetGame::default
 inline SDL_MouseWheelEvent wheel_event(int32_t y, float precise, bool flipped = false, uint32_t advance_ms = 16) {
     g_clock_ms += advance_ms;
     SDL_MouseWheelEvent e{};
-    e.type = SDL_MOUSEWHEEL;
-    e.timestamp = g_clock_ms;
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.timestamp = ants::app::sdl::ms_to_event_ns(g_clock_ms);
     e.x = 0;
-    e.y = y;
-    e.preciseY = precise;
+    e.y = precise != 0.0f ? precise : static_cast<float>(y);   // (SDL3's y is the precise amount; an event with none is its whole amount)
     e.direction = flipped ? SDL_MOUSEWHEEL_FLIPPED : SDL_MOUSEWHEEL_NORMAL;
     return e;
 }
@@ -460,11 +460,11 @@ inline void notch(Application& app, int notches, bool flipped = false) {
 }
 inline SDL_MouseButtonEvent button_event(uint8_t button, uint32_t type, int32_t x, int32_t y) {
     SDL_MouseButtonEvent b{};
-    b.type = type;
+    b.type = static_cast<SDL_EventType>(type);
     b.button = button;
-    b.x = x;
-    b.y = y;
-    b.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+    b.x = static_cast<float>(x);
+    b.y = static_cast<float>(y);
+    b.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     b.clicks = 1;
     return b;
 }
@@ -526,7 +526,7 @@ inline Picture read_canvas(Application& app, int32_t w, int32_t h) {
     p.w = w;
     p.h = h;
     p.px.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
-    if (SDL_RenderReadPixels(app.renderer().get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, p.px.data(), w * 4) != 0) std::fprintf(stderr, "SDL_RenderReadPixels failed: %s\n", SDL_GetError());
+    if (!ants::app::sdl::read_pixels_rgba32(app.renderer().get_sdl_renderer(), nullptr, p.px.data(), w * 4)) std::fprintf(stderr, "read_pixels_rgba32 failed: %s\n", SDL_GetError());
     return p;
 }
 

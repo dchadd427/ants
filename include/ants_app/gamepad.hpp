@@ -77,7 +77,7 @@ struct Stick2D {
 /// Applies scaled radial deadzone and hybrid linear/quadratic precision response curve.
 Stick2D apply_radial_deadzone(float raw_x, float raw_y, float deadzone) noexcept;
 
-/// Standard 14-button gamepad layout matching SDL_GameControllerButton & W3C Standard Gamepad.
+/// Standard 14-button gamepad layout matching SDL_GamepadButton & W3C Standard Gamepad.
 enum class GamepadButton : uint8_t {
     South = 0,          // Xbox A / PS Cross / Nintendo B
     East = 1,           // Xbox B / PS Circle / Nintendo A

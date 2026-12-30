@@ -1,18 +1,18 @@
 # =============================================================================
 # Stage 1: Emscripten's libraries and ports, made once per Emscripten version
 # =============================================================================
-# Emscripten makes its system libraries (libc, libc++, ...) and fetches and builds its ports (SDL2, SDL2_ttf, FreeType, HarfBuzz) the first time that a program needs them: about 100 seconds of
+# Emscripten makes its system libraries (libc, libc++, ...) and fetches and builds its ports (SDL3, SDL3_ttf, FreeType, HarfBuzz) the first time that a program needs them: about 100 seconds of
 # a build that starts from a clean emsdk. This stage does it with a small program (docker/emsdk_warm.cpp) before any file of the game is copied, in the two flavours that CMake builds (the game's
 # flags of src/ants_app/CMakeLists.txt, the map core's of CMakeLists.txt), so that its layers are reused by every build until the version below or the program changes. The build log of the
 # stage after it must show no "generating system library" and no "retrieving port" line. ccache (the compile of the stage after it uses it through EM_COMPILER_WRAPPER) is installed here too.
 # The base image is pinned by tag and digest: the digest is what is pulled, the tag is for the reader and for Dependabot (.github/dependabot.yml), which raises the pair to a newer one in a pull request that CI builds.
-# Emscripten's image is one image for each processor, the same release of both (3.1.74): the x86-64 one has the tag as it is, the arm64 one has `-arm64` after it, each pinned by its own digest. The stage `emsdk-warm`
+# Emscripten's image is one image for each processor, the same release of both (5.0.7): the x86-64 one has the tag as it is, the arm64 one has `-arm64` after it, each pinned by its own digest. The stage `emsdk-warm`
 # starts from the one for the processor that builds (BuildKit sets TARGETARCH): an x86-64 machine (the host of the site, GitHub's machines) takes the first, an arm64 machine (an Apple-silicon Mac, say) takes the second
 # and compiles without emulation. A build for the other processor (`docker build --platform linux/amd64`) takes the other image and is emulated, which is several times slower. The two lines are raised together by
 # Dependabot, and a test keeps them one release.
 ARG TARGETARCH
-FROM emscripten/emsdk:3.1.74@sha256:af45409f3199d88db4b1b03af0098532c8fb33a375ac257463eeb0a622870d06 AS emsdk-amd64
-FROM emscripten/emsdk:3.1.74-arm64@sha256:9a6887873437742907ca941c8cbbf2af8eb2b1b1571c182ab7fa664b20d6a25b AS emsdk-arm64
+FROM emscripten/emsdk:5.0.7@sha256:c2ac84c26ee40ae2f2c5a15bd3f9e608d1959e1b37413fa7f08138046a188dc5 AS emsdk-amd64
+FROM emscripten/emsdk:5.0.7-arm64@sha256:19b3a361d84262c1cd133a29fb84368678bab32aee47e074fcd83a216566330c AS emsdk-arm64
 FROM emsdk-${TARGETARCH} AS emsdk-warm
 
 RUN apt-get update && \
@@ -21,7 +21,7 @@ RUN apt-get update && \
 
 COPY docker/emsdk_warm.cpp /warm/emsdk_warm.cpp
 RUN cd /warm && \
-    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
+    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp --use-port=sdl3 --use-port=sdl3_ttf -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
     em++ -Oz -flto -fwasm-exceptions -std=c++17 -DWARM_CORE emsdk_warm.cpp --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createWarm -sENVIRONMENT=web,worker,node -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_warm_core -o warm_core.js && \
     test -s warm_game.wasm && test -s warm_core.wasm && \
     rm -rf /warm

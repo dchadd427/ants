@@ -1,6 +1,6 @@
 // Regression tests for GitHub Issue #471 (`fix(input,ui): intermittent invisible mouse cursor across menus and matches`):
 // authoritative cursor visibility synchronization (`cursor_visibility.hpp`), startup hidden-cursor race recovery,
-// spurious SDL_WINDOWEVENT_LEAVE recovery vs genuine leave/touch lift/blur, Win32 HCURSOR cache invalidation & redraw,
+// spurious SDL_EVENT_WINDOW_MOUSE_LEAVE recovery vs genuine leave/touch lift/blur, Win32 HCURSOR cache invalidation & redraw,
 // hardware vs software 3D cursor fallback, and sequential multi-match lifecycle (`Match 1 -> MapSelect -> Match 2`).
 
 #include <cstdio>
@@ -20,7 +20,7 @@ void test_cursor_visibility_471() {
     std::printf("[pointer] Issue #471: authoritative cursor visibility sync across startup, menus, multi-match transitions, and focus/enter/leave\n");
 
     const auto sdl_cursor_is_visible = []() noexcept -> bool {
-        return SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+        return SDL_CursorVisible();
     };
 
     // 1. Pure window rect hit-test & policy truth table
@@ -68,7 +68,7 @@ void test_cursor_visibility_471() {
         }
     }
     {
-        // Spurious SDL_WINDOWEVENT_LEAVE recovery vs genuine leave, lifted touch finger, and unfocused window
+        // Spurious SDL_EVENT_WINDOW_MOUSE_LEAVE recovery vs genuine leave, lifted touch finger, and unfocused window
         CursorVisibilityInputs spurious_leave{};
         spurious_leave.window_focused = true;
         spurious_leave.pointer_outside = true;
@@ -147,15 +147,10 @@ void test_cursor_visibility_471() {
         const std::string models_dir =
             ants::app::render3d::discover_models_3d_dir({}, env_models != nullptr ? std::string(env_models) : std::string());
         ants::assets::AssetArchive archive;
-        if (archive.load_metadata_file("assets/metadata/anim_meta.bin") && SDL_Init(SDL_INIT_VIDEO) == 0) {
+        if (archive.load_metadata_file("assets/metadata/anim_meta.bin") && SDL_Init(SDL_INIT_VIDEO)) {
             Gl2dBackend::configure_gl_attributes();
-            const Uint32 wflags = SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
-            SDL_Window* win = SDL_CreateWindow("ants_cursor_471_hidden",
-                                               SDL_WINDOWPOS_UNDEFINED,
-                                               SDL_WINDOWPOS_UNDEFINED,
-                                               960,
-                                               540,
-                                               wflags);
+            const SDL_WindowFlags wflags = SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+            SDL_Window* win = SDL_CreateWindow("ants_cursor_471_hidden", 960, 540, wflags);
             if (win != nullptr) {
                 Renderer renderer;
                 renderer.set_hardware_cursor_enabled(true);
@@ -165,16 +160,16 @@ void test_cursor_visibility_471() {
                     if (renderer.enable_view_3d(models_dir, &err3d)) {
                         check(renderer.uses_hardware_cursor_3d(),
                               "OpenGL 3D: 3D hardware cursors load from assets/ui_3d/cursors/");
-                        SDL_ShowCursor(SDL_DISABLE);
+                        SDL_HideCursor();
                         check(!sdl_cursor_is_visible(), "OpenGL 3D: simulated startup hidden cursor");
                         const CursorType types[4] = {
                             CursorType::Normal, CursorType::Select, CursorType::Move, CursorType::Attack
                         };
                         for (CursorType ct : types) {
-                            SDL_ShowCursor(SDL_DISABLE);
+                            SDL_HideCursor();
                             renderer.apply_hardware_cursor_3d(ct);
                             check(sdl_cursor_is_visible(),
-                                  "OpenGL 3D: apply_hardware_cursor_3d restores SDL_ShowCursor(SDL_ENABLE)");
+                                  "OpenGL 3D: apply_hardware_cursor_3d restores SDL_ShowCursor()");
                             check(renderer.applied_hardware_cursor_3d() == static_cast<int32_t>(ct),
                                   "OpenGL 3D: active 3D hardware cursor index bound");
                         }
@@ -190,7 +185,7 @@ void test_cursor_visibility_471() {
                               "OpenGL 3D: apply_hardware_cursor_3d forces HCURSOR re-bind after cache invalidation");
 
                         // Verify cursor-size reload while hidden recovers cleanly
-                        SDL_ShowCursor(SDL_DISABLE);
+                        SDL_HideCursor();
                         renderer.set_cursor_size_3d(65);
                         renderer.apply_hardware_cursor_3d(CursorType::Normal);
                         check(sdl_cursor_is_visible() && renderer.applied_hardware_cursor_3d() == 0,
@@ -211,7 +206,7 @@ void test_cursor_visibility_471() {
                         check(renderer.uses_hardware_cursor_3d(),
                               "OpenGL 3D: re-enabling hardware cursor reloads 3D hardware cursors");
                         renderer.restore_default_cursor();
-                        SDL_ShowCursor(SDL_ENABLE);
+                        SDL_ShowCursor();
                     }
                     renderer.shutdown();
                 }
@@ -231,8 +226,8 @@ void test_cursor_visibility_471() {
                                           ? std::string("assets/maps/SMALL.LVL")
                                           : std::string("Original-Ants/Maps/SMALL.LVL");
 
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         Application app;
         ApplicationConfig cfg;
         cfg.headless = false;
@@ -251,17 +246,16 @@ void test_cursor_visibility_471() {
         if (inited) {
             check(app.state() == AppState::StartMenu, "Application boots into StartMenu");
             SDL_WindowEvent enter_we{};
-            enter_we.type = SDL_WINDOWEVENT;
-            enter_we.event = SDL_WINDOWEVENT_ENTER;
+            enter_we.type = SDL_EVENT_WINDOW_MOUSE_ENTER;
             app.handle_window_event(enter_we);
 
             SDL_Event motion_ev{};
-            motion_ev.type = SDL_MOUSEMOTION;
+            motion_ev.type = SDL_EVENT_MOUSE_MOTION;
             motion_ev.motion.x = 420;
             motion_ev.motion.y = 260;
             SDL_PushEvent(&motion_ev);
 
-            SDL_ShowCursor(SDL_ENABLE);
+            SDL_ShowCursor();
             const uint64_t draws_before_start = app.renderer().software_cursor_draws();
             app.run_frame_with_delta(0.016f);
             check(!app.pointer_outside(), "StartMenu keeps pointer active inside window");
@@ -273,7 +267,7 @@ void test_cursor_visibility_471() {
             const uint64_t draws_before_map_select = app.renderer().software_cursor_draws();
             app.return_to_map_select();
             check(app.state() == AppState::MapSelect, "Transitions cleanly to MapSelect");
-            SDL_ShowCursor(SDL_ENABLE);
+            SDL_ShowCursor();
             app.run_frame_with_delta(0.016f);
             check(!sdl_cursor_is_visible() && app.renderer().software_cursor_draws() > draws_before_map_select,
                   "MapSelect reconciles cursor visibility and renders cursor cleanly");
@@ -283,18 +277,18 @@ void test_cursor_visibility_471() {
             check(started && app.state() == AppState::Playing, "Starts Playing match 1 from MapSelect");
             if (started) {
                 const uint64_t draws_before_play = app.renderer().software_cursor_draws();
-                SDL_ShowCursor(SDL_ENABLE);
+                SDL_ShowCursor();
                 app.run_frame_with_delta(0.016f);
                 check(!sdl_cursor_is_visible() && app.renderer().software_cursor_draws() > draws_before_play,
                       "Playing reconciles cursor visibility and renders cursor");
 
                 app.hud().update(app.sim().get_world_state(), 120);
                 SDL_Event esc_down{};
-                esc_down.type = SDL_KEYDOWN;
-                esc_down.key.state = SDL_PRESSED;
-                esc_down.key.keysym.sym = SDLK_ESCAPE;
+                esc_down.type = SDL_EVENT_KEY_DOWN;
+                esc_down.key.down = true;
+                esc_down.key.key = SDLK_ESCAPE;
                 SDL_PushEvent(&esc_down);
-                SDL_ShowCursor(SDL_ENABLE);
+                SDL_ShowCursor();
                 const uint64_t draws_before_gm = app.renderer().software_cursor_draws();
                 app.run_frame_with_delta(0.016f);
                 check(app.game_menu_is_open(), "Esc opens desktop GameMenu panel during match");
@@ -304,39 +298,36 @@ void test_cursor_visibility_471() {
                 app.run_frame_with_delta(0.016f);
                 check(!app.game_menu_is_open(), "Second Esc closes desktop GameMenu panel");
 
-                // Explicit SDL_WINDOWEVENT_LEAVE -> restores visible OS cursor and suppresses game cursor
+                // Explicit SDL_EVENT_WINDOW_MOUSE_LEAVE -> restores visible OS cursor and suppresses game cursor
                 SDL_WindowEvent leave_we{};
-                leave_we.type = SDL_WINDOWEVENT;
-                leave_we.event = SDL_WINDOWEVENT_LEAVE;
+                leave_we.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
                 app.handle_window_event(leave_we);
                 check(app.pointer_outside() && app.pointer_left_explicitly(),
-                      "SDL_WINDOWEVENT_LEAVE marks pointer_outside and pointer_left_explicitly");
-                check(sdl_cursor_is_visible(), "SDL_WINDOWEVENT_LEAVE restores visible OS cursor");
+                      "SDL_EVENT_WINDOW_MOUSE_LEAVE marks pointer_outside and pointer_left_explicitly");
+                check(sdl_cursor_is_visible(), "SDL_EVENT_WINDOW_MOUSE_LEAVE restores visible OS cursor");
                 const uint64_t draws_outside = app.renderer().software_cursor_draws();
                 app.run_frame_with_delta(0.016f);
                 check(app.renderer().software_cursor_draws() == draws_outside && sdl_cursor_is_visible(),
                       "No game cursor drawn while pointer is outside window");
 
-                // SDL_WINDOWEVENT_ENTER -> immediately hides OS arrow and resumes game cursor
+                // SDL_EVENT_WINDOW_MOUSE_ENTER -> immediately hides OS arrow and resumes game cursor
                 app.handle_window_event(enter_we);
                 check(!app.pointer_outside() && !app.pointer_left_explicitly(),
-                      "SDL_WINDOWEVENT_ENTER clears pointer_outside and pointer_left_explicitly");
-                check(!sdl_cursor_is_visible(), "SDL_WINDOWEVENT_ENTER immediately hides OS arrow in software mode");
+                      "SDL_EVENT_WINDOW_MOUSE_ENTER clears pointer_outside and pointer_left_explicitly");
+                check(!sdl_cursor_is_visible(), "SDL_EVENT_WINDOW_MOUSE_ENTER immediately hides OS arrow in software mode");
                 app.run_frame_with_delta(0.016f);
                 check(app.renderer().software_cursor_draws() > draws_outside,
-                      "SDL_WINDOWEVENT_ENTER resumes game cursor rendering");
+                      "SDL_EVENT_WINDOW_MOUSE_ENTER resumes game cursor rendering");
 
                 // FOCUS_LOST -> restores OS cursor; FOCUS_GAINED clears explicit-leave latch
                 SDL_WindowEvent blur_we{};
-                blur_we.type = SDL_WINDOWEVENT;
-                blur_we.event = SDL_WINDOWEVENT_FOCUS_LOST;
+                blur_we.type = SDL_EVENT_WINDOW_FOCUS_LOST;
                 app.handle_window_event(blur_we);
                 check(!app.window_focused() && app.pointer_outside() && sdl_cursor_is_visible(),
                       "FOCUS_LOST restores visible OS cursor and marks pointer outside");
 
                 SDL_WindowEvent gain_we{};
-                gain_we.type = SDL_WINDOWEVENT;
-                gain_we.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+                gain_we.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
                 app.handle_window_event(gain_we);
                 check(app.window_focused() && !app.pointer_left_explicitly(),
                       "FOCUS_GAINED restores focus and clears explicit-leave latch for immediate reconciliation");
@@ -347,7 +338,7 @@ void test_cursor_visibility_471() {
                 check(app.state() == AppState::MapSelect && !app.pointer_left_explicitly(),
                       "Post-match return to MapSelect clears leave latch and refreshes cursor");
                 const uint64_t draws_between_matches = app.renderer().software_cursor_draws();
-                SDL_ShowCursor(SDL_ENABLE);
+                SDL_ShowCursor();
                 app.run_frame_with_delta(0.016f);
                 check(!sdl_cursor_is_visible() && app.renderer().software_cursor_draws() > draws_between_matches,
                       "Post-match MapSelect renders cursor cleanly after game 1");
@@ -357,7 +348,7 @@ void test_cursor_visibility_471() {
                       "Starts second sequential match cleanly");
                 if (started_second) {
                     const uint64_t draws_match2 = app.renderer().software_cursor_draws();
-                    SDL_ShowCursor(SDL_ENABLE);
+                    SDL_ShowCursor();
                     app.run_frame_with_delta(0.016f);
                     check(!sdl_cursor_is_visible() && app.renderer().software_cursor_draws() > draws_match2,
                           "Second sequential match keeps cursor visible with zero intermittent dropout");
@@ -367,8 +358,8 @@ void test_cursor_visibility_471() {
         }
         std::filesystem::remove(tmp_settings, ec);
         if (!env_is_dummy) {
-            SDL_SetHint(SDL_HINT_VIDEODRIVER, nullptr);
-            SDL_SetHint(SDL_HINT_AUDIODRIVER, nullptr);
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, nullptr);
+            SDL_SetHint(SDL_HINT_AUDIO_DRIVER, nullptr);
         }
     }
 }

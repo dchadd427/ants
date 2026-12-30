@@ -26,8 +26,8 @@ std::vector<uint32_t> spawn_own(Fixture& f, size_t count, AntType type) {
     return ids;
 }
 
-void select_all(Fixture& f) { f.hud.handle_key_down('a', f.sim, f.cam, KMOD_CTRL, false); }
-void press_stop(Fixture& f) { f.hud.handle_key_down('s', f.sim, f.cam, KMOD_CTRL, false); }
+void select_all(Fixture& f) { f.hud.handle_key_down('a', f.sim, f.cam, SDL_KMOD_CTRL, false); }
+void press_stop(Fixture& f) { f.hud.handle_key_down('s', f.sim, f.cam, SDL_KMOD_CTRL, false); }
 
 sim::Command make_cmd(sim::CommandType type, int16_t tx, int16_t ty, std::vector<uint32_t> ants) {
     sim::Command c;
@@ -463,12 +463,12 @@ void test_big_selection() {
         RecordingSink sink(f.sim);
         f.hud.set_command_sink(&sink);
         select_all(f);
-        for (int repeats = 0; repeats < 30; ++repeats) f.hud.handle_key_down('s', f.sim, f.cam, KMOD_CTRL, true);
+        for (int repeats = 0; repeats < 30; ++repeats) f.hud.handle_key_down('s', f.sim, f.cam, SDL_KMOD_CTRL, true);
         check(sink.log.empty(), "30 repeats of the held key send nothing");
-        f.hud.handle_key_down('s', f.sim, f.cam, KMOD_CTRL, false);
+        f.hud.handle_key_down('s', f.sim, f.cam, SDL_KMOD_CTRL, false);
         check(sink.log.size() == 47 && ants_in(sink.log) == 1500, "the press itself sends the Stop: 47 commands, 1,500 ants");
         sink.log.clear();
-        f.hud.handle_key_down('S', f.sim, f.cam, KMOD_CTRL, true);
+        f.hud.handle_key_down('S', f.sim, f.cam, SDL_KMOD_CTRL, true);
         check(sink.log.empty(), "also with a capital S");
     }
     // the feedback follows the click as a whole, not its first command: answers are scripted (65 bombers: commands of 32, 32 and 1 ants)

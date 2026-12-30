@@ -7,7 +7,7 @@
 // decides comes from what the screen shows (Application::view_sim()), as a person's does.
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include "ants_app/application.hpp"
 #include "ants_app/hud.hpp"
@@ -327,14 +327,14 @@ public:
 
     // A mouse click through the application's own door
     void click(uint8_t button, int32_t sx, int32_t sy) {
-        for (const uint32_t type : {static_cast<uint32_t>(SDL_MOUSEBUTTONDOWN), static_cast<uint32_t>(SDL_MOUSEBUTTONUP)}) {
+        for (const uint32_t type : {static_cast<uint32_t>(SDL_EVENT_MOUSE_BUTTON_DOWN), static_cast<uint32_t>(SDL_EVENT_MOUSE_BUTTON_UP)}) {
             SDL_MouseButtonEvent b{};
-            b.type = type;
+            b.type = static_cast<SDL_EventType>(type);
             b.button = button;
-            b.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+            b.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
             b.clicks = 1;
-            b.x = sx;
-            b.y = sy;
+            b.x = static_cast<float>(sx);
+            b.y = static_cast<float>(sy);
             app_->handle_mouse_button(b);
         }
         ++clicks_given_;

@@ -102,7 +102,7 @@ void Application::init_start_menu() {
             return out;
         };
     }
-    if (!set) set = [](const std::string& text) { return SDL_SetClipboardText(text.c_str()) == 0; };
+    if (!set) set = [](const std::string& text) { return SDL_SetClipboardText(text.c_str()); };
     start_menu_.set_clipboard(get, set);
     map_select_3d_.set_clipboard_getter(get);
 }
@@ -299,31 +299,31 @@ void Application::handle_menu_event(const SDL_Event& event) {
     if (use_ui_3d()) {
         ui_3d::StartMenuAction act = ui_3d::StartMenuAction::None;
         switch (event.type) {
-            case SDL_MOUSEMOTION:
-                note_pointer(event.motion.x, event.motion.y);
-                start_menu_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h, start_menu_);
+            case SDL_EVENT_MOUSE_MOTION:
+                note_pointer(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
+                start_menu_3d_.on_mouse_move(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y), picture_.w, picture_.h, start_menu_);
                 break;
-            case SDL_MOUSEBUTTONDOWN:
-                note_pointer(event.button.x, event.button.y);
-                if (start_menu_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button,
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
+                if (start_menu_3d_.on_mouse_down(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button,
                                                  picture_.w, picture_.h, start_menu_)) {
                     play_ui_sound(sim::SoundID::ButtonClick);
                 }
                 break;
-            case SDL_MOUSEBUTTONUP:
-                note_pointer(event.button.x, event.button.y);
-                act = start_menu_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button,
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
+                act = start_menu_3d_.on_mouse_up(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button,
                                                  picture_.w, picture_.h, start_menu_);
                 break;
-            case SDL_MOUSEWHEEL:
-                start_menu_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_,
+            case SDL_EVENT_MOUSE_WHEEL:
+                start_menu_3d_.on_mouse_wheel(static_cast<int32_t>(event.wheel.y), mouse_screen_x_, mouse_screen_y_,
                                               picture_.w, picture_.h, start_menu_);
                 break;
-            case SDL_KEYDOWN:
-                act = start_menu_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod),
+            case SDL_EVENT_KEY_DOWN:
+                act = start_menu_3d_.on_key(event.key.key, static_cast<uint16_t>(event.key.mod),
                                             event.key.repeat != 0, start_menu_);
                 break;
-            case SDL_TEXTINPUT:
+            case SDL_EVENT_TEXT_INPUT:
                 start_menu_3d_.on_text(event.text.text, start_menu_);
                 break;
             default:
@@ -370,28 +370,28 @@ void Application::handle_menu_event(const SDL_Event& event) {
         return;
     }
     switch (event.type) {
-        case SDL_MOUSEMOTION:
-            note_pointer(event.motion.x, event.motion.y);
-            start_menu_.on_mouse_move(event.motion.x, event.motion.y);
+        case SDL_EVENT_MOUSE_MOTION:
+            note_pointer(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
+            start_menu_.on_mouse_move(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
             break;
-        case SDL_MOUSEBUTTONDOWN:
-            note_pointer(event.button.x, event.button.y);
-            start_menu_.on_mouse_move(event.button.x, event.button.y);              // (every press is preceded by a move to the pointer, as the original's input does)
-            start_menu_.on_mouse_down(event.button.x, event.button.y, event.button.button);
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
+            start_menu_.on_mouse_move(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));              // (every press is preceded by a move to the pointer, as the original's input does)
+            start_menu_.on_mouse_down(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button);
             break;
-        case SDL_MOUSEBUTTONUP:
-            note_pointer(event.button.x, event.button.y);
-            start_menu_.on_mouse_move(event.button.x, event.button.y);
-            start_menu_.on_mouse_up(event.button.x, event.button.y, event.button.button);
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
+            start_menu_.on_mouse_move(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
+            start_menu_.on_mouse_up(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button);
             break;
-        case SDL_KEYDOWN:
-            start_menu_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);
+        case SDL_EVENT_KEY_DOWN:
+            start_menu_.on_key(event.key.key, static_cast<uint16_t>(event.key.mod), event.key.repeat != 0);
             break;
-        case SDL_TEXTINPUT:
+        case SDL_EVENT_TEXT_INPUT:
             start_menu_.on_text(event.text.text);
             break;
-        case SDL_TEXTEDITING:                                                // an input method's composition in progress (SDL_StartTextInput is on for the whole run): it is not text yet, the
-            break;                                                           // committed characters arrive as SDL_TEXTINPUT (printable ASCII goes into the field, the rest is refused with a line)
+        case SDL_EVENT_TEXT_EDITING:                                                // an input method's composition in progress (SDL_StartTextInput is on for the whole run): it is not text yet, the
+            break;                                                           // committed characters arrive as SDL_EVENT_TEXT_INPUT (printable ASCII goes into the field, the rest is refused with a line)
         default:
             break;
     }
@@ -603,7 +603,7 @@ void Application::send_initial_lobby_plan_and_visibility() {
     plan.room_title = menu_conn_.initial_title;
     net_->request_plan(plan);
     net_->request_visibility(menu_conn_.want_public);
-    if (menu_conn_.want_public) last_public_refresh_ms_ = SDL_GetTicks();
+    if (menu_conn_.want_public) last_public_refresh_ms_ = ants::app::sdl::ticks_ms();
 }
 
 // Join (hosting false: the room is the code that the player typed) and Host (hosting true: the code is a new random one, and the Hello carries the create block that the server makes the room from): the
@@ -1419,7 +1419,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         case ui_3d::MapSelect3DActionKind::VisibilityChanged: {
             if (leads_lobby()) {
                 if (net_->request_visibility(act.flag) && act.flag) {
-                    last_public_refresh_ms_ = SDL_GetTicks();
+                    last_public_refresh_ms_ = ants::app::sdl::ticks_ms();
                 }
             }
             break;
@@ -1433,7 +1433,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         case ui_3d::MapSelect3DActionKind::CopyRoomCode: {
             if (!act.text.empty()) {
                 const bool copied = config_.clipboard_set ? config_.clipboard_set(act.text)
-                                                          : (SDL_SetClipboardText(act.text.c_str()) == 0);
+                                                          : (SDL_SetClipboardText(act.text.c_str()));
                 if (copied) map_select_3d_.set_notice("Copied room code: " + act.text);
             }
             break;

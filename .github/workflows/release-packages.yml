@@ -36,8 +36,8 @@ permissions:
 
 env:
   # The checks start the packaged game with no window and no sound card (a runner has neither).
-  SDL_VIDEODRIVER: dummy
-  SDL_AUDIODRIVER: dummy
+  SDL_VIDEO_DRIVER: dummy
+  SDL_AUDIO_DRIVER: dummy
 
 defaults:
   run:
@@ -157,15 +157,14 @@ jobs:
             done
             [ -n "$(ls -A "$out/$name")" ] || { echo "::error::no license file for $name in $*"; exit 1; }
           }
-          copy_licenses SDL2 build/_deps/sdl2_prebuilt-src
-          copy_licenses SDL2_ttf build/_deps/sdl2_ttf_prebuilt-src
+          copy_licenses SDL3 build/_deps/sdl3_prebuilt-src
+          copy_licenses SDL3_ttf build/_deps/sdl3_ttf_prebuilt-src
           mkdir -p "$RUNNER_TEMP/ttf-src" && cd "$RUNNER_TEMP/ttf-src"
-          curl -fsSL -o SDL2_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.tar.gz
-          printf '%s  %s\n' '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd' 'SDL2_ttf.tar.gz' | sha256sum -c -
-          tar xzf SDL2_ttf.tar.gz SDL2_ttf-2.24.0/external/freetype/LICENSE.TXT SDL2_ttf-2.24.0/external/freetype/docs/FTL.TXT SDL2_ttf-2.24.0/external/freetype/docs/GPLv2.TXT SDL2_ttf-2.24.0/external/harfbuzz/COPYING
+          git clone --depth 1 --branch VER-2-13-2-SDL https://github.com/libsdl-org/freetype.git freetype
+          git clone --depth 1 --branch 8.5.0-SDL https://github.com/libsdl-org/harfbuzz.git harfbuzz
           mkdir -p "$out/freetype" "$out/harfbuzz"
-          cp SDL2_ttf-2.24.0/external/freetype/LICENSE.TXT SDL2_ttf-2.24.0/external/freetype/docs/FTL.TXT SDL2_ttf-2.24.0/external/freetype/docs/GPLv2.TXT "$out/freetype/"
-          cp SDL2_ttf-2.24.0/external/harfbuzz/COPYING "$out/harfbuzz/"
+          cp freetype/LICENSE.TXT freetype/docs/FTL.TXT freetype/docs/GPLv2.TXT "$out/freetype/"
+          cp harfbuzz/COPYING "$out/harfbuzz/"
           ls -R "$out"
 
       - name: Package
@@ -203,39 +202,40 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
-      # As the CI does (the same releases, checked by the same hashes) and not Homebrew's SDL2, which is SDL3's compatibility layer. Built cleanly from source for both architectures
-      # without reading or writing GitHub Actions caches, so that the one program and the libraries beside it have both architectures from hash-verified upstream sources.
-      - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source (arm64 and x86_64)
+      # Build pinned SDL3 3.2.30 and SDL3_ttf 3.2.2 cleanly from hash-verified upstream sources for both architectures without reading or writing GitHub Actions caches.
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source (arm64 and x86_64)
         run: |
           mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
-          curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
-          curl -fsSL -o SDL2_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.tar.gz
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
           printf '%s  %s\n' \
-            '5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165' 'SDL2.tar.gz' \
-            '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd' 'SDL2_ttf.tar.gz' | shasum -a 256 -c -
-          tar xzf SDL2.tar.gz && tar xzf SDL2_ttf.tar.gz
-          cmake -S SDL2-2.32.10 -B sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL_TEST=OFF
-          cmake --build sdl2-build
-          cmake --install sdl2-build
-          cmake -S SDL2_ttf-2.24.0 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | shasum -a 256 -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          git clone --depth 1 --branch VER-2-13-2-SDL https://github.com/libsdl-org/freetype.git SDL3_ttf-3.2.2/external/freetype
+          git clone --depth 1 --branch 8.5.0-SDL https://github.com/libsdl-org/harfbuzz.git SDL3_ttf-3.2.2/external/harfbuzz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
           cmake --build ttf-build
           cmake --install ttf-build
-          # The license texts of what the app carries, copied into the SDL2 install prefix: SDL2 and SDL2_ttf, and the FreeType and HarfBuzz that SDL2_ttf has inside it
-          lic="$HOME/sdl2/licenses"
-          mkdir -p "$lic/SDL2" "$lic/SDL2_ttf" "$lic/freetype" "$lic/harfbuzz"
-          cp SDL2-2.32.10/LICENSE.txt "$lic/SDL2/"
-          cp SDL2_ttf-2.24.0/LICENSE.txt "$lic/SDL2_ttf/"
-          cp SDL2_ttf-2.24.0/external/freetype/LICENSE.TXT SDL2_ttf-2.24.0/external/freetype/docs/FTL.TXT SDL2_ttf-2.24.0/external/freetype/docs/GPLv2.TXT "$lic/freetype/"
-          cp SDL2_ttf-2.24.0/external/harfbuzz/COPYING "$lic/harfbuzz/"
+          # The license texts of what the app carries, copied into the SDL3 install prefix: SDL3 and SDL3_ttf, and the FreeType and HarfBuzz that SDL3_ttf has inside it
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf" "$lic/freetype" "$lic/harfbuzz"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
+          cp SDL3_ttf-3.2.2/external/freetype/LICENSE.TXT SDL3_ttf-3.2.2/external/freetype/docs/FTL.TXT SDL3_ttf-3.2.2/external/freetype/docs/GPLv2.TXT "$lic/freetype/"
+          cp SDL3_ttf-3.2.2/external/harfbuzz/COPYING "$lic/harfbuzz/"
 
       - name: Configure and build (Release, arm64 and x86_64)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF
           cmake --build build --target ants
           lipo -archs build/src/ants_app/ants
 
       - name: Package (libraries inside the app, signed ad hoc)
-        run: python3 tools/package_game.py package --os macos --build-dir build --out dist --licenses "$HOME/sdl2/licenses"
+        run: python3 tools/package_game.py package --os macos --build-dir build --out dist --licenses "$HOME/sdl3/licenses"
 
       - name: Check the download (open the image, start the app from another folder, draw a page)
         run: python3 tools/package_game.py check dist/Ants-*-macos-*.dmg
@@ -261,23 +261,43 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install SDL2, SDL2_ttf and Ninja
+      - name: Install SDL3 build deps and Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ninja-build
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
 
-      # The compiler's runtime is linked into the program (-static-libstdc++ -static-libgcc): the download then needs only the C library, and SDL2 and what it needs come with it (lib/).
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
+          printf '%s  %s\n' \
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | sha256sum -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
+          cmake --build ttf-build
+          cmake --install ttf-build
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
+
+      # The compiler's runtime is linked into the program (-static-libstdc++ -static-libgcc): the download then needs only the C library, and SDL3 and what it needs come with it (lib/).
       - name: Configure and build (Release)
         run: |
           gcc --version | head -1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
           cmake --build build --target ants
 
       - name: What the program needs of the machine
         run: ldd build/src/ants_app/ants
 
       - name: Package
-        run: python3 tools/package_game.py package --os linux --build-dir build --out dist
+        run: python3 tools/package_game.py package --os linux --build-dir build --out dist --licenses "$HOME/sdl3/licenses"
 
       - name: Check the download (unpack it, start it from another folder, draw a page)
         run: python3 tools/package_game.py check dist/Ants-*-linux-*.tar.gz

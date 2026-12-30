@@ -456,7 +456,7 @@ OnlineLobbiesAction OnlineLobbies3D::on_key(SDL_Keycode key, uint16_t modifiers,
     if (hub_chat_.is_input_focused()) {
         return translate_hub_action(hub_chat_.on_key(key, modifiers, repeat));
     }
-    const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
+    const bool accel = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     if (title_focused_) {
         if (key == SDLK_ESCAPE) {
             title_focused_ = false;

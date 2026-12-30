@@ -3,7 +3,7 @@
 // Instanced 3D VFX Engine for OpenGL 3.3 Core / WebGL2.
 //
 // Splits pure-CPU VFX emission, timing, and fog-gating (testable without a GPU under
-// SDL_VIDEODRIVER=dummy) from GPU instanced particle/billboard/disc draws:
+// SDL_VIDEO_DRIVER=dummy) from GPU instanced particle/billboard/disc draws:
 //   - Volumetric Fire Walls (TILE_FIREWALL = 134) & Bomb Fuse Sparks (100..103 / 129..132): <= 4 instanced draws total
 //   - Multi-stage Volumetric Bomb Explosions (bombex = 133, 680 ms) & Dud Sputters (bsputter = 1177, 1220 ms)
 //   - Full GAP-2 3D VFX: battle, death1..4, sputter, dsplash, a?bu301 burn overlays, bump, xmarks,

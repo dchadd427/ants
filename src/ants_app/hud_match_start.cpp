@@ -463,12 +463,12 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
 
 // The keys of the chat while the countdown card is up (protocol 21): the chat's own keys, Settings (Esc when chat input is not open, Ctrl+O), and Ctrl+Q to quit; nothing of the match. Backspace edits
 // the line, Enter sends it (to the team when the player has an ally, as in the match), F9 - F12 send the quick chat texts; every other key is swallowed, as the dialog of every match swallows them. The
-// printable keys are swallowed too: the characters of a line come as text input (handle_text_input: SDL_TEXTINPUT, which the application hands over whatever dialog is up, and a phone's keyboard through
+// printable keys are swallowed too: the characters of a line come as text input (handle_text_input: SDL_EVENT_TEXT_INPUT, which the application hands over whatever dialog is up, and a phone's keyboard through
 // the page), and a key event beside it would type every letter twice (the application does not hand a printable key to the HUD when no dialog is up; with the card up it does).
 bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
-    const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
-    const bool shift = (mod & KMOD_SHIFT) != 0;
-    const bool alt = (mod & KMOD_ALT) != 0;
+    const bool ctrl = (mod & SDL_KMOD_CTRL) != 0 || (mod & SDL_KMOD_GUI) != 0;
+    const bool shift = (mod & SDL_KMOD_SHIFT) != 0;
+    const bool alt = (mod & SDL_KMOD_ALT) != 0;
     const bool can_edit = options_.chat && (!modern_3d_hud_ || hud_3d_.chat_input_open());
     if (can_edit && !ctrl && !alt && key == SDLK_BACKSPACE) {
         if (!chat_input_.empty()) chat_input_.pop_back();
@@ -500,8 +500,9 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
             return true;
         }
     }
-    if (!modern_3d_hud_ && key >= SDLK_F9 && key <= SDLK_F12) {
-        if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+    const SDL_Keycode ukey = static_cast<SDL_Keycode>(key);
+    if (!modern_3d_hud_ && ukey >= SDLK_F9 && ukey <= SDLK_F12) {
+        if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(ukey - SDLK_F9));
         return true;
     }
     return true;

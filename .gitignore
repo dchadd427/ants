@@ -2,6 +2,7 @@
 build/
 !electron-client/build/
 build_*/
+build-*/
 dist/
 bin/
 lib/

@@ -4,7 +4,7 @@
 //   [window]   a window of SDL's dummy video driver takes the icon (and no window is refused); the application that makes a window gives it the icon, headless or not. (The dummy driver keeps no icon: what
 //              the window system receives is the [surface] part's business)
 // Usage: test_app_icon. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -112,7 +112,7 @@ bool surface_cell_is(SDL_Surface* argb, int zoom, int cx, int cy, const Pixel& w
     Uint32 value = 0;
     std::memcpy(&value, static_cast<const uint8_t*>(argb->pixels) + static_cast<size_t>(y) * static_cast<size_t>(argb->pitch) + static_cast<size_t>(x) * 4, 4);
     Uint8 r = 0, g = 0, b = 0, a = 0;
-    SDL_GetRGBA(value, argb->format, &r, &g, &b, &a);
+    SDL_GetRGBA(value, SDL_GetPixelFormatDetails(argb->format), nullptr, &r, &g, &b, &a);
     return Pixel{r, g, b, a} == want;
 }
 
@@ -125,7 +125,7 @@ void surface_checks() {
         check(made != nullptr, "a surface is made" + at);
         if (made == nullptr) continue;
         check(made->w == app_icon::kCells * zoom && made->h == app_icon::kCells * zoom, "the surface is 32 cells across and down" + at);
-        SDL_Surface* argb = SDL_ConvertSurfaceFormat(made, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_Surface* argb = SDL_ConvertSurface(made, SDL_PIXELFORMAT_ARGB8888);
         check(argb != nullptr, "SDL converts the surface to ARGB8888" + at);
         if (argb != nullptr) {
             check(surface_cell_is(argb, zoom, 14, 0, Pixel{255, 0, 0, 255}), "the red of the body is red (14, 0)" + at);
@@ -136,9 +136,9 @@ void surface_checks() {
             check(surface_cell_is(argb, zoom, 23, 14, Pixel{255, 255, 0, 255}), "the yellow is red and green (23, 14)" + at);
             check(surface_cell_is(argb, zoom, 0, 0, Pixel{0, 0, 0, 0}), "the corner is transparent (0, 0)" + at);
             check(surface_cell_is(argb, zoom, 31, 31, Pixel{0, 0, 0, 0}), "the last cell is transparent, after the rows' padding (31, 31)" + at);
-            SDL_FreeSurface(argb);
+            SDL_DestroySurface(argb);
         }
-        SDL_FreeSurface(made);
+        SDL_DestroySurface(made);
     }
 }
 
@@ -148,14 +148,14 @@ void surface_3d_checks() {
     check(made != nullptr, "make_surface_3d(\"\") returns a surface");
     if (made != nullptr) {
         check(made->w == 512 && made->h == 512, "the 3D app icon surface is 512 x 512");
-        SDL_Surface* argb = SDL_ConvertSurfaceFormat(made, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_Surface* argb = SDL_ConvertSurface(made, SDL_PIXELFORMAT_ARGB8888);
         check(argb != nullptr, "SDL converts the 3D icon surface to ARGB8888");
         if (argb != nullptr) {
             auto read_px = [&](int x, int y) -> Pixel {
                 Uint32 value = 0;
                 std::memcpy(&value, static_cast<const uint8_t*>(argb->pixels) + static_cast<size_t>(y) * static_cast<size_t>(argb->pitch) + static_cast<size_t>(x) * 4u, 4u);
                 Uint8 r = 0, g = 0, b = 0, a = 0;
-                SDL_GetRGBA(value, argb->format, &r, &g, &b, &a);
+                SDL_GetRGBA(value, SDL_GetPixelFormatDetails(argb->format), nullptr, &r, &g, &b, &a);
                 return Pixel{r, g, b, a};
             };
             check(std::get<3>(read_px(0, 0)) == 0 && std::get<3>(read_px(511, 0)) == 0 &&
@@ -187,14 +187,14 @@ void surface_3d_checks() {
             check(emerald_px > 500, "the 3D app icon contains the emerald-green Worker ant head");
             check(crimson_px > 500, "the 3D app icon contains the crimson-red spiky starburst backing");
             check(bright_eye_px > 200, "the 3D app icon contains crisp glossy eye highlights");
-            SDL_FreeSurface(argb);
+            SDL_DestroySurface(argb);
         }
-        SDL_FreeSurface(made);
+        SDL_DestroySurface(made);
     }
 
     SDL_Surface* with_root = app_icon::make_surface_3d(".");
     check(with_root != nullptr && with_root->w == 512 && with_root->h == 512, "make_surface_3d(\".\") resolves data_root without trailing slash");
-    if (with_root != nullptr) SDL_FreeSurface(with_root);
+    if (with_root != nullptr) SDL_DestroySurface(with_root);
 }
 
 std::filesystem::path settings_of_this_run() {
@@ -208,9 +208,9 @@ std::filesystem::path settings_of_this_run() {
 
 void window_checks() {
     group("window", "a window takes the icon; the application gives its window the icon, with a screen or without");
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-    check(SDL_Init(SDL_INIT_VIDEO) == 0, "SDL starts with the dummy video driver");
-    SDL_Window* window = SDL_CreateWindow("icon", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    check(SDL_Init(SDL_INIT_VIDEO), "SDL starts with the dummy video driver");
+    SDL_Window* window = SDL_CreateWindow("icon", 64, 64, SDL_WINDOW_HIDDEN);
     check(window != nullptr, "a window is made");
     check(app_icon::set_window_icon(window), "the window takes the icon");
     check(!app_icon::set_window_icon(nullptr), "no window gets no icon");
@@ -221,8 +221,8 @@ void window_checks() {
 
     const std::filesystem::path settings = settings_of_this_run();
     for (bool headless : {true, false}) {
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                  // (SDL_Quit clears the hints)
-        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                  // (SDL_Quit clears the hints)
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         ApplicationConfig cfg;
         cfg.headless = headless;
         cfg.skip_intro = true;

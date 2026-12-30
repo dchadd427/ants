@@ -8,7 +8,7 @@
 //   * the zoom 1 pass drawn straight and through the offscreen target is the same picture with the marks on.
 // The setting's storage and Ctrl+L are in test_game_menu and test_pointer_model; the recording's and the spectator's frame in test_replay_app.
 // Usage: test_health_marks. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cmath>
 #include <limits>
@@ -540,8 +540,8 @@ void test_play_zooms(const assets::AssetArchive& arc) {
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_rule();
     test_geometry();
     test_words();

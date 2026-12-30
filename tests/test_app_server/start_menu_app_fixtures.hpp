@@ -3,6 +3,7 @@
 #pragma once
 //   test_start_menu_app --probe H:P             one join attempt with a room code that does not exist, against any server (play.playants.org:4001): it must answer, never hang
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/host_lookup.hpp"
 #include "ants_app/start_menu.hpp"
 #include "ants_app/version.hpp"
@@ -387,29 +388,29 @@ inline std::string ini(const TempDir& temp, const std::string& name) {
 inline SDL_Event key_event(SDL_Keycode sym, uint16_t mod = 0, bool repeat = false) {
     SDL_Event e;
     std::memset(&e, 0, sizeof(e));
-    e.type = SDL_KEYDOWN;
-    e.key.keysym.sym = sym;
-    e.key.keysym.mod = mod;
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = sym;
+    e.key.mod = mod;
     e.key.repeat = repeat ? 1 : 0;
     return e;
 }
 inline SDL_Event text_event(const std::string& text) {
     SDL_Event e;
     std::memset(&e, 0, sizeof(e));
-    e.type = SDL_TEXTINPUT;
-    std::snprintf(e.text.text, sizeof(e.text.text), "%s", text.c_str());
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = ants::app::sdl::kept_text(text);
     return e;
 }
 inline SDL_Event mouse_event(uint32_t type, int32_t x, int32_t y, uint8_t button = SDL_BUTTON_LEFT) {
     SDL_Event e;
     std::memset(&e, 0, sizeof(e));
     e.type = type;
-    if (type == SDL_MOUSEMOTION) {
-        e.motion.x = x;
-        e.motion.y = y;
+    if (type == SDL_EVENT_MOUSE_MOTION) {
+        e.motion.x = static_cast<float>(x);
+        e.motion.y = static_cast<float>(y);
     } else {
-        e.button.x = x;
-        e.button.y = y;
+        e.button.x = static_cast<float>(x);
+        e.button.y = static_cast<float>(y);
         e.button.button = button;
         e.button.clicks = 1;
     }
@@ -431,9 +432,9 @@ inline bool click(Application& app, MenuId id) {
     if (!app.start_menu().find_element(id, e)) return false;
     const int32_t x = e.rect.x + e.rect.w / 2;
     const int32_t y = e.rect.y + e.rect.h / 2;
-    app.handle_menu_event(mouse_event(SDL_MOUSEMOTION, x, y));
-    app.handle_menu_event(mouse_event(SDL_MOUSEBUTTONDOWN, x, y));
-    app.handle_menu_event(mouse_event(SDL_MOUSEBUTTONUP, x, y));
+    app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_MOTION, x, y));
+    app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+    app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
     return true;
 }
 
@@ -445,17 +446,17 @@ struct Pt {
 };
 inline void queue_event(SDL_Event e) { SDL_PushEvent(&e); }
 inline void queue_press(Pt at, uint8_t clicks) {
-    SDL_Event e = mouse_event(SDL_MOUSEBUTTONDOWN, at.x, at.y);
+    SDL_Event e = mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
     e.button.clicks = clicks;
     queue_event(e);
 }
 inline void queue_release(Pt at, uint8_t clicks) {
-    SDL_Event e = mouse_event(SDL_MOUSEBUTTONUP, at.x, at.y);
+    SDL_Event e = mouse_event(SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y);
     e.button.clicks = clicks;
     queue_event(e);
 }
 inline void queue_click(Pt at, uint8_t clicks) {
-    queue_event(mouse_event(SDL_MOUSEMOTION, at.x, at.y));
+    queue_event(mouse_event(SDL_EVENT_MOUSE_MOTION, at.x, at.y));
     queue_press(at, clicks);
     queue_release(at, clicks);
 }
@@ -472,7 +473,7 @@ inline bool lies_on(Application& app, MenuId id, Pt at) {
 // Fills a text field as a player does: a click puts the focus on it, Ctrl+A selects what is there, the typing replaces it
 inline void fill(Application& app, MenuId field, const std::string& text) {
     click(app, field);
-    press(app, SDLK_a, KMOD_CTRL);
+    press(app, SDLK_A, SDL_KMOD_CTRL);
     type_text(app, text);
 }
 
@@ -518,7 +519,7 @@ inline void to_setup_screen(Application& app) {
 inline void leave_window(Application& app) {
     SDL_WindowEvent we;
     std::memset(&we, 0, sizeof(we));
-    we.event = SDL_WINDOWEVENT_LEAVE;
+    we.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
     app.handle_window_event(we);
 }
 

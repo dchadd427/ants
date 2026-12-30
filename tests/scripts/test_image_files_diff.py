@@ -226,7 +226,7 @@ def inputs_listing(**changes):
     for name in ("build_web/src/ants_app/CMakeFiles/ants_app.dir/link.txt", "build_web/lvl_core/CMakeFiles/lvl_core.dir/link.txt", "build_web/src/ants_app/CMakeFiles/ants_app.dir/flags.make",
                  "build_web/lvl_core/CMakeFiles/lvl_core.dir/flags.make", "build_web/generated/ants_app/version.hpp"):
         lines[name] = "c"
-    for name in ("libSDL2.a", "libSDL2_ttf.a", "libfreetype.a", "libharfbuzz.a", "crt1.o", "crt1_reactor.o"):
+    for name in ("libSDL3.a", "libSDL3_ttf.a", "libfreetype.a", "libharfbuzz.a", "crt1.o", "crt1_reactor.o"):
         lines["/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/" + name] = "d"
     for name in ("build_web/src/ants_app/CMakeFiles/ants_app.dir/objects1.rsp", "build_web/src/ants_app/CMakeFiles/ants_app.dir/linkLibs.rsp", "build_web/lvl_core/CMakeFiles/lvl_core.dir/objects1.rsp"):
         lines[name] = "e"
@@ -269,7 +269,7 @@ class TheListingsOfTheLinksInputsAndOutputs(unittest.TestCase):
         self.assertIn("only in the new build: build_web/CMakeFiles/extra.o", self.differences(**{"build_web/CMakeFiles/extra.o": "a"})[0])
 
     def test_a_changed_library_of_emscriptens_cache_is_found(self):
-        self.assertTrue(self.differences(**{"/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libSDL2.a": "f"}))
+        self.assertTrue(self.differences(**{"/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libSDL3.a": "f"}))
 
     def test_a_changed_link_command_line_is_shown(self):
         found = self.differences(**{self.LINK: "link:em++ -O2 -o index.html a.o b.a"})
@@ -286,7 +286,7 @@ class TheListingsOfTheLinksInputsAndOutputs(unittest.TestCase):
         full = inputs_listing()
         for what, text in (("a line that is none", full + "garbage\n"), ("a hash that is none", full + "file\tbuild_web/x.o\tnothex\n"), ("an empty command line", full + "link\tbuild_web/y/link.txt\t \n"),
                            ("nothing", ""), ("too few objects", "\n".join(l for l in full.splitlines() if "/o0" not in l and "/o1" not in l)),
-                           ("no SDL2_ttf", "\n".join(l for l in full.splitlines() if "libSDL2_ttf" not in l)),
+                           ("no SDL3_ttf", "\n".join(l for l in full.splitlines() if "libSDL3_ttf" not in l)),
                            ("no response files", "\n".join(l for l in full.splitlines() if ".rsp" not in l)), ("two response files only", "\n".join(l for l in full.splitlines() if "linkLibs.rsp" not in l)),
                            ("no crt1.o", "\n".join(l for l in full.splitlines() if "/crt1.o" not in l)), ("no crt1_reactor.o", "\n".join(l for l in full.splitlines() if "crt1_reactor.o" not in l)), ("no link lines", "\n".join(l for l in full.splitlines() if not l.startswith("link\t")))):
             with self.subTest(what):
