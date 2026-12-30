@@ -2586,7 +2586,7 @@
       if (ctx && typeof ctx.getSelfInfo === 'function') {
         const self = getSelfInfo();
         if (!self.authenticated) {
-          if (ctx.showToast) ctx.showToast('Sign in with Discord to reply in chat.', true);
+          if (ctx.showToast) ctx.showToast('Sign in to reply in chat.', true);
           return;
         }
       }
@@ -3664,7 +3664,7 @@
           postLocalSystem('global', 'Chat is offline right now.');
         }
       } else if (ctx && typeof ctx.isWsConnected === 'function' && ctx.isWsConnected()) {
-        postLocalSystem('global', 'Sign in with Discord to send messages.');
+        postLocalSystem('global', 'Sign in to send messages.');
       } else {
         postLocalSystem('global', 'Chat is offline right now.');
       }
@@ -3794,7 +3794,7 @@
           return true;
         }
         if (!self.authenticated) {
-          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          postLocalSystem(channel, 'Sign in to send private whispers.');
           return true;
         }
         if (ctx && typeof ctx.sendWsFrame === 'function') {
@@ -3814,7 +3814,7 @@
           return true;
         }
         if (!self.authenticated) {
-          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          postLocalSystem(channel, 'Sign in to send private whispers.');
           return true;
         }
         if (ctx && typeof ctx.sendWsFrame === 'function') {

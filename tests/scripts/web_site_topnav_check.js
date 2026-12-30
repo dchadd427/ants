@@ -245,7 +245,15 @@ function makeEnv(opts) {
             fetches.push({ url, init });
             if (url === '/hub/me') {
                 if (opts.me === 'fail') return Promise.reject(new Error('offline'));
-                return Promise.resolve({ ok: true, json: () => Promise.resolve(opts.me) });
+                const mePayload = typeof opts.me === 'function' ? opts.me() : opts.me;
+                return Promise.resolve({ ok: true, json: () => Promise.resolve(mePayload) });
+            }
+            if (url === '/hub/auth/methods') {
+                if (opts.authMethods === 'fail') return Promise.reject(new Error('offline'));
+                if (opts.authMethods !== undefined && opts.authMethods !== null) {
+                    return Promise.resolve({ ok: true, json: () => Promise.resolve(opts.authMethods) });
+                }
+                return Promise.resolve({ ok: false, json: () => Promise.resolve(null) });
             }
             if (url === '/stats') {
                 if (opts.stats === 'fail') return Promise.reject(new Error('offline'));
@@ -297,10 +305,13 @@ function allHrefs(root) {
             env.doc.getElementById('navMatchesCount').textContent === '2' &&
             env.doc.getElementById('navOnlineCount').textContent === '14' &&
             !env.doc.getElementById('navConnDot').classList.contains('offline'));
-        check('/matches guest shows localStorage playerName and Sign in with Discord',
+        check('/matches guest shows localStorage playerName and unified Sign in button',
             env.doc.getElementById('profileName').textContent === 'Wren' &&
             env.doc.getElementById('profileAvatar').classList.contains('is-guest') &&
             !env.doc.getElementById('btnDiscordLogin').classList.contains('hidden') &&
+            env.doc.getElementById('btnDiscordLogin').textContent === 'Sign in' &&
+            env.doc.getElementById('btnDiscordLogin').getAttribute('title') === 'Sign in' &&
+            env.doc.getElementById('btnDiscordLogout').getAttribute('title') === 'Sign out' &&
             env.doc.getElementById('btnDiscordLogout').classList.contains('hidden'));
         check('/matches signed-out DOM has ZERO /admin links and no #btnAdminPanel',
             env.doc.getElementById('btnAdminPanel') === null &&
@@ -578,6 +589,96 @@ function allHrefs(root) {
         check('/play second hamburger click closes drawer cleanly',
             !playEnv.header.classList.contains('is-mobile-menu-open') &&
             playToggle.getAttribute('aria-expanded') === 'false');
+    }
+
+    // 10. Unified /hub/auth/account routing & fallback when /hub/auth/methods is available vs absent
+    {
+        const opened = [];
+        const popupStub = { closed: false, close() { this.closed = true; } };
+        let signedInUser = null;
+        const acctEnv = makeEnv({
+            pageKind: 'matches',
+            me: () => ({ login: true, you: signedInUser }),
+            authMethods: { methods: null, discord: true, mail: true },
+            extraWin: {
+                open: (url, name, features) => {
+                    opened.push({ url, name, features });
+                    return popupStub;
+                }
+            }
+        });
+        await flush();
+        acctEnv.doc.getElementById('btnDiscordLogin').click();
+        check('/matches with account auth opens unified /hub/auth/account?next=popup',
+            opened.length === 1 &&
+            opened[0].url === '/hub/auth/account?next=popup' &&
+            opened[0].features === 'width=520,height=740,noopener=no');
+
+        // Cross-tab storage notification refreshes profile and shows Signed in subtitle
+        signedInUser = { name: 'clover', role: 'none', mod: false };
+        acctEnv.win.dispatchEvent('storage', { key: 'ants_hub_auth_ts' });
+        await flush();
+        check('cross-tab auth storage signal hydrates signed-in user with neutral Signed in subtitle',
+            acctEnv.doc.getElementById('profileName').textContent === 'clover' &&
+            acctEnv.doc.getElementById('profileStatus').textContent === 'Signed in' &&
+            acctEnv.doc.getElementById('btnDiscordLogin').classList.contains('hidden') &&
+            !acctEnv.doc.getElementById('btnDiscordLogout').classList.contains('hidden'));
+
+        // Popup blocked fallback uses /hub/auth/account?next=<page>
+        const blockedMatches = makeEnv({
+            pageKind: 'matches',
+            authMethods: { methods: null, discord: true, mail: true },
+            extraWin: { open: () => null }
+        });
+        await flush();
+        blockedMatches.doc.getElementById('btnDiscordLogin').click();
+        check('/matches blocked popup falls back to /hub/auth/account?next=matches',
+            JSON.stringify(blockedMatches.navLog) === JSON.stringify([['assign', '/hub/auth/account?next=matches']]));
+
+        // Email-only hub (Discord login disabled) still reveals Sign in and opens /hub/auth/account?next=popup
+        const emailOpened = [];
+        const emailOnly = makeEnv({
+            pageKind: 'play',
+            me: { login: false, you: null },
+            authMethods: { methods: null, discord: false, mail: true },
+            extraWin: {
+                open: (url, name, features) => {
+                    emailOpened.push({ url, name, features });
+                    return { closed: false, close() {} };
+                }
+            }
+        });
+        await flush();
+        check('/play email-only hub reveals #btnDiscordLogin even when me.login is false',
+            !emailOnly.doc.getElementById('btnDiscordLogin').classList.contains('hidden'));
+        emailOnly.doc.getElementById('btnDiscordLogin').click();
+        check('/play Sign in opens unified /hub/auth/account?next=popup',
+            emailOpened.length === 1 && emailOpened[0].url === '/hub/auth/account?next=popup');
+
+        // Legacy hub (no /hub/auth/methods) preserves /hub/login fallback
+        const legacyOpened = [];
+        const legacyEnv = makeEnv({
+            pageKind: 'matches',
+            extraWin: {
+                open: (url, name, features) => {
+                    legacyOpened.push({ url, name, features });
+                    return { closed: false, close() {} };
+                }
+            }
+        });
+        await flush();
+        legacyEnv.doc.getElementById('btnDiscordLogin').click();
+        check('legacy hub without /hub/auth/methods opens /hub/login?next=home',
+            legacyOpened.length === 1 && legacyOpened[0].url === '/hub/login?next=home');
+
+        const legacyBlocked = makeEnv({
+            pageKind: 'admin',
+            extraWin: { open: () => null }
+        });
+        await flush();
+        legacyBlocked.doc.getElementById('btnDiscordLogin').click();
+        check('legacy /admin blocked popup falls back to /hub/login?next=admin',
+            JSON.stringify(legacyBlocked.navLog) === JSON.stringify([['assign', '/hub/login?next=admin']]));
     }
 
     console.log(failures ? failures + ' of ' + checks + ' checks FAILED' : 'site topnav: all ' + checks + ' checks passed');

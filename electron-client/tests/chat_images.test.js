@@ -269,6 +269,7 @@ test('chat_images.js validates metadata, pins URLs strictly, checks magic bytes,
     const msg = chatImages.describeUploadError(400, code);
     assert.ok(typeof msg === 'string' && msg.length > 10 && msg !== chatImages.UPLOAD_ERROR_TEXT.wrong, `error copy for ${code}`);
   }
+  assert.equal(chatImages.describeUploadError(401, 'login'), 'Sign in to post images.');
   assert.ok(chatImages.describeImgPermissionRefusal('off').includes('turned off'));
   assert.ok(chatImages.describeImgPermissionRefusal('role').includes('Discord role'));
   assert.ok(chatImages.describeImgPermissionRefusal('wait').includes('Could not check'));

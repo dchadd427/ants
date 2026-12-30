@@ -270,10 +270,10 @@
         statsChip.appendChild(onlineWrap);
         right.appendChild(statsChip);
 
-        var loginBtn = makeEl(doc, 'button', 'btn-sm btn-discord hidden', 'Sign in with Discord');
+        var loginBtn = makeEl(doc, 'button', 'btn-sm btn-discord hidden', 'Sign in');
         loginBtn.id = 'btnDiscordLogin';
         loginBtn.type = 'button';
-        loginBtn.setAttribute('title', 'Sign in with Discord');
+        loginBtn.setAttribute('title', 'Sign in');
         right.appendChild(loginBtn);
 
         var pill = makeEl(doc, 'a', 'profile-pill');
@@ -307,7 +307,7 @@
         var logoutBtn = makeEl(doc, 'button', 'btn-sm btn-ghost btn-signout hidden', 'Sign Out');
         logoutBtn.id = 'btnDiscordLogout';
         logoutBtn.type = 'button';
-        logoutBtn.setAttribute('title', 'Sign out of Discord');
+        logoutBtn.setAttribute('title', 'Sign out');
         right.appendChild(logoutBtn);
 
         topnav.appendChild(left);
@@ -678,7 +678,7 @@
             doc.addEventListener('visibilitychange', function () { if (!doc.hidden) refreshStats(); });
         }
 
-        // 5. Discord auth, profile pill, role badge, and admin-only button (/hub/me, /hub/login, /hub/logout)
+        // 5. Unified account auth, profile pill, role badge, and admin-only button (/hub/me, /hub/auth/methods, /hub/auth/account, /hub/login, /hub/logout)
         var navRight = topnav.querySelector ? topnav.querySelector('.nav-right') : null;
         var loginBtn = $('btnDiscordLogin');
         var logoutBtn = $('btnDiscordLogout');
@@ -686,6 +686,9 @@
         var nameEl = $('profileName');
         var profilePill = $('profilePill');
         var loginPoll = null;
+        var loginChannel = null;
+        var accountAuthAvailable = false;
+        var lastMe = null;
 
         // 5a. Mobile portrait hamburger toggle + slide-down drawer (<= 768px & >= 501px height)
         var mobileNav = ensureMobileNavScaffold(doc, topnav);
@@ -837,7 +840,7 @@
                         avatarEl.textContent = initial;
                     }
                 }
-                if (isSiteMode && profileSub) profileSub.textContent = 'Discord';
+                if (isSiteMode && profileSub) profileSub.textContent = 'Signed in';
                 if (isSiteMode && profilePill) {
                     profilePill.setAttribute('title', 'Edit Name & Clan Tag');
                     profilePill.setAttribute('aria-label', 'Edit Name & Clan Tag');
@@ -858,61 +861,114 @@
                     profilePill.setAttribute('aria-label', 'Edit Your Name');
                 }
                 syncAdminButton(false);
-                if (loginBtn && loginBtn.classList) loginBtn.classList.toggle('hidden', !!(me && me.login === false));
+                if (loginBtn && loginBtn.classList) loginBtn.classList.toggle('hidden', !accountAuthAvailable && !!(me && me.login === false));
                 if (logoutBtn && logoutBtn.classList) logoutBtn.classList.add('hidden');
             }
         }
 
+        function hasAccountAuth(res) {
+            if (!res || typeof res !== 'object' || Array.isArray(res)) return false;
+            if (res.mail === true || res.discord === true) return true;
+            if (typeof res.mail === 'boolean' || typeof res.discord === 'boolean') return false;
+            return Object.prototype.hasOwnProperty.call(res, 'methods');
+        }
+
+        function refreshAuthMethods() {
+            return fetchJson('/hub/auth/methods', 'same-origin').then(function (res) {
+                accountAuthAvailable = hasAccountAuth(res);
+                if (lastMe !== null) renderProfile(lastMe);
+                return accountAuthAvailable;
+            });
+        }
+
         function refreshMe() {
             return fetchJson('/hub/me', 'same-origin').then(function (me) {
+                lastMe = me;
                 renderProfile(me);
                 return me;
             });
         }
         refreshMe();
+        refreshAuthMethods();
+
+        function fallbackNext() {
+            if (pageKind === 'admin') return 'admin';
+            if (pageKind === 'matches') return 'matches';
+            return 'home';
+        }
+
+        function popupLoginUrl() {
+            return accountAuthAvailable ? '/hub/auth/account?next=popup' : '/hub/login?next=home';
+        }
 
         function fallbackLoginUrl() {
-            if (pageKind === 'admin') return '/hub/login?next=admin';
-            if (pageKind === 'matches') return '/hub/login?next=matches';
-            return '/hub/login?next=home';
+            return (accountAuthAvailable ? '/hub/auth/account?next=' : '/hub/login?next=') + fallbackNext();
+        }
+
+        function clearLoginWatch() {
+            if (loginPoll !== null) {
+                win.clearInterval(loginPoll);
+                loginPoll = null;
+            }
+            if (loginChannel) {
+                try { loginChannel.close(); } catch (e) {}
+                loginChannel = null;
+            }
+        }
+
+        function checkLoginCompleted(popup) {
+            var wasSignedOut = !extractYou(lastMe);
+            return refreshMe().then(function (me) {
+                if (extractYou(me)) {
+                    clearLoginWatch();
+                    try { if (popup && !popup.closed) popup.close(); } catch (e) {}
+                    if (wasSignedOut && pageKind === 'admin' && win.location && typeof win.location.reload === 'function') {
+                        win.location.reload();
+                    }
+                    return true;
+                }
+                return false;
+            });
+        }
+
+        if (typeof win.addEventListener === 'function') {
+            win.addEventListener('storage', function (ev) {
+                if (ev && ev.key === 'ants_hub_auth_ts') {
+                    checkLoginCompleted(null);
+                }
+            });
         }
 
         if (loginBtn) {
             loginBtn.addEventListener('click', function () {
-                if (loginPoll !== null) {
-                    win.clearInterval(loginPoll);
-                    loginPoll = null;
-                }
+                clearLoginWatch();
                 var popup = null;
+                var features = accountAuthAvailable ? 'width=520,height=740,noopener=no' : 'width=520,height=680,noopener=no';
                 try {
                     if (typeof win.open === 'function') {
-                        popup = win.open('/hub/login?next=home', 'antsDiscordLogin', 'width=520,height=680,noopener=no');
+                        popup = win.open(popupLoginUrl(), 'antsDiscordLogin', features);
                     }
                 } catch (e) { popup = null; }
                 if (!popup && win.location && typeof win.location.assign === 'function') {
                     win.location.assign(fallbackLoginUrl());
                     return;
                 }
+                if (typeof win.BroadcastChannel === 'function') {
+                    try {
+                        loginChannel = new win.BroadcastChannel('ants_hub_auth');
+                        loginChannel.onmessage = function () {
+                            checkLoginCompleted(popup);
+                        };
+                    } catch (e) { loginChannel = null; }
+                }
                 var tries = 0;
                 loginPoll = win.setInterval(function () {
                     tries++;
                     if (tries > LOGIN_POLL_MAX) {
-                        win.clearInterval(loginPoll);
-                        loginPoll = null;
+                        clearLoginWatch();
                         return;
                     }
-                    refreshMe().then(function (me) {
-                        if (extractYou(me)) {
-                            if (loginPoll !== null) {
-                                win.clearInterval(loginPoll);
-                                loginPoll = null;
-                            }
-                            try { if (popup && !popup.closed) popup.close(); } catch (e) {}
-                            if (pageKind === 'admin' && win.location && typeof win.location.reload === 'function') {
-                                win.location.reload();
-                            }
-                        }
-                    });
+                    checkLoginCompleted(popup);
                 }, LOGIN_POLL_MS);
             });
         }
