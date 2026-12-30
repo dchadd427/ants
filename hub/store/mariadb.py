@@ -626,6 +626,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("DELETE FROM `email_tokens` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `discord_links` WHERE `account` = %s OR `discord_id` = %s", (account, account))
                 cur.execute("DELETE FROM `discord_unlinked` WHERE `account` = %s OR `discord_id` = %s", (account, account))
+                cur.execute("DELETE FROM `account_merge_tokens` WHERE `target_account` = %s OR `source_account` = %s", (account, account))
                 cur.execute("DELETE FROM `sessions` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM challenge_names WHERE account = %s", (account,))
                 cur.execute("DELETE FROM challenge_players WHERE account = %s", (account,))

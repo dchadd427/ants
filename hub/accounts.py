@@ -16,7 +16,7 @@ EMAIL = re.compile(r"[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0
 GENERATED_NAME = re.compile(r"ant[0-9a-f]{10}\Z")
 LEGACY_GENERATED_NAME = re.compile(r"Ant[0-9a-f]{10}\Z")
 MANAGE = {"link-email", "link-discord", "unlink-email", "unlink-discord", "delete-account",
-          "check-username", "set-username"}
+          "check-username", "set-username", "merge-preview", "confirm-merge"}
 ACTIONS = {"register", "verify-email", "login", "forgot-password", "reset-password"} | MANAGE
 
 
@@ -127,6 +127,10 @@ class Accounts:
                 return await self.check_username(who, data)
             if action == "set-username":
                 return await self.set_username(who, data)
+            if action == "merge-preview":
+                return await self.merge_preview(who, data)
+            if action == "confirm-merge":
+                return await self.confirm_merge(who, address, data, request.headers)
             if action in ("unlink-email", "unlink-discord"):
                 return await self.unlink(who.account_id, action)
             if action == "link-discord":
@@ -281,19 +285,113 @@ class Accounts:
                 raise web.HttpError(401, "credentials")
             return await self.auth.forget_account(who, address)
 
+    def _describe_profile(self, profile, nick):
+        if nick is not None:
+            return {"name": nick[0], "tag": nick[1] or "", "hasCustomName": True}
+        if profile is not None:
+            username, display, pick = profile
+            shown = display if (pick == "display" and display) else username
+            uname = username.lower() if LEGACY_GENERATED_NAME.fullmatch(username) else username
+            custom = bool(display) or not GENERATED_NAME.fullmatch(uname)
+            return {"name": shown, "tag": "", "hasCustomName": custom}
+        return {"name": "Player", "tag": "", "hasCustomName": False}
+
+    async def merge_preview(self, who, data):
+        token = data.get("token", "")
+        if not login.POLL_TOKEN.fullmatch(token):
+            raise web.HttpError(400, "token")
+        status, info = await self.hub.run_db(db.preview_merge, self.store, login.digest(token), who.account_id)
+        if status == "wrong_account":
+            raise web.HttpError(403, "wrong_account")
+        if status == "restricted":
+            raise web.HttpError(403, "restricted")
+        if status != "ok":
+            raise web.HttpError(400, "token")
+        target_view = self._describe_profile(info["target_profile"], info["target_nick"])
+        source_view = self._describe_profile(info["source_profile"], info["source_nick"])
+        source_view["emailHint"] = mailer.mask_email(info["email"])
+        choose_profile = bool(
+            source_view["hasCustomName"]
+            and (source_view["name"] != target_view["name"] or source_view["tag"] != target_view["tag"])
+        )
+        return web.response(200, {
+            "ok": True,
+            "target": target_view,
+            "source": source_view,
+            "chooseProfile": choose_profile,
+            "expiresIn": info["expires_in"],
+        })
+
+    async def confirm_merge(self, who, address, data, headers):
+        token = data.get("token", "")
+        if not login.POLL_TOKEN.fullmatch(token):
+            raise web.HttpError(400, "token")
+        keep = data.get("keep", "target")
+        if keep not in ("target", "source"):
+            raise web.HttpError(400, "body")
+        run = self.hub.run_db
+        async with self.lock:
+            status, merged = await run(db.confirm_merge, self.store, login.digest(token), who.account_id, keep)
+            if status == "wrong_account":
+                raise web.HttpError(403, "wrong_account")
+            if status == "restricted":
+                raise web.HttpError(403, "restricted")
+            if status != "ok":
+                raise web.HttpError(400, "token")
+            target = merged["target"]
+            source = merged["source"]
+            methods = await run(db.methods, self.store, target)
+            fresh = await self.auth.identify(headers) or who
+            dressed = await run(self.hub.chat.nicknames.dress, fresh)
+        self.hub.end_logins(account=source)
+        self.hub.chat.commands.forget(source)
+        await self.hub.chat.people.forget_async(source, run)
+        await self.hub.chat.follows.forget_async(source, run)
+        await self.hub.chat.messages.forget_async(source, run)
+        await self.auth.sync_pictures_async()
+        await self.hub.chat.reactions.reload_ring_async(run)
+        if merged.get("chosen_nick"):
+            self.hub.chat.presence.clear_guest_name_collisions(merged["chosen_nick"])
+        await self.hub.chat.nicknames.changed_async(target, run)
+        await self.hub.ensure_secret_async()
+        self.hub.log.event(
+            "account_merge",
+            tag=self.hub.log.tag(address),
+            target=self.hub.chat.ref(target),
+            source=self.hub.chat.ref(source),
+            keep=keep,
+        )
+        return web.response(200, {
+            "ok": True,
+            "methods": methods,
+            "account": {"name": dressed.name, "emailHint": mailer.mask_email(merged["email"])},
+        })
+
     def _spawn_mail(self, coro):
         if len(self.pending) >= 32:
             coro.close()
-            return
+            return False
         task = asyncio.create_task(coro)
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
+        return True
 
     async def reset_mail(self, email):
         try:
             await self.deliver(email, "reset", None, None)
         except StoreError:
             self.hub.log.event("error", where="reset_mail", kind="database")
+
+    async def link_merge_mail(self, email, token, digest):
+        try:
+            url = f"{self.auth.cfg.origin}/hub/auth/account#merge={token}"
+            subject, body, html = mailer.build_merge_email(url)
+            sent = await asyncio.to_thread(self.mail.send, email, subject, body, html=html)
+            if not sent:
+                await self.hub.run_db(db.cancel_merge, self.store, digest)
+                self.hub.log.event("error", where="link_merge_mail", kind="mail")
+        except (ValueError, OSError, StoreError):
+            self.hub.log.event("error", where="link_merge_mail", kind="mail")
 
     async def link_conflict_mail(self, email):
         try:
@@ -308,6 +406,14 @@ class Accounts:
         token = secrets.token_hex(32)
         digest = login.digest(token)
         status = await self.hub.run_db(db.issue_status, self.store, purpose, email, hashed, digest, session)
+        if status == "merge_issued":
+            if session and self.mail.enabled:
+                # Send merge confirmation asynchronously so timing and SMTP errors never reveal existence.
+                if not self._spawn_mail(self.link_merge_mail(email, token, digest)):
+                    await self.hub.run_db(db.cancel_merge, self.store, digest)
+            else:
+                await self.hub.run_db(db.cancel_merge, self.store, digest)
+            return
         if status == "email_conflict":
             if session and self.mail.enabled:
                 # Send conflict guidance asynchronously so timing and SMTP errors never reveal existence.

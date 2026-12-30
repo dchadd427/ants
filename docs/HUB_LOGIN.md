@@ -29,9 +29,9 @@ account can reconnect its original Discord identity from the signed-in account
 screen. Signing in separately with that identity starts a different account
 unless a ban or mute prevents it. Existing accounts cannot be merged.
 
-The additive tables are `email_accounts`, `email_tokens`, `discord_links` and
-`discord_unlinked`. The last table prevents an old Discord ID from implicitly
-signing in to a profile after unlinking.
+The additive tables are `email_accounts`, `email_tokens`, `discord_links`,
+`discord_unlinked` and `account_merge_tokens`. `discord_unlinked` prevents an
+old Discord ID from implicitly signing in to a profile after unlinking.
 Only the normalized email, salted scrypt password hash, timestamps and internal
 account ID are stored for a local login. New email-only accounts start with a
 lowercase `ant<10hex>` internal username (legacy uppercase `Ant<10hex>` profiles
@@ -45,8 +45,19 @@ messages use branded `multipart/alternative` email with RFC 5322 `Date` and
 If `POST /hub/auth/link-email` targets an email already belonging to another
 verified account (and the caller's own account does not already have an email),
 the endpoint still returns a generic `200 {"ok": true}` to prevent email
-enumeration and asynchronously sends a branded notice email (with no
-verification token) explaining how to combine or close duplicate accounts.
+enumeration. When the caller is a Discord-only account and the target email
+belongs to a standalone Email-only account (with neither account banned or
+actively muted), the hub asynchronously sends a branded 30-minute single-use
+**Confirm Account Merge** email (`/hub/auth/account#merge=<token>`, stored as a
+SHA-256 digest in `account_merge_tokens`). Opening the link while signed into
+the requesting Discord account previews both accounts via
+`POST /hub/auth/merge-preview`, lets the player choose which display profile to
+keep when both have custom names, and atomically merges credentials, settings,
+and history on `POST /hub/auth/confirm-merge` while revoking all sessions on
+the merged-away account. If the email already belongs to an account with a
+different Discord profile linked, the hub instead sends a branded notice email
+(with no token) explaining that two different Discord accounts cannot be merged
+automatically.
 The link carries the token in its fragment. The page asks for confirmation
 before submitting it, so a mail scanner fetching the page cannot consume the
 token. Successful sign-in, verification, username updates and deletion broadcast

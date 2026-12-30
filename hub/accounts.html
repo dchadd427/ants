@@ -109,14 +109,16 @@
   #strength-label { color: var(--strength); font-weight: 650 }
   #widget { display: grid; justify-items: center; min-width: 0 }
   #widget > div { width: 100% }
-  .primary, #discord, .destructive {
+  .primary, #discord, #merge-discord-signin, .destructive {
     width: 100%; min-height: 46px; font-size: 15px; font-weight: 700; text-align: center;
   }
   .primary { background: linear-gradient(180deg, #f6ca6e 0%, #e5ab3e 100%); color: #181205; border-color: #f9cb70; box-shadow: 0 3px 10px #0003 }
   .primary:enabled:hover { box-shadow: 0 4px 20px #efb84b40; transform: translateY(-1px) }
-  #discord { background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%); border: 1px solid rgba(138, 148, 255, 0.55); color: white }
-  #discord:enabled:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #5865f24d }
-  #discord svg { width: 22px; height: 22px }
+  #discord, #merge-discord-signin { border-color: rgba(138, 148, 255, 0.55); color: white }
+  #discord { background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%) }
+  #merge-discord-signin { background: linear-gradient(#5865e5, #4752c4) }
+  #discord:enabled:hover, #merge-discord-signin:enabled:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #5865f24d }
+  #discord svg, #merge-discord-signin svg { width: 22px; height: 22px }
   .divider { display: flex; align-items: center; gap: 14px; margin: 16px 0; color: var(--muted); font-size: 13px }
   hr { margin: 0; flex: 1; border: none; border-top: 1px solid var(--line) }
   #message { margin-top: 15px; border: 1px solid; padding: 11px 13px; border-radius: 9px; font-size: 13px; overflow-wrap: anywhere }
@@ -164,6 +166,59 @@
   .secondary-btn { width: 100%; min-height: 40px; background: transparent; border-color: var(--line); color: var(--muted); font-size: 14px }
   .secondary-btn:hover:enabled { color: #eef3f7; border-color: rgba(240, 188, 86, 0.4); background: #202c3c80 }
   #username { padding-right: 13px }
+  #merge-panel { overflow-wrap: anywhere }
+  #message:not(:empty) ~ #merge-panel { margin-top: 16px }
+  #merge-signin-gate { display: grid; gap: 12px; text-align: center }
+  #merge-signin-gate p { margin-bottom: 6px }
+  #merge-cards { display: grid; grid-template-columns: minmax(0, 1fr) }
+  #merge-cards .method {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding-block: 10px 14px;
+    box-shadow: inset 0 1px #ffffff09, 0 3px 9px #0002;
+  }
+  #merge-cards .method:last-child { padding-block: 14px 10px }
+  #merge-cards h2 { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase }
+  #merge-cards .badge {
+    align-self: center; display: flex; align-items: center; gap: 6px; padding: 2px 8px;
+    color: #ffda8a; background: #f0bc5612; border: 1px solid #f0bc5638;
+  }
+  #merge-cards .discord-pill { color: #c1c7ff; background: #5865f226; border-color: #8891ff4d }
+  #merge-cards svg { width: 16px; height: 16px }
+  .merge-name { grid-column: 1 / -1; font-size: 18px; line-height: 1.3; font-weight: 750 }
+  .merge-tag { color: var(--gold); font-size: .85em; font-weight: 650 }
+  #merge-source-email { grid-column: 1 / -1; margin: 0 }
+  .merge-connector {
+    justify-self: center; z-index: 1; display: grid; place-items: center; margin: -9px 0;
+    width: 30px; height: 30px; border-radius: 50%; color: #281907; background: linear-gradient(#ffdc8f, #e5ab3e);
+    border: 1px solid #ffe5aa; box-shadow: 0 0 0 4px #0e1621, 0 2px 12px #0008;
+  }
+  #merge-profile-choice { min-width: 0; margin: 0; padding: 0; border: 0 }
+  #merge-profile-choice legend { padding: 0; margin-bottom: 8px; font-size: 15px; font-weight: 700 }
+  .merge-option {
+    display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 13px;
+    background: #080d14; border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+    box-shadow: inset 0 2px 5px #0003; transition: border-color .16s, box-shadow .16s;
+  }
+  .merge-option + .merge-option { margin-top: 8px }
+  .merge-option small { display: block; font-size: 12px; font-weight: 500; color: var(--muted) }
+  .merge-option input {
+    flex: none; width: 18px; height: 18px; margin: 0; padding: 0; border-radius: 50%;
+    cursor: inherit; accent-color: var(--gold);
+  }
+  .merge-option:hover { border-color: #f0bc5680 }
+  .merge-option:has(input:checked) {
+    border-color: var(--gold); background: linear-gradient(105deg, #3b2c1a, #1d1b19);
+    box-shadow: inset 0 1px #ffdd9429, 0 2px 8px #0004;
+  }
+  .merge-option:has(input:checked) bdi { color: #ffda8a }
+  .merge-option:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: 2px }
+  .merge-warning {
+    padding: 12px 14px; border: 1px solid #df675951; border-left: 3px solid #e17c59; border-radius: 10px;
+    background: linear-gradient(115deg, #c849361c, #f0bc5609); font-size: 13px;
+  }
+  .merge-warning strong { display: flex; align-items: flex-start; gap: 8px; color: #ffcf7b; text-wrap: balance }
+  .merge-warning svg { width: 18px; height: 18px; flex: none; color: var(--red) }
+  .merge-warning p { margin-top: 6px; color: #ead4c7 }
+  #cancel-merge { margin-top: 10px }
   @media (max-width: 400px), (max-height: 660px) {
     body { padding: 10px }
     main { padding: 18px 16px 20px }
@@ -213,7 +268,7 @@
     </svg>
     </div>
     <p class="brand">ANTS &amp; UNCLES</p>
-    <h1 id="title">Account</h1>
+    <h1 id="title" tabindex="-1">Account</h1>
     <p id="subtitle"></p>
   </header>
 
@@ -313,6 +368,62 @@
     <button id="skip-username" class="secondary-btn" type="button">Skip for now</button>
   </form>
 
+  <section id="merge-panel" aria-labelledby="title" hidden>
+    <div id="merge-signin-gate" hidden>
+      <p id="merge-signin-help">Sign in to the Discord account that requested this merge to verify ownership of both accounts.</p>
+      <button id="merge-discord-signin" type="button" aria-describedby="merge-signin-help">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#discord-icon"/></svg>
+        Continue with Discord
+      </button>
+      <button id="merge-recheck" class="secondary-btn" type="button">I've Signed In — Review Merge</button>
+    </div>
+
+    <form id="merge-form" aria-labelledby="title" hidden>
+      <div id="merge-cards">
+        <section class="method">
+          <h2>Surviving account</h2>
+          <span class="badge discord-pill">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#discord-icon"/></svg>Discord
+          </span>
+          <div class="merge-name"><bdi id="merge-target-name"></bdi> <bdi id="merge-target-tag" class="merge-tag" hidden></bdi></div>
+        </section>
+        <span class="merge-connector" aria-hidden="true">
+          <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2.5 8h11M8 2.5v11"/></svg>
+        </span>
+        <section class="method">
+          <h2>Combining into above</h2>
+          <span class="badge">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mail-icon"/></svg>Email
+          </span>
+          <div class="merge-name"><bdi id="merge-source-name"></bdi> <bdi id="merge-source-tag" class="merge-tag" hidden></bdi></div>
+          <p id="merge-source-email"></p>
+        </section>
+      </div>
+      <fieldset id="merge-profile-choice" hidden>
+        <legend>Choose which profile to keep</legend>
+        <label class="merge-option">
+          <input id="merge-keep-target" type="radio" name="merge-keep" value="target" checked>
+          <span><bdi id="merge-target-profile"></bdi><small>Current Discord profile</small></span>
+        </label>
+        <label class="merge-option">
+          <input id="merge-keep-source" type="radio" name="merge-keep" value="source">
+          <span><bdi id="merge-source-profile"></bdi><small>Email account profile</small></span>
+        </label>
+      </fieldset>
+      <aside class="merge-warning" id="merge-warning">
+        <strong>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.3 4a2 2 0 0 1 3.4 0l8.1 14A2 2 0 0 1 20 21H4a2 2 0 0 1-1.8-3Z M12 9v4m0 4h.01"/>
+          </svg>
+          Merging is permanent and cannot be undone.
+        </strong>
+        <p>Email sign-in moves to your Discord account. Both Email and Discord will sign you in to the same profile. All sessions on the old email-only account will be signed out.</p>
+      </aside>
+      <button id="confirm-merge" class="primary" type="submit" aria-describedby="merge-warning">Merge Accounts</button>
+    </form>
+    <button id="cancel-merge" class="secondary-btn" type="button">Cancel</button>
+  </section>
+
   <section id="danger-zone" aria-label="Delete account" hidden>
     <button id="close-account" class="danger" type="button" aria-expanded="false" aria-controls="delete-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -350,6 +461,7 @@ const popup = new URLSearchParams(location.search).get('next') === 'popup';
 const next = popup ? 'popup' : 'home';
 const fragment = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname + location.search);
+let mergeToken = fragment.get('merge') || '';
 
 const screens = {
   login: ['Welcome back', 'Sign in to chat and sync your settings.', 'Sign In with Email'],
@@ -358,11 +470,14 @@ const screens = {
   'reset-password': ['Reset password', 'Choose a new password for your account.', 'Save New Password'],
   'verify-email': ['Verify email', 'Continue only if you requested this account or email link.', 'Verify Email & Sign In'],
   'choose-username': ['Choose your username', 'Pick the name other players see in lobbies, chat, and matches.', 'Save Username & Continue'],
+  'confirm-merge': ['Confirm Account Merge', '', 'Merge Accounts'],
   'link-email': ['Manage account', '', 'Link Email']
 };
 const errors = {
   credentials: 'Check your email and password.', email: 'Enter a valid email address.',
   token: 'This link is invalid or expired. Request a new link and try again.',
+  wrong_account: 'This merge link was requested for a different account. Sign in to the Discord account that requested the merge and try again.',
+  restricted: 'Account merging is unavailable while either account has an active moderation restriction.',
   login: 'Your session has expired. Sign in again to continue.',
   challenge: 'Complete verification and try again.', challenge_unavailable: 'Verification is unavailable. Try again later.',
   rate: 'Too many attempts. Try again later.', mail: 'Email is unavailable. Try again later.',
@@ -388,6 +503,9 @@ const nickErrors = {
 let config, action, widget, challenge = '', busy = false, nickTimer = 0, nickSeq = 0;
 const form = el('form');
 const usernameForm = el('username-form');
+const mergeForm = el('merge-form');
+const mergeGate = el('merge-signin-gate');
+const mergeRecheck = el('merge-recheck');
 const usernameInput = el('username');
 const usernameStatus = el('username-status');
 const email = el('email');
@@ -525,6 +643,7 @@ function show(mode) {
   const manage = mode === 'link-email';
   const verify = mode === 'verify-email';
   const choose = mode === 'choose-username';
+  const merge = mode === 'confirm-merge';
   const reset = mode === 'reset-password';
   const forgot = mode === 'forgot-password';
   const [title, subtitle, label] = screens[mode];
@@ -539,17 +658,19 @@ function show(mode) {
   }
   el('account-panel').hidden = danger.hidden = !manage;
   usernameForm.hidden = !choose;
+  el('merge-panel').hidden = !merge;
+  el('finish').hidden = true;
   expandDelete(false);
   if (manage) accountPanel();
   else {
     message.before(form);
     el('or-divider').after(discord);
   }
-  form.hidden = choose ? true : (manage ? config.methods.email || !config.mail : entry && !config.mail);
+  form.hidden = choose || merge || (manage ? config.methods.email || !config.mail : entry && !config.mail);
   discord.hidden = !config.discord || !(entry || (manage && !config.methods.discord));
   discord.querySelector('span').textContent = manage ? 'Link Discord' : 'Continue with Discord';
   el('or-divider').hidden = !entry || form.hidden || discord.hidden;
-  el('back').hidden = entry || manage || choose;
+  el('back').hidden = entry || manage || choose || merge;
   el('back').textContent = config.methods ? 'Back to account' : 'Back to sign in';
   el('forgot').hidden = !login || !config.mail;
   el('address').hidden = email.disabled = verify || reset || form.hidden;
@@ -612,13 +733,106 @@ function finish(deleted) {
   action = 'done';
   notifyAuth(deleted ? 'auth-out' : 'auth-done');
 }
-async function loadMethods() {
-  const response = await fetch('/hub/auth/methods', {cache: 'no-store'});
+async function loadMethods(signal) {
+  const response = await fetch('/hub/auth/methods', {cache: 'no-store', signal});
   if (!response.ok) throw new Error();
   config = await response.json();
 }
 function home() {
   show(config.methods ? 'link-email' : 'login');
+}
+
+let mergeChannel, mergeRequest;
+const recheckLabel = mergeRecheck.textContent;
+function showMergeGate(code) {
+  const retry = !!code && code !== 'wrong_account' && code !== 'login';
+  mergeGate.hidden = false;
+  el('merge-signin-help').hidden = retry || code === 'wrong_account';
+  el('merge-discord-signin').hidden = retry;
+  mergeRecheck.textContent = retry ? 'Try Again' : recheckLabel;
+}
+
+function mergeError(code = 'network') {
+  mergeForm.hidden = true;
+  el('subtitle').textContent = '';
+  mergeGate.hidden = true;
+  if (code !== 'token' && code !== 'restricted') showMergeGate(code);
+  status(errors[code] || 'Could not review these accounts. Please try again.', 'error');
+}
+
+function showMergeProfile(side, profile) {
+  const tag = el('merge-' + side + '-tag');
+  el('merge-' + side + '-name').textContent = profile.name;
+  tag.hidden = !profile.tag;
+  tag.textContent = profile.tag ? '[' + profile.tag + ']' : '';
+  el('merge-' + side + '-profile').textContent = [profile.name, tag.textContent].filter(Boolean).join(' ');
+}
+
+async function reviewMerge(recheck = false) {
+  // One sign-in can signal completion through both storage and BroadcastChannel.
+  if (action !== 'confirm-merge' || !mergeToken || busy || mergeRequest) return;
+  mergeRequest = new AbortController();
+  const {signal} = mergeRequest;
+  mergeForm.hidden = mergeGate.hidden = true;
+  el('subtitle').textContent = '';
+  try {
+    if (recheck) {
+      status('Checking sign-in…');
+      await loadMethods(signal);
+    }
+    if (!config.methods) {
+      showMergeGate();
+      status(recheck ? 'Finish signing in with Discord, then try again.' : '');
+      return;
+    }
+    status('Loading merge preview…');
+    const response = await fetch('/hub/auth/merge-preview', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: mergeToken}), signal
+    });
+    const result = await response.json();
+    if (signal.aborted) return;
+    if (!response.ok) {
+      mergeError(result.error);
+      return;
+    }
+    showMergeProfile('target', result.target);
+    showMergeProfile('source', result.source);
+    el('merge-source-email').textContent = result.source.emailHint;
+    el('merge-profile-choice').hidden = !result.chooseProfile;
+    el('merge-keep-target').checked = true;
+    el('subtitle').textContent = 'Check that both accounts are yours.';
+    status();
+    mergeForm.hidden = false;
+    if (recheck) el('title').focus();
+  } catch (_) {
+    if (!signal.aborted) mergeError();
+  } finally {
+    mergeRequest = null;
+  }
+}
+
+function onMergeStorage(ev) {
+  if (ev.key === 'ants_hub_auth_ts') reviewMerge(true);
+}
+function startMerge() {
+  fragment.delete('merge');
+  show('confirm-merge');
+  if (!mergeToken) return mergeError('token');
+  window.addEventListener('storage', onMergeStorage);
+  try {
+    mergeChannel = new BroadcastChannel('ants_hub_auth');
+    mergeChannel.addEventListener('message', ev => {
+      if (ev.data?.t === 'auth-done') reviewMerge(true);
+    });
+  } catch (_) {}
+  reviewMerge();
+}
+function clearMerge() {
+  mergeToken = '';
+  mergeRequest?.abort();
+  mergeChannel?.close();
+  window.removeEventListener('storage', onMergeStorage);
 }
 
 async function send(mode, data, button) {
@@ -629,6 +843,7 @@ async function send(mode, data, button) {
   main.setAttribute('aria-busy', 'true');
   const buttons = main.querySelectorAll('button:enabled');
   for (const item of buttons) item.disabled = true;
+  if (mode === 'confirm-merge') el('merge-profile-choice').disabled = true;
   button.classList.add('loading');
   try {
     const response = await fetch('/hub/auth/' + mode, {
@@ -640,7 +855,9 @@ async function send(mode, data, button) {
         challenge = '';
         window.turnstile.reset(widget);
       }
-      if (result.error === 'credentials' && mode === 'delete-account') {
+      if (mode === 'confirm-merge') {
+        mergeError(result.error);
+      } else if (result.error === 'credentials' && mode === 'delete-account') {
         current.value = '';
         current.focus();
         status('Check your current password and try again.', 'error');
@@ -657,6 +874,18 @@ async function send(mode, data, button) {
         }
         status(errors[result.error] || 'Unable to continue. Please try again.', 'error');
       }
+    } else if (mode === 'confirm-merge') {
+      clearMerge();
+      notifyAuth('auth-done');
+      try {
+        await loadMethods();
+      } catch (_) {
+        // The merge succeeded even if refreshing the account panel failed.
+        config.methods = result.methods;
+        config.account = result.account;
+      }
+      home();
+      status('Accounts merged! You can now sign in with either Email or Discord.', 'success');
     } else if (mode === 'link-discord') {
       location.assign(result.url);
     } else if (mode === 'verify-email') {
@@ -686,11 +915,13 @@ async function send(mode, data, button) {
         : 'Check your inbox to verify your email. If already registered, sign in.', 'success');
     }
   } catch (_) {
-    status('Could not connect. Please reload and try again.', 'error');
+    status(mode === 'confirm-merge' ? 'Could not confirm the merge. Check your connection and try again.'
+      : 'Could not connect. Please reload and try again.', 'error');
   } finally {
     busy = false;
     main.removeAttribute('aria-busy');
     for (const item of buttons) item.disabled = false;
+    if (mode === 'confirm-merge') el('merge-profile-choice').disabled = false;
     button.classList.remove('loading');
     updateDeleteButton();
   }
@@ -719,6 +950,22 @@ form.addEventListener('submit', event => {
 discord.addEventListener('click', () => {
   if (action === 'link-email') send('link-discord', {next}, discord);
   else location.assign('/hub/login?next=' + next);
+});
+el('merge-discord-signin').addEventListener('click', () => {
+  const auth = window.open('/hub/login?next=popup', 'ants-merge-auth', 'width=520,height=720');
+  if (!auth) status("Popup blocked. Sign in with Discord in another tab, then click “I've Signed In — Review Merge” below.");
+});
+mergeRecheck.addEventListener('click', () => reviewMerge(true));
+mergeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy || action !== 'confirm-merge' || !mergeToken || mergeForm.hidden) return;
+  const keep = (!el('merge-profile-choice').hidden && el('merge-keep-source').checked) ? 'source' : 'target';
+  send('confirm-merge', { token: mergeToken, keep }, el('confirm-merge'));
+});
+el('cancel-merge').addEventListener('click', () => {
+  clearMerge();
+  home();
+  el('title').focus();
 });
 for (const tab of el('tabs').children) {
   tab.addEventListener('click', () => {
@@ -821,7 +1068,8 @@ document.addEventListener('keydown', event => {
   if (!action || action === 'done' || busy) return;
   if (event.key === 'Escape') {
     const cancel = document.querySelector('.confirm-bar:not([hidden]) .cancel');
-    if (!deleteForm.hidden) el('cancel-delete').click();
+    if (action === 'confirm-merge') el('cancel-merge').click();
+    else if (!deleteForm.hidden) el('cancel-delete').click();
     else if (cancel) cancel.click();
     else if (action === 'choose-username') completeSignIn();
     else if (!el('back').hidden || action === 'register') home();
@@ -833,7 +1081,8 @@ document.addEventListener('keydown', event => {
 });
 
 loadMethods().then(() => {
-  if (fragment.has('verify')) show('verify-email');
+  if (fragment.has('merge')) startMerge();
+  else if (fragment.has('verify')) show('verify-email');
   else if (fragment.has('reset')) show('reset-password');
   else home();
   if (config.site) {
@@ -845,7 +1094,8 @@ loadMethods().then(() => {
     });
     document.head.append(script);
   }
-}).catch(() => status('Accounts unavailable. Reload to retry.', 'error'));
+}).catch(() => status(mergeToken ? 'Accounts unavailable. Reopen the merge link in your email to try again.'
+  : 'Accounts unavailable. Reload to retry.', 'error'));
 </script>
 </body>
 </html>
