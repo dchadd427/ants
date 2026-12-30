@@ -1024,6 +1024,15 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
 
     if (special_paint_.active()) {
         const auto& tiles = special_paint_.preview_tiles();
+        const bool erase = special_paint_.edit() == GroupSpecialPaintState::Edit::Erase;
+        auto hint = [&](const char* text, int32_t y) {
+            const int32_t width = renderer.get_text_width(text, FontSize::Px12);
+            if (width + 12 <= view.w) {
+                renderer.draw_text(text, view.x + (view.w - width) / 2, view.y + y, {255, 255, 255, 255}, FontSize::Px12);
+            }
+        };
+        hint("Right starts fresh    Shift fills a box    Ctrl+Left promotes", 6);
+        hint("Ctrl+Right adds from empty tiles or erases from planned tiles", 21);
         sim::GroupSpecialKind preview_kind = (special_paint_.ant_type() == sim::AntType::Fire)
             ? sim::GroupSpecialKind::FireIgnite
             : special_paint_.ant_type() == sim::AntType::Swimmer
@@ -1039,6 +1048,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         const assets::ColorRGBA invalid_border{184, 184, 184, 120};
 
         for (const sim::TileCoord& tile : tiles) {
+            if (erase) {
+                if (special_queue_.planned(local_player_id_, selected_ant_ids_, tile))
+                    draw_tile(tile, {220, 32, 48, 128}, {255, 110, 110, 255}, 1);
+                continue;
+            }
             bool valid = true;
             if (sim_query_ != nullptr) {
                 if (!sim_query_->grid().in_bounds(tile)) {
