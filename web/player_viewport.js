@@ -20,6 +20,13 @@ function refreshCanvasRect() {
 }
 
 function getCanvasRect() {
+    if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+        var live = canvas.getBoundingClientRect();
+        if (live && live.width > 0 && live.height > 0) {
+            cachedCanvasRect = live;
+            return live;
+        }
+    }
     if (!cachedCanvasRect || !(cachedCanvasRect.width > 0 && cachedCanvasRect.height > 0)) {
         return refreshCanvasRect();
     }
@@ -465,6 +472,7 @@ window.addEventListener('keydown', function (e) {
 // Pointer in fullscreen bars, windowed edge margin, and pointer lock
 var edgeForwarded = false;
 var edgeLast = { x: 0, y: 0 };
+var lastCanvasPixel = null;
 var handingOver = false;
 var lockCursor = null;
 var lockStartAt = null;
@@ -472,6 +480,70 @@ var lockHeldOnce = false;
 var lockRefused = false;
 var quietAfterRelease = null;
 var focusPrimed = false;
+var lockedButtonsMask = 0;
+var lockAcquiredAt = 0;
+var lockLastMoveAt = 0;
+var lockCalmCount = 0;
+
+function buttonBit(button) {
+    return button === 0 ? 1 : (button === 1 ? 4 : (button === 2 ? 2 : (button === 3 ? 8 : (button === 4 ? 16 : 0))));
+}
+
+function eventNowMs(e) {
+    if (e && typeof e.timeStamp === 'number' && isFinite(e.timeStamp) && e.timeStamp > 0) return e.timeStamp;
+    if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') return performance.now();
+    return Date.now();
+}
+
+function safeLeavePixel(preferred) {
+    if (preferred && isFinite(preferred.x) && isFinite(preferred.y)) return preferred;
+    if (lockCursor && isFinite(lockCursor.x) && isFinite(lockCursor.y)) return { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) };
+    if (lastCanvasPixel && isFinite(lastCanvasPixel.x) && isFinite(lastCanvasPixel.y)) return lastCanvasPixel;
+    var rect = getCanvasRect();
+    if (rect && rect.width > 0 && rect.height > 0) return { x: Math.floor(rect.width / 2), y: Math.floor(rect.height / 2) };
+    return edgeLast;
+}
+
+function releaseHeldLockedButtons(preferredPixel) {
+    if (!lockedButtonsMask || !isReadyToPlay || !canvas) { lockedButtonsMask = 0; return; }
+    var mask = lockedButtonsMask;
+    lockedButtonsMask = 0;
+    var rect = getCanvasRect();
+    if (!rect) return;
+    var at = ANTS_PAGE.clientFor(rect.left, rect.top, safeLeavePixel(preferredPixel));
+    var btns = [0, 2, 1, 3, 4];
+    handingOver = true;
+    try {
+        for (var i = 0; i < btns.length; i++) {
+            var b = btns[i], bit = buttonBit(b);
+            if (!(mask & bit)) continue;
+            mask &= ~bit;
+            var evInit = { bubbles: true, cancelable: false, view: window, detail: 0, clientX: at.clientX, clientY: at.clientY, button: b, buttons: mask };
+            var pev = makeMousePointerEvent('pointerup', evInit, at.clientX, at.clientY);
+            if (pev) canvas.dispatchEvent(pev);
+            canvas.dispatchEvent(pinClientCoords(new MouseEvent('mouseup', evInit), at.clientX, at.clientY));
+        }
+    } finally {
+        handingOver = false;
+    }
+}
+
+function isLockedMoveSpike(e, dx, dy, rect, now) {
+    var adx = Math.abs(dx), ady = Math.abs(dy), mag = Math.max(adx, ady);
+    if (!(mag > 0)) return false;
+    var w = rect && rect.width > 0 ? rect.width : 960;
+    var h = rect && rect.height > 0 ? rect.height : 540;
+    if (adx > Math.max(w * 1.15, 1800) || ady > Math.max(h * 1.15, 1200)) return true;
+    var cx = e && typeof e.clientX === 'number' && isFinite(e.clientX) ? e.clientX : NaN;
+    var cy = e && typeof e.clientY === 'number' && isFinite(e.clientY) ? e.clientY : NaN;
+    var warpToOrigin = isFinite(cx) && isFinite(cy) && Math.abs(dx + cx) <= 2 && Math.abs(dy + cy) <= 2;
+    var sinceLock = lockAcquiredAt > 0 ? (now - lockAcquiredAt) : 1000;
+    if (sinceLock >= 0 && sinceLock < 350 && (mag > Math.max(Math.min(w, h) * 0.45, 280) || (warpToOrigin && mag >= 64))) return true;
+    if (warpToOrigin && mag >= 120 && Math.abs(cx) >= 16 && Math.abs(cy) >= 16) return true;
+    var dt = lockLastMoveAt > 0 ? (now - lockLastMoveAt) : 1000;
+    if (dt >= 0 && dt <= 50 && lockCalmCount >= 3 && mag >= Math.max(Math.min(w, h) * 0.45, 320)) return true;
+    return false;
+}
 
 function isLocked() {
     return (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement) === canvas;
@@ -536,9 +608,9 @@ function handToGame(type, pixel, buttons, moveDx, moveDy) {
     }
 }
 
-function handLeaveToGame() {
+function handLeaveToGame(preferredPixel) {
     edgeForwarded = false;
-    handToGame('mouseleave', edgeLast, 0);
+    handToGame('mouseleave', safeLeavePixel(preferredPixel), 0);
 }
 
 window.addEventListener('pointermove', function (e) {
@@ -563,23 +635,47 @@ window.addEventListener('pointermove', function (e) {
 }, true);
 
 if (canvas) {
-    canvas.addEventListener('pointermove', function (e) { if (e.isTrusted && e.pointerType !== 'touch') edgeForwarded = false; }, true);
-    canvas.addEventListener('mousemove', function (e) { if (e.isTrusted) edgeForwarded = false; }, true);
+    canvas.addEventListener('pointermove', function (e) {
+        if (!e.isTrusted || e.pointerType === 'touch') return;
+        edgeForwarded = false;
+        if (!isLocked()) {
+            var r = getCanvasRect();
+            if (r) lastCanvasPixel = ANTS_PAGE.edgePixel(r.left, r.top, r.width, r.height, e.clientX, e.clientY);
+        }
+    }, true);
+    canvas.addEventListener('mousemove', function (e) {
+        if (!e.isTrusted) return;
+        edgeForwarded = false;
+        if (!isLocked()) {
+            var r = getCanvasRect();
+            if (r) lastCanvasPixel = ANTS_PAGE.edgePixel(r.left, r.top, r.width, r.height, e.clientX, e.clientY);
+        }
+    }, true);
 }
 
 function suppressFullscreenCanvasPointerLeave(e) {
     if (handingOver || e.pointerType === 'touch' || e.target !== canvas || !isFullscreen()) return;
-    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) e.stopPropagation();
+    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) {
+        e.stopPropagation();
+        if (!isLocked()) edgeForwarded = true;
+    }
 }
 
 window.addEventListener('mouseleave', function (e) {
     if (handingOver || e.target !== canvas || !isFullscreen()) return;
-    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) e.stopPropagation();
+    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) {
+        e.stopPropagation();
+        if (!isLocked()) edgeForwarded = true;
+    }
 }, true);
 window.addEventListener('pointerleave', suppressFullscreenCanvasPointerLeave, true);
 
 if (stageElement) {
     stageElement.addEventListener('mouseleave', function () {
+        if (isFullscreen() && edgeForwarded && !isLocked()) handLeaveToGame();
+    });
+    stageElement.addEventListener('pointerleave', function (e) {
+        if (e && e.pointerType === 'touch') return;
         if (isFullscreen() && edgeForwarded && !isLocked()) handLeaveToGame();
     });
     stageElement.addEventListener('wheel', function (e) {
@@ -655,6 +751,7 @@ window.addEventListener('mouseleave', function (e) {
     var rect = getCanvasRect();
     if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {
         e.stopPropagation();
+        edgeForwarded = true;
     }
 }, true);
 
@@ -663,6 +760,7 @@ function suppressMarginCanvasPointerLeave(e) {
     var rect = getCanvasRect();
     if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {
         e.stopPropagation();
+        edgeForwarded = true;
     }
 }
 window.addEventListener('pointerleave', suppressMarginCanvasPointerLeave, true);
@@ -671,9 +769,22 @@ document.documentElement.addEventListener('mouseleave', function () {
     marginLast = null;
     if (!isFullscreen() && edgeForwarded) handLeaveToGame();
 });
+document.documentElement.addEventListener('pointerleave', function (e) {
+    if (e && e.pointerType === 'touch') return;
+    marginLast = null;
+    if (!isFullscreen() && edgeForwarded) handLeaveToGame();
+});
 window.addEventListener('blur', function () {
     marginLast = null;
-    handLeaveToGame();
+    releaseHeldLockedButtons(null);
+    handLeaveToGame(null);
+});
+document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) return;
+    marginLast = null;
+    if (isLocked()) releaseLock();
+    releaseHeldLockedButtons(null);
+    handLeaveToGame(null);
 });
 
 function windowedAgain() {
@@ -747,17 +858,19 @@ var barLock = window.AntsReplay ? window.AntsReplay.barPointer({
     PointerEvent: window.PointerEvent, MouseEvent: window.MouseEvent,
     replayMode: function () { return ANTS_REPLAY_MODE; },
     handing: function () { return handingOver; },
-    leave: function () { handToGame('mouseleave', edgeLast, 0); },
+    leave: function () { handLeaveToGame(null); },
     cursorAt: lockedCursorAt
 }) : { mode: function () { return false; }, under: function () { return null; }, move: function () { return false; }, reset: function () {}, hideMark: function () {} };
 
-function startLockedCursor() {
+function startLockedCursor(now) {
     var rect = getCanvasRect();
     if (!rect) return;
+    if (!(lockAcquiredAt > 0)) lockAcquiredAt = (typeof now === 'number' && isFinite(now) && now > 0) ? now : eventNowMs(null);
     lockCursor = ANTS_PAGE.moveLocked(lockStartAt || ANTS_PAGE.lockStart(rect.width, rect.height), 0, 0, rect.width, rect.height);
     lockStartAt = null;
     edgeForwarded = false;
-    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);
+    lastCanvasPixel = { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) };
+    handToGame('mousemove', lastCanvasPixel, 0);
 }
 
 var lockSize = null;
@@ -769,6 +882,7 @@ function keepLockedCursor() {
         lockCursor = ANTS_PAGE.moveLocked({ x: lockCursor.x * rect.width / lockSize.w, y: lockCursor.y * rect.height / lockSize.h }, 0, 0, rect.width, rect.height);
     }
     lockSize = { w: rect.width, h: rect.height };
+    lastCanvasPixel = { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) };
     if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);
 }
 
@@ -784,6 +898,7 @@ var swallowLockedCountdownMouseDown = false, barOwnsLockedPress = false;
 function resetLockedPointerState() {
     sawLockedPointerMove = false; sawLockedPointerDownButton = -1; sawLockedPointerUpButton = -1;
     swallowLockedCountdownMouseDown = false; barOwnsLockedPress = false;
+    lockLastMoveAt = 0; lockCalmCount = 0;
 }
 
 var lastLockChangeEvent = null;
@@ -799,12 +914,16 @@ function onPointerLockChange(e) {
         lockHeldOnce = true;
         lockRefused = false;
         quietAfterRelease = null;
+        lockAcquiredAt = eventNowMs(e);
         if (!lockCursor) startLockedCursor();
         keepLockedCursor();
     } else {
+        var releaseAt = lockCursor ? { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) } : null;
         if (lockCursor) quietAfterRelease = {};
+        lockAcquiredAt = 0;
         lockCursor = null; lockSize = null; barLock.reset();
-        handLeaveToGame();
+        releaseHeldLockedButtons(releaseAt);
+        handLeaveToGame(releaseAt);
     }
 }
 
@@ -882,7 +1001,10 @@ function forwardLockedMouseEvent(e) {
     else if (e.type === 'pointerup') sawLockedPointerUpButton = e.button;
     var isDown = e.type === 'pointerdown' || e.type === 'mousedown', isUp = e.type === 'pointerup' || e.type === 'mouseup';
     var ptrType = isDown ? 'pointerdown' : (isUp ? 'pointerup' : ''), mouseType = isDown ? 'mousedown' : (isUp ? 'mouseup' : e.type);
-    var releaseMask = isUp ? (e.button === 0 ? 1 : (e.button === 1 ? 4 : (e.button === 2 ? 2 : (e.button === 3 ? 8 : (e.button === 4 ? 16 : 0))))) : 0;
+    var btnBit = buttonBit(e.button);
+    if (isDown) lockedButtonsMask |= btnBit;
+    else if (isUp) lockedButtonsMask &= ~btnBit;
+    var releaseMask = isUp ? btnBit : 0;
     var btns = (e.buttons || 0) & ~releaseMask;
     var evInit = {
         bubbles: true, cancelable: e.cancelable, view: window, detail: e.detail || 0,
@@ -921,13 +1043,21 @@ function forwardLockedWheelEvent(e) {
 }
 
 function moveLockedCursorFromEvent(e, rect) {
-    if (!lockCursor) startLockedCursor();
+    var now = eventNowMs(e);
+    if (!lockCursor) startLockedCursor(now);
     var dx = typeof e.movementX === 'number' ? e.movementX : (typeof e.mozMovementX === 'number' ? e.mozMovementX : (typeof e.webkitMovementX === 'number' ? e.webkitMovementX : 0));
     var dy = typeof e.movementY === 'number' ? e.movementY : (typeof e.mozMovementY === 'number' ? e.mozMovementY : (typeof e.webkitMovementY === 'number' ? e.webkitMovementY : 0));
+    if (isLockedMoveSpike(e, dx, dy, rect, now)) return;
+    var mag = Math.max(Math.abs(dx), Math.abs(dy));
+    var dt = lockLastMoveAt > 0 ? (now - lockLastMoveAt) : 1000;
+    if (mag <= 80) lockCalmCount = (dt >= 0 && dt <= 50) ? Math.min(lockCalmCount + 1, 10) : 1;
+    else lockCalmCount = 0;
+    lockLastMoveAt = now;
     lockCursor = ANTS_PAGE.moveLocked(lockCursor, dx, dy, rect.width, rect.height);
+    lastCanvasPixel = { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) };
     if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);
     if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;
-    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, e.buttons, dx, dy);
+    handToGame('mousemove', lastCanvasPixel, e.buttons, dx, dy);
 }
 
 function onLockedPointerMove(e) {

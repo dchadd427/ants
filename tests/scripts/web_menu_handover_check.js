@@ -55,7 +55,7 @@ else {
     const callback = text.slice(text.indexOf('function', ready), readyEnd + 1);
     const loadsOf = (embed) => {
         let loads = 0;
-        const names = { ANTS_EMBED: embed, antsLoadGameMenu: function () { loads++; }, window: {}, progressContainer: { style: {} } };
+        const names = { ANTS_EMBED: embed, antsLoadGameMenu: function () { loads++; }, antsLaunch: { close: function () {} }, window: {}, progressContainer: { style: {} } };
         const around = new Proxy({}, { has: () => true, get: (target, name) => (name === Symbol.unscopables ? undefined : name === 'undefined' ? undefined : Object.prototype.hasOwnProperty.call(names, name) ? names[name] : function () { return undefined; }) });
         try { new Function('scope', 'with (scope) { (' + callback + ')(); }')(around); } catch (e) { failed++; console.log('FAIL the ready callback does not run: ' + e.message); }
         return loads;

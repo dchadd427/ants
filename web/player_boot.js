@@ -68,7 +68,9 @@ var ANTS_PAGE = (function () {
     }
 
     function clientFor(left, top, pixel) {
-        return { clientX: Math.trunc(left) + pixel.x, clientY: Math.trunc(top) + pixel.y };
+        var lx = left > Math.trunc(left) ? left : Math.trunc(left);
+        var ty = top > Math.trunc(top) ? top : Math.trunc(top);
+        return { clientX: lx + pixel.x, clientY: ty + pixel.y };
     }
 
     function marginPixel(left, top, width, height, clientX, clientY, margin) {
@@ -1309,15 +1311,66 @@ function antsResetWebGamePrefs() {
     antsRefreshCustomChords();
 }
 
-function antsOnMenuSettingChanged(key) {
+function antsOnMenuSettingChanged(key, value) {
     var param = key === 'graphics_quality' ? 'quality' : (key === 'shadows' ? 'shadows' : (key === 'fps_limit' ? 'fps_limit' : (key === 'zoom_enabled' ? 'zoom_enabled' : '')));
-    if (!param) return;
+    if (param) {
+        try {
+            var qs = new URLSearchParams(window.location.search);
+            if (qs.has(param)) {
+                qs.delete(param);
+                var nextSearch = qs.toString();
+                window.history.replaceState(null, '', window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash);
+            }
+        } catch (e) {}
+    }
+    // Keep the web lobby JSON mirror and authenticated cloud settings (/hub/settings) in sync with
+    // in-game menu edits (e.g. Map scroll speed) so returning to the lobby never reverts them.
+    if (value === undefined || value === null) return;
+    var patch = null;
+    var num = Number(value);
+    if (key === 'scroll' && isFinite(num)) patch = { scrollSpeed: Math.max(0, Math.min(99, Math.round(num))) };
+    else if (key === 'cursor_size' && isFinite(num)) patch = { cursorSize: Math.max(0, Math.min(99, Math.round(num))) };
+    else if (key === 'master' && isFinite(num)) patch = { master: Math.max(0, Math.min(100, Math.round(num))) };
+    else if (key === 'effects' && isFinite(num)) patch = { soundVolume: Math.max(0, Math.min(100, Math.round(num))) };
+    else if (key === 'music' && isFinite(num)) patch = { musicVolume: Math.max(0, Math.min(100, Math.round(num))) };
+    else if (key === 'weather_volume' && isFinite(num)) patch = { weatherVolume: Math.max(0, Math.min(100, Math.round(num))) };
+    else if (key === 'cant_go_volume' && isFinite(num)) patch = { cantGoVolume: Math.max(0, Math.min(100, Math.round(num))) };
+    else if (key === 'mute') patch = { mute: !!value };
+    else if (key === 'zoom_enabled') patch = { zoomEnabled: !!value };
+    else if (key === 'show_fps') patch = { showFps: !!value };
+    else if (key === 'show_ping') patch = { showPing: !!value };
+    else if (key === 'health_changes') patch = { healthChanges: !!value };
+    else if (key === 'auto_play_potg') patch = { autoPlayPotg: !!value };
+    else if (key === 'attack_alerts') patch = { attackAlerts: !!value };
+    else if (key === 'hide_tutorial_banner') patch = { hideTutorialBanner: !value };
+    else if (key === 'chat') patch = { chat: !!value };
+    else if (key === 'ant_health' && ['hurt', 'all', 'off'][num]) patch = { antHealth: ['hurt', 'all', 'off'][num] };
+    else if (key === 'ant_health_style' && ['bar', 'number'][num]) patch = { antHealthStyle: ['bar', 'number'][num] };
+    else if (key === 'chat_filter' && ['all', 'team'][num]) patch = { chatFilter: ['all', 'team'][num] };
+    if (!patch) return;
     try {
-        var qs = new URLSearchParams(window.location.search);
-        if (!qs.has(param)) return;
-        qs.delete(param);
-        var nextSearch = qs.toString();
-        window.history.replaceState(null, '', window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash);
+        if (window.localStorage) {
+            var rawMirror = window.localStorage.getItem('ants_uncles_game_settings_v1');
+            if (rawMirror) {
+                var parsedMirror = JSON.parse(rawMirror);
+                if (parsedMirror && typeof parsedMirror === 'object' && !Array.isArray(parsedMirror)) {
+                    for (var pk in patch) if (Object.prototype.hasOwnProperty.call(patch, pk)) parsedMirror[pk] = patch[pk];
+                    window.localStorage.setItem('ants_uncles_game_settings_v1', JSON.stringify(parsedMirror));
+                }
+            }
+        }
+    } catch (e) {}
+    try {
+        if (typeof window.fetch === 'function') {
+            window.fetch('/hub/settings', {
+                method: 'PUT',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                keepalive: true,
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch)
+            }).catch(function () {});
+        }
     } catch (e) {}
 }
 

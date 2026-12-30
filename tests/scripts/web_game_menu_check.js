@@ -1645,6 +1645,100 @@ function sdlModel(p) {
     p.menu.close();
 }
 
+// ---- Issue #739: Map scroll speed slider invokes onSettingChanged, flushes uncommitted drags on tab switch/close, and syncs to mirror + /hub/settings ----
+{
+    const scrollRow = MATCH_ROWS.find((r) => r.key === 'scroll');
+    ok('scroll row exists in game menu fixture', !!scrollRow);
+    const p = makePage().ready();
+    p.game.module._ants_hotkey_get = () => 'Ctrl+S';
+    p.game.module._ants_hotkey_set = () => 1;
+    const synced = [];
+    p.page.onSettingChanged = (k, v) => synced.push([k, v]);
+    p.open();
+    p.tab('controls');
+    const scrollInput = p.q('.gm-k-scroll input');
+    ok('Controls tab renders Map scroll speed slider', !!scrollInput);
+    p.game.saves.length = 0;
+    scrollInput.value = '18';
+    scrollInput.fire('change', {});
+    expect('Slider change invokes _ants_menu_set(save=1) and page.onSettingChanged(scroll, 18)',
+        [p.game.saves.slice(-1), synced.slice(-1)],
+        [[[scrollRow.id, 18, 1]], [['scroll', 18]]]);
+
+    // Uncommitted input-only drag is flushed when switching tabs
+    p.game.saves.length = 0;
+    synced.length = 0;
+    scrollInput.value = '24';
+    scrollInput.fire('input', {});
+    expect('Non-live scroll slider does not save during input before tab switch', [p.game.saves.length, synced.length], [0, 0]);
+    p.tab('sound');
+    expect('Switching tabs flushes uncommitted slider edit to WASM and onSettingChanged',
+        [p.game.saves, synced],
+        [[[scrollRow.id, 24, 1]], [['scroll', 24]]]);
+
+    // Uncommitted input-only drag is flushed when closing menu (Esc / Resume)
+    p.tab('controls');
+    const scrollInput2 = p.q('.gm-k-scroll input');
+    p.game.saves.length = 0;
+    synced.length = 0;
+    scrollInput2.value = '31';
+    scrollInput2.fire('input', {});
+    p.menu.close();
+    expect('Closing menu flushes uncommitted slider edit to WASM and onSettingChanged',
+        [p.game.saves, synced],
+        [[[scrollRow.id, 31, 1]], [['scroll', 31]]]);
+
+    // Reset Defaults clears pending uncommitted slider edits instead of flushing stale values over defaults
+    p.open();
+    p.tab('controls');
+    const scrollInput3 = p.q('.gm-k-scroll input');
+    p.game.saves.length = 0;
+    synced.length = 0;
+    scrollInput3.value = '77';
+    scrollInput3.fire('input', {});
+    p.q('.gm-reset-all').click();
+    const confirmBtns = p.qa('.gm-ask-btns button');
+    confirmBtns[confirmBtns.length - 1].click();
+    expect('Reset Defaults discards pending uncommitted slider edits',
+        [p.game.saves, synced],
+        [[], []]);
+    p.menu.close();
+
+    // antsOnMenuSettingChanged in web/player_boot.js syncs scroll, hide_tutorial_banner, and zoom_enabled to JSON mirror + PUT /hub/settings
+    const bootSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'player_boot.js'), 'utf8');
+    const syncStart = bootSrc.indexOf('function antsOnMenuSettingChanged(');
+    const syncEnd = bootSrc.indexOf('function antsLoadGameMenu(', syncStart);
+    ok('antsOnMenuSettingChanged exists in web/player_boot.js', syncStart > 0 && syncEnd > syncStart);
+
+    const mirrorStore = new Map([['ants_uncles_game_settings_v1', JSON.stringify({ master: 12, scrollSpeed: 50 })]]);
+    const fetches = [];
+    let replacedUrl = '';
+    const syncWin = {
+        localStorage: {
+            getItem: (k) => (mirrorStore.has(k) ? mirrorStore.get(k) : null),
+            setItem: (k, v) => { mirrorStore.set(k, String(v)); },
+        },
+        location: { pathname: '/play', search: '?map=treasure&zoom_enabled=off', hash: '' },
+        history: { replaceState: (_s, _t, url) => { replacedUrl = String(url); } },
+        fetch: (url, opts) => { fetches.push({ url, method: opts.method, credentials: opts.credentials, keepalive: opts.keepalive, body: JSON.parse(opts.body) }); return Promise.resolve({ ok: true }); },
+    };
+    const runSettingSync = new Function('window', bootSrc.slice(syncStart, syncEnd) + '\nreturn antsOnMenuSettingChanged;')(syncWin);
+
+    runSettingSync('scroll', 18);
+    runSettingSync('hide_tutorial_banner', 0);
+    runSettingSync('zoom_enabled', 0);
+    expect('antsOnMenuSettingChanged updates localStorage mirror preserving unrelated keys',
+        JSON.parse(mirrorStore.get('ants_uncles_game_settings_v1')),
+        { master: 12, scrollSpeed: 18, hideTutorialBanner: true, zoomEnabled: false });
+    expect('antsOnMenuSettingChanged strips URL query param and sends same-origin PUT /hub/settings patches',
+        [replacedUrl, fetches],
+        ['/play?map=treasure', [
+            { url: '/hub/settings', method: 'PUT', credentials: 'same-origin', keepalive: true, body: { scrollSpeed: 18 } },
+            { url: '/hub/settings', method: 'PUT', credentials: 'same-origin', keepalive: true, body: { hideTutorialBanner: true } },
+            { url: '/hub/settings', method: 'PUT', credentials: 'same-origin', keepalive: true, body: { zoomEnabled: false } },
+        ]]);
+}
+
 // ---- True 1:1 WebGL2 Canvas Backing: computeTargetBackingSize ALWAYS returns round(box_css * dpr) across all qualities & presets ----
 {
     const vpSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'player_viewport.js'), 'utf8');

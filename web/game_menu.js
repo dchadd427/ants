@@ -221,13 +221,31 @@
             out.textContent = String(now);
             out.setAttribute('aria-hidden', 'true');
             function fill() { input.setAttribute('style', '--f:' + (input.value - row.min) * 100 / (row.max - row.min) + '%'); }
+            var dirty = false;
             fill();
             input.addEventListener('input', function () {
                 fill();
                 out.textContent = String(input.value);
+                dirty = true;
                 if (row.live) call('_ants_menu_set', row.id, parseInt(input.value, 10), 0); // (heard while it is dragged, kept at the release)
             });
             input.addEventListener('change', function () { out.textContent = String(input.value); call('_ants_menu_set', row.id, parseInt(input.value, 10), 1); });
+            input.addEventListener('change', function () {
+                dirty = false;
+                var val = parseInt(input.value, 10);
+                if (!isNaN(val) && page.onSettingChanged) page.onSettingChanged(row.key, val);
+            });
+            if (state && state.sliders) {
+                state.sliders.push(function () {
+                    if (!dirty) return;
+                    dirty = false;
+                    var val = parseInt(input.value, 10);
+                    if (isNaN(val)) return;
+                    out.textContent = String(val);
+                    call('_ants_menu_set', row.id, val, 1);
+                    if (page.onSettingChanged) page.onSettingChanged(row.key, val);
+                });
+            }
             wrap.appendChild(input);
             wrap.appendChild(out);
             return wrap;
@@ -465,7 +483,14 @@
             }
             state.picker = null;
         }
+        function flushSliders() {
+            if (!state || !state.sliders) return;
+            var pending = state.sliders;
+            state.sliders = [];
+            for (var i = 0; i < pending.length; i++) pending[i]();
+        }
         function fillPane(id) {
+            flushSliders();
             var pane = state.pane, watching = state.watching;
             dropPicker();
             pane.textContent = '';
@@ -530,7 +555,7 @@
         function build(lite) {
             var w = info.words, watching = where() === 1;
             if (lite) watching = false;
-            state = { small: !!lite, watching: watching, tabs: [], pickers: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
+            state = { small: !!lite, watching: watching, tabs: [], pickers: [], sliders: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
             scrim = el('div', 'gm-scrim');
             scrim.id = 'game-menu';
             panel = el('div', 'gm-panel' + (lite ? ' gm-small' : ''));
@@ -620,7 +645,7 @@
             stay.type = 'button';
             go.type = 'button';
             stay.addEventListener('click', function () { hideAsk(); });
-            go.addEventListener('click', isReset ? function () { hideAsk(true); call('_ants_menu_do', 6); if (page.resetPagePrefs) page.resetPagePrefs(); if (page.onHotkeysChanged) page.onHotkeysChanged(); info = describe() || info; if (state && state.tab) fillPane(state.tab); say('All settings reset to defaults.'); } : leaveNow);
+            go.addEventListener('click', isReset ? function () { hideAsk(true); if (state) state.sliders = []; call('_ants_menu_do', 6); if (page.resetPagePrefs) page.resetPagePrefs(); if (page.onHotkeysChanged) page.onHotkeysChanged(); info = describe() || info; if (state && state.tab) fillPane(state.tab); say('All settings reset to defaults.'); } : leaveNow);
             row.appendChild(stay);
             row.appendChild(go);
             [t, b, n, row].forEach(function (c) { ask.appendChild(c); });
@@ -795,6 +820,7 @@
 
         function close(opts) {
             if (!state) return;
+            flushSliders();
             var usingPad = win.antsVirtualPad && win.antsVirtualPad.get();
             var again = !usingPad && !(opts && opts.relock === false);
             hideAsk(true);
