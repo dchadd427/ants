@@ -379,13 +379,11 @@ void Application::start_replay() {
     if ((roster & 0x0Fu) != 0x0Fu) {
         current_level_ = current_level_.for_roster(roster, replay::clear_absent_hill_solid_rules(replay::sim_rules_of(head)));
     }
-    replay::begin_match(sim_, *replay_file_, replay_level_, true);
     if (!head.fog) {
-        // Non-FoW matches still track per-seat Tactical3State Fog of War in the background
-        // so observers can toggle Solo Vision for any player at any time.
-        sim_.set_fog_mode(sim::FogMode::Tactical3State);
+        spectator_vision_seat_ = kReplayVisionAll;
     }
-    sim_.set_observer_all_vision(spectator_vision_seat_ == kReplayVisionAll);
+    replay::begin_match(sim_, *replay_file_, replay_level_, head.fog);
+    sim_.set_observer_all_vision(!head.fog || spectator_vision_seat_ == kReplayVisionAll);
     visual_fog_.begin(sim_);
     local_roster_ = roster;
     player_name_ = head.names[seat];
@@ -512,6 +510,11 @@ void Application::replay_control(ReplayControl what, int value) {
             sync_replay_camera_guards();
             break;
         case ReplayControl::SetVisionSeat:
+            if (!replay_file_->head.fog) {
+                spectator_vision_seat_ = kReplayVisionAll;
+                apply_spectator_vision();
+                break;
+            }
             if (value >= 0 && value < static_cast<int>(sim::MAX_PLAYERS)) {
                 if (((replay_file_->head.roster >> value) & 1u) != 0u) {
                     spectator_vision_seat_ = value;
@@ -529,7 +532,9 @@ void Application::replay_control(ReplayControl what, int value) {
 void Application::apply_spectator_vision() {
     if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return;
     const uint8_t roster = replay_file_->head.roster;
-    if (spectator_vision_seat_ >= 0 && spectator_vision_seat_ < static_cast<int>(sim::MAX_PLAYERS)) {
+    if (!replay_file_->head.fog) {
+        spectator_vision_seat_ = kReplayVisionAll;
+    } else if (spectator_vision_seat_ >= 0 && spectator_vision_seat_ < static_cast<int>(sim::MAX_PLAYERS)) {
         if (((roster >> spectator_vision_seat_) & 1u) == 0u) {
             spectator_vision_seat_ = kReplayVisionAll;
         }
@@ -847,9 +852,9 @@ void Application::sync_replay_dock_hud() {
     ds.at_live_edge = replay_live_ && ds.state == ReplayState::Playing && live_gap <= 60u;
     ds.follow_target = auto_camera_.follow_target();
     ds.camera_locked = replay_camera_locked_;
-    ds.vision_seat = spectator_vision_seat_;
+    ds.vision_seat = replay_file_->head.fog ? spectator_vision_seat_ : kReplayVisionAll;
     ds.match_has_fog = replay_file_->head.fog;
-    ds.fog_of_war_enabled = replay_file_->head.fog || sim_.get_world_state().fog_of_war_enabled;
+    ds.fog_of_war_enabled = replay_file_->head.fog && sim_.get_world_state().fog_of_war_enabled;
     ds.roster_mask = replay_file_->head.roster;
     ds.team_names = replay_file_->head.names;
     ds.activity = &replay_activity_curve_;
@@ -926,31 +931,38 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
     }
     if (key.repeat == 0) {
         const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
+        const bool fog_vision = replay_file_->head.fog;
         auto toggle_vision_seat = [&](int seat) {
             const int target = (spectator_vision_seat_ == seat) ? kReplayVisionAll : seat;
             replay_control(ReplayControl::SetVisionSeat, target);
         };
         if (shift && (sym == SDLK_1 || sym == SDLK_KP_1)) {
+            if (!fog_vision) return false;
             toggle_vision_seat(0);
             return true;
         }
         if (shift && (sym == SDLK_2 || sym == SDLK_KP_2)) {
+            if (!fog_vision) return false;
             toggle_vision_seat(1);
             return true;
         }
         if (shift && (sym == SDLK_3 || sym == SDLK_KP_3)) {
+            if (!fog_vision) return false;
             toggle_vision_seat(2);
             return true;
         }
         if (shift && (sym == SDLK_4 || sym == SDLK_KP_4)) {
+            if (!fog_vision) return false;
             toggle_vision_seat(3);
             return true;
         }
         if (shift && (sym == SDLK_0 || sym == SDLK_KP_0)) {
+            if (!fog_vision) return false;
             replay_control(ReplayControl::SetVisionSeat, kReplayVisionAll);
             return true;
         }
         if (sym == SDLK_V) {
+            if (!fog_vision) return false;
             const int follow = auto_camera_.follow_player();
             if (spectator_vision_seat_ >= 0) {
                 if (follow >= 0 && follow != spectator_vision_seat_) {

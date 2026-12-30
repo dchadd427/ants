@@ -231,6 +231,8 @@ class TheLiveGlue(unittest.TestCase):
         self.assertIn('id="r-meta"', header)
         self.assertIn('id="vision-bar"', header)
         self.assertEqual(self.page.count('id="vision-bar"'), 1)
+        self.assertRegex(header, r'id="vision-bar"[^>]*\bhidden\b')
+        self.assertIn('#vision-bar[hidden] { display: none !important; }', self.css)
         self.assertIn("if (controls && ANTS_EMBED) $('rbar').appendChild(controls)", self.glue)
         self.assertIn("bar.appendChild(controls)", self.glue)
         self.assertIn("controlsHome.appendChild(controls)", self.glue)

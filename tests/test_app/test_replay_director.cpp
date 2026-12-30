@@ -604,7 +604,13 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
             app.replay_control(ReplayControl::SetCamera, 1);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
-            // Non-FoW live match omits Vision controls by default
+            // Non-FoW live match omits Vision controls and ignores SetVisionSeat / Vision hotkeys (#756)
+            ASSERT_FALSE(app.hud().hud_3d().replay_dock_state().show_vision_controls());
+            app.replay_control(ReplayControl::SetVisionSeat, 1);
+            send_key(app, SDLK_v);
+            send_key(app, SDLK_2, KMOD_LSHIFT);
+            ASSERT_EQ(app.replay_value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(app.sim().get_world_state().fog_of_war_enabled);
             ASSERT_FALSE(app.hud().hud_3d().replay_dock_state().show_vision_controls());
 
             app.shutdown();

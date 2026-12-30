@@ -1,10 +1,9 @@
-// Checks the Web Replay / Live Spectate Solo Vision controls (Issue #224):
-//   - web/shell.html declares #vision-bar (role="radiogroup", All + seats 0..3) and keeps protected script tags intact;
+// Checks the Web Replay / Live Spectate Solo Vision controls (Issue #224, #756):
+//   - web/shell.html declares #vision-bar (role="radiogroup", All + seats 0..3) starting hidden and keeps protected script tags intact;
 //   - web/player_replay.js bridges VALUE.vision (14) and DO.vision (10) matching include/ants_app/replay_view.hpp;
-//   - antsReplayReport populates active seat names safely via textContent (zero innerHTML), hides absent seats,
-//     and annotates non-FoW matches with "Simulated FoW" tooltips;
-//   - clicking a seat toggles Solo Vision on/off, clicking All restores -1, and Shift+1..4 / Shift+0 / V hotkeys
-//     work without colliding with Follow Player (1..4 / 0) and suppress key-repeat flicker.
+//   - when fog is false (or before report), #vision-bar stays hidden and clicks / Shift+0..4 / V emit zero DO.vision commands;
+//   - when fog is true, antsReplayReport reveals #vision-bar, populates active seat names safely via textContent (zero innerHTML),
+//     hides absent seats, and clicking a seat or pressing Shift+1..4 / Shift+0 / V toggles Solo Vision without colliding with Follow Player (1..4 / 0).
 // usage: node tests/scripts/web_replay_vision_check.js web/shell.html web/player_replay.js include/ants_app/replay_view.hpp
 'use strict';
 const fs = require('fs');
@@ -35,7 +34,8 @@ function same(label, got, want) {
 }
 
 // 1. Markup & C++ bridge constant parity
-check('shell.html has #vision-bar radiogroup', /id="vision-bar"/.test(shellHtml) && /class="seg vision" role="radiogroup"/.test(shellHtml));
+check('shell.html has #vision-bar radiogroup starting hidden', /<div[^>]*class="seg vision"[^>]*role="radiogroup"[^>]*id="vision-bar"[^>]*\bhidden\b/.test(shellHtml));
+check('player_replay.js omits Simulated FoW fallback', !/Simulated FoW/.test(replayJs));
 for (const v of ['-1', '0', '1', '2', '3']) {
     check('shell.html has vision radio data-v="' + v + '"', shellHtml.indexOf('data-v="' + v + '"') !== -1);
 }
@@ -273,7 +273,28 @@ sandbox.self = sandbox;
 
 vm.runInNewContext(replayJs, sandbox);
 
-// Simulate C++ antsReplayReport for a sparse 2-player non-FoW match with an XSS attempt in seat 2's name
+// Keyboard shortcut helper
+function sendKey(opts) {
+    let prevented = false, stopped = false;
+    const ev = Object.assign({
+        key: '', code: '', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false,
+        target: bodyEl,
+        preventDefault() { prevented = true; },
+        stopImmediatePropagation() { stopped = true; },
+    }, opts);
+    (winListeners.keydown || []).forEach((fn) => fn(ev));
+    return { prevented, stopped };
+}
+
+// 2a. Before antsReplayReport: #vision-bar is hidden and Vision clicks/shortcuts are disabled
+same('pre-report #vision-bar starts hidden', byId['vision-bar'].hidden, true);
+const preCount = commands.length;
+byId['vision-bar'].dispatch('click', { target: visionButtons[0] });
+const preV = sendKey({ key: 'v', code: 'KeyV' });
+const preS1 = sendKey({ key: '!', code: 'Digit1', shiftKey: true });
+same('pre-report Vision click, V, and Shift+1 emit zero commands', [commands.length, preV.prevented, preV.stopped, preS1.prevented, preS1.stopped], [preCount, false, false, false, false]);
+
+// 2b. Non-FoW match (fog: false): #vision-bar stays hidden and Vision clicks/hotkeys are completely disabled (#756)
 const xssName = '<img src=x onerror=alert(1)>';
 sandbox.antsReplayReport({
     failure: 0,
@@ -290,11 +311,46 @@ sandbox.antsReplayReport({
     names: ['Alice', '', xssName, ''],
 });
 
+same('non-FoW match keeps #vision-bar hidden', byId['vision-bar'].hidden, true);
+same('non-FoW match hides all seat vision buttons', visionButtons.slice(1).map((b) => b.hidden), [true, true, true, true]);
+const noFogCount = commands.length;
+byId['vision-bar'].dispatch('click', { target: visionButtons[0] });
+byId['vision-bar'].dispatch('click', { target: visionButtons[1] });
+const nfS1 = sendKey({ key: '!', code: 'Digit1', shiftKey: true });
+const nfS1Raw = sendKey({ key: '1', code: 'Digit1', shiftKey: true });
+const nfS3 = sendKey({ key: '#', code: 'Digit3', shiftKey: true });
+const nfS0 = sendKey({ key: ')', code: 'Digit0', shiftKey: true });
+const nfV = sendKey({ key: 'v', code: 'KeyV' });
+same('non-FoW match ignores Vision clicks, Shift+0..4, and V without calling DO.vision or Follow',
+    [commands.length, state[12], state[14], nfS1.stopped, nfS1Raw.stopped, nfS3.stopped, nfS0.stopped, nfV.stopped],
+    [noFogCount, -1, -1, false, false, false, false, false]);
+sendKey({ key: '1', code: 'Digit1' });
+same('non-FoW match keeps plain Follow Player (1) working', [state[12], state[14]], [0, -1]);
+sendKey({ key: '0', code: 'Digit0' });
+same('non-FoW match keeps plain Follow All (0) working', [state[12], state[14]], [-1, -1]);
+
+// 2c. FoW-ON match (fog: true): #vision-bar shown, seat names XSS-safe, clicks & Shift+0..4 / V work identically
+sandbox.antsReplayReport({
+    failure: 0,
+    text: '',
+    version: 'v0.30.0',
+    rules: 24,
+    map: 'TREASURE.LVL',
+    game: 'v0.30.0',
+    roster: 0x05, // seats 0 and 2 active; seats 1 and 3 absent
+    fog: true,
+    turns: 200,
+    complete: true,
+    over: true,
+    names: ['Alice', '', xssName, ''],
+});
+
+same('FoW match shows #vision-bar', byId['vision-bar'].hidden, false);
 same('active seats shown, absent seats hidden', visionButtons.slice(1).map((b) => b.hidden), [false, true, false, true]);
 same('seat 0 name populated safely', visionButtons[1].querySelector('.vision-name').textContent, 'Alice');
 same('seat 2 XSS name stored as plain text', visionButtons[3].querySelector('.vision-name').textContent, xssName);
 same('zero innerHTML writes on vision-name spans', visionButtons.slice(1).map((b) => b.querySelector('.vision-name')._htmlWrites), [0, 0, 0, 0]);
-check('non-FoW match tooltip mentions Simulated FoW', /Simulated FoW/.test(visionButtons[1].title));
+same('FoW match tooltip uses clean Solo Vision text', visionButtons[1].title, 'Solo Vision: Alice (Shift+1)');
 
 // Clicking seat 0 toggles Solo Vision on -> clicking seat 0 again restores All Vision (-1)
 byId['vision-bar'].dispatch('click', { target: visionButtons[1] });
@@ -304,19 +360,6 @@ same('seat 0 aria-checked=true and data-solo=0', [visionButtons[1].getAttribute(
 byId['vision-bar'].dispatch('click', { target: visionButtons[1] });
 same('click active seat 0 again restores All (-1)', commands[commands.length - 1], [10, -1]);
 same('All aria-checked=true and data-solo cleared', [visionButtons[0].getAttribute('aria-checked'), byId['vision-bar'].dataset.solo], ['true', '']);
-
-// Keyboard shortcuts: plain '1' -> Follow 0, Shift+3 -> Solo Vision seat 2, repeat ignored, V toggles, Shift+0 -> All
-function sendKey(opts) {
-    let prevented = false, stopped = false;
-    const ev = Object.assign({
-        key: '', code: '', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false,
-        target: bodyEl,
-        preventDefault() { prevented = true; },
-        stopImmediatePropagation() { stopped = true; },
-    }, opts);
-    (winListeners.keydown || []).forEach((fn) => fn(ev));
-    return { prevented, stopped };
-}
 
 byId['picpop'].hidden = true;
 byId['b-tab'].dispatch('click', {});
