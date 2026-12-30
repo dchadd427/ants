@@ -1178,10 +1178,19 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Gamepad &amp; Controller</div>
-                    <div class="s-card-desc">Configure stick deadzone, camera/cursor speed, and button prompt icons for desktop and browser controllers.</div>
+                    <div class="s-card-desc">Choose your input device and configure stick deadzone, camera/cursor speed, and button prompt icons.</div>
                   </div>
-                  <span id="gamepadStatusBadge" class="gp-status-badge">No controller detected</span>
+                  <span id="gamepadStatusBadge" class="gp-status-badge">Keyboard &amp; Mouse only</span>
                 </div>
+                <div class="s-field">
+                  <label class="rule-label" for="setInputDevice">Input Device</label>
+                  <select id="setInputDevice" class="ui-select">
+                    <option value="kbm" selected>Keyboard &amp; Mouse Only (Default)</option>
+                    <option value="auto">Auto (Standard Controller)</option>
+                  </select>
+                  <div class="s-card-desc">Keyboard &amp; Mouse Only ignores physical gamepads, flight sticks, HOTAS, throttles, pedals, and wheels.</div>
+                </div>
+                <div class="s-divider"></div>
                 <div class="slider-row">
                   <div class="slider-head">
                     <label class="rule-label" for="sliderGamepadDeadzone">Stick Deadzone</label>

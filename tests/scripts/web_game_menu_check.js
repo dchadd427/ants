@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, tutorial: 0, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0, 47: 0 },
         describes: 0, saves: [],
     };
     g.module = {
@@ -247,7 +247,7 @@ function makePage(opts) {
     const watchers = [];
     const page = {
         onShape: (fn) => { watchers.push(fn); return () => { const at = watchers.indexOf(fn); if (at !== -1) watchers.splice(at, 1); }; },
-        doc, win, shapes: AntsShapes, picker: (o) => AntsShapePicker.create(AntsShapes, o), pickShape, getWebResolution, pickWebResolution, isAutomatic: opts.auto ? () => auto.on : undefined, automatic: opts.auto ? () => auto.now : undefined, lock, touchKeys, stage, canvas, toast, module: () => (opts.noModule ? null : game.module), ready: () => state.ready, replay: !!opts.watch, live: !!opts.live, version: 'v0.12.111', query: '?v=7',
+        doc, win, shapes: AntsShapes, picker: (o) => AntsShapePicker.create(AntsShapes, o), pickShape, getWebResolution, pickWebResolution, isAutomatic: opts.auto ? () => auto.on : undefined, automatic: opts.auto ? () => auto.now : undefined, lock, touchKeys, inputDevice: opts.inputDevice, stage, canvas, toast, module: () => (opts.noModule ? null : game.module), ready: () => state.ready, replay: !!opts.watch, live: !!opts.live, version: 'v0.12.111', query: '?v=7',
         isFullscreen: () => state.fullscreen, enter: () => { state.enters++; state.fullscreen = true; }, leave: () => { state.leaves++; state.fullscreen = false; },
         isLocked: () => state.locked, releaseLock: () => { state.locks.push('release'); state.locked = false; }, requestLock: () => { state.locks.push('request'); state.locked = true; },
         every: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
@@ -1669,6 +1669,34 @@ function sdlModel(p) {
         });
     });
     ok('computeTargetBackingSize is strictly 1:1 round(box_css * dpr) across all presets & DPRs while computeWeb3DRenderResolutionTarget passes FBO target', all1to1);
+}
+
+// ---- Issue #721: Input device cycle dropdown defaults to Keyboard & Mouse Only and supports Auto + specific devices ----
+{
+    const devState = { value: 'kbm', sets: [], devices: ['Xbox Wireless Controller'], listeners: [] };
+    const inputDevice = {
+        get: () => devState.value,
+        set: (v, save) => { devState.value = v; devState.sets.push([v, !!save]); },
+        list: () => devState.devices.slice(),
+        onChange: (fn) => { devState.listeners.push(fn); return () => { const i = devState.listeners.indexOf(fn); if (i >= 0) devState.listeners.splice(i, 1); }; },
+    };
+    const p = makePage({ inputDevice }).ready();
+    p.open();
+    p.tab('controls');
+    const btn = p.q('#gm-input-device');
+    ok('Input device dropdown is rendered as a custom picker in Controls (no native select)', !!btn && btn.tagName === 'button' && !p.q('select'));
+    expect('Input device defaults to Keyboard & Mouse (Default)', btn.textContent, 'Keyboard & Mouse (Default)');
+    expect('Input device dropdown lists Keyboard & Mouse, Auto, and connected controllers',
+        p.qa('#gm-input-device-list [role=option]').map((o) => o.textContent),
+        ['Keyboard & Mouse (Default)', 'Auto (Controller)', 'Xbox Wireless Controller']);
+    btn.click();
+    p.q('#gm-input-device-o1').click();
+    expect('Picking Auto (Controller) updates inputDevice api', [devState.value, devState.sets[0], p.q('#gm-input-device').textContent], ['auto', ['auto', true], 'Auto (Controller)']);
+    p.q('#gm-input-device').click();
+    p.q('#gm-input-device-o2').click();
+    expect('Picking a specific connected controller stores device:<name>', [devState.value, p.q('#gm-input-device').textContent], ['device:Xbox Wireless Controller', 'Xbox Wireless Controller']);
+    p.menu.close();
+    expect('Closing settings menu unsubscribes inputDevice listener cleanly', devState.listeners.length, 0);
 }
 
 console.log(checks + ' checks, ' + failed + ' failures');

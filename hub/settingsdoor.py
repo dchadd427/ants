@@ -26,6 +26,7 @@ MAX_STORED_BYTES = 4096
 DIGITS = re.compile(r"[0-9]{1,10}\Z")
 THEME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
 HOTKEY_VAL_RE = re.compile(r"[\x20-\x7e]{1,32}\Z")
+INPUT_DEVICE_NAME_RE = re.compile(r"[\x20-\x7e]{1,128}\Z")
 
 LOBBY_VIEW_MODES = frozenset(("tiles", "list"))
 ANT_HEALTH_MODES = frozenset(("hurt", "all", "off"))
@@ -83,7 +84,7 @@ ENUM_KEYS = {
     "chatFilter": CHAT_FILTERS,
 }
 
-ALLOWED_KEYS = frozenset(set(BOOL_KEYS) | set(INT_RANGES) | set(ENUM_KEYS) | {"theme", "hotkeys"})
+ALLOWED_KEYS = frozenset(set(BOOL_KEYS) | set(INT_RANGES) | set(ENUM_KEYS) | {"theme", "inputDevice", "hotkeys"})
 
 
 def _no_duplicates(pairs):
@@ -140,6 +141,19 @@ def validate_patch(raw):
             if not isinstance(val, str) or not THEME_RE.match(val):
                 return None, False
             out[key] = val
+        elif key == "inputDevice":
+            if not isinstance(val, str):
+                return None, False
+            trimmed = val.strip()
+            if trimmed in ("kbm", "auto"):
+                out["inputDevice"] = trimmed
+            elif trimmed.lower().startswith("device:"):
+                dev_name = trimmed[7:].strip()
+                if not dev_name or not INPUT_DEVICE_NAME_RE.match(dev_name):
+                    return None, False
+                out["inputDevice"] = "device:" + dev_name
+            else:
+                return None, False
         elif key == "hotkeys":
             if not isinstance(val, dict) or len(val) > len(HOTKEY_ACTIONS):
                 return None, False

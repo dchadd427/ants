@@ -36,6 +36,7 @@ public:
         values[gm::kShadows] = 1;
         values[gm::kScroll] = 50;
         values[gm::kZoomEnabled] = 1;
+        values[gm::kInputDevice] = 0;
         values[gm::kCursorSize] = 50;
         values[gm::kChatFilter] = 0;
         values[gm::kChat] = 1;
@@ -60,6 +61,7 @@ public:
     std::vector<std::string> choices(int id) override {
         if (id == gm::kResolution) return res_choices;
         if (id == gm::kMonitor) return monitor_choices;
+        if (id == gm::kInputDevice) return input_device_choices;
         return {};
     }
     bool enabled(int id) override {
@@ -75,6 +77,7 @@ public:
     std::map<int, int> values;
     std::vector<std::string> res_choices{"3840 x 2160", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1366 x 768", "1280 x 720", "960 x 540"};
     std::vector<std::string> monitor_choices{"1: Primary Retina", "2: External 4K"};
+    std::vector<std::string> input_device_choices{"Keyboard & Mouse", "Auto (Controller)", "Xbox Wireless Controller"};
     std::vector<std::string> aspect_choices{"Auto (Match Display)", "16:9", "16:10", "4:3"};
     std::vector<Set> sets;
     std::vector<int> acts;
@@ -478,10 +481,24 @@ int test_menu_panel(int& checks) {
         check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: Mouse & Hotkeys sit at the top before scrolling to Controller settings");
         for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
         const std::vector<Item> scrolled_ctrl = rig.items();
-        check(find_item(scrolled_ctrl, Part::Slider, gm::kGamepadDeadzone) != nullptr &&
+        const Item* input_drop = find_item(scrolled_ctrl, Part::Dropdown, gm::kInputDevice);
+        check(input_drop != nullptr &&
+              find_item(scrolled_ctrl, Part::Slider, gm::kGamepadDeadzone) != nullptr &&
               find_item(scrolled_ctrl, Part::Slider, gm::kGamepadSensitivity) != nullptr &&
               find_item(scrolled_ctrl, Part::Word, gm::kGamepadGlyphs, 0) != nullptr,
-              "Controls, scrolled: Controller deadzone, sensitivity, and prompts live under Controls (Issue #249)");
+              "Controls, scrolled: Input device dropdown plus controller deadzone, sensitivity, and prompts live under Controls (Issues #249, #721)");
+        if (input_drop != nullptr) {
+            rig.host.sets.clear();
+            click(rig.panel, input_drop->rect);
+            const Item* auto_opt = find_item(rig.items(), Part::DropdownItem, gm::kInputDevice, 1);
+            check(auto_opt != nullptr, "Input device dropdown lists Auto (Controller)");
+            if (auto_opt != nullptr) {
+                click(rig.panel, auto_opt->rect);
+                check(!rig.host.sets.empty() && rig.host.sets.back().id == gm::kInputDevice &&
+                      rig.host.sets.back().value == 1 && rig.host.sets.back().save,
+                      "Selecting Auto (Controller) in Input device dropdown writes kInputDevice=1");
+            }
+        }
         rig.tab(2);
         for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
         const std::vector<Item> scrolled_iface = rig.items();

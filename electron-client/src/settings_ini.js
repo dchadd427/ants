@@ -56,7 +56,7 @@
     // Interface (17)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
-    'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs', 'auto_play_potg', 'attack_alerts',
+    'input_device', 'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs', 'auto_play_potg', 'attack_alerts',
     // Game (6)
     'Participate In Chat', 'Show Quick Help at Startup',
     'Quick Chat F9', 'Quick Chat F10', 'Quick Chat F11', 'Quick Chat F12',
@@ -362,6 +362,28 @@
     return fallback;
   }
 
+  function normalizeInputDevice(raw, fallback) {
+    const fb = fallback !== undefined ? fallback : 'kbm';
+    if (typeof raw !== 'string') return fb;
+    const trimmed = raw.trim();
+    if (!trimmed) return fb;
+    const lower = trimmed.toLowerCase();
+    if (lower === 'kbm' || lower === 'keyboard' || lower === 'keyboard_mouse' ||
+        lower === 'none' || lower === 'off' || lower === '0') {
+      return 'kbm';
+    }
+    if (lower === 'auto' || lower === 'controller' || lower === 'gamepad' || lower === '1') {
+      return 'auto';
+    }
+    if (lower.startsWith('device:')) {
+      const name = trimmed.slice(7).trim();
+      if (name && name.length <= 128 && /^[\x20-\x7e]+$/.test(name)) {
+        return `device:${name}`;
+      }
+    }
+    return fb;
+  }
+
   function normalizeResolution(raw, fallback) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
     const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
@@ -403,6 +425,7 @@
     healthChanges: true,
     chatFilter: 'all',
     hideTutorialBanner: false,
+    inputDevice: 'kbm',
     gamepadDeadzone: 15,
     gamepadSensitivity: 50,
     gamepadGlyphs: 'auto',
@@ -531,6 +554,7 @@
     const resolution = normalizeResolution(map.get('resolution'), DEFAULT_GAME_SETTINGS.resolution);
     const webResolution = normalizeWebResolution(map.get('web_resolution'), DEFAULT_GAME_SETTINGS.webResolution);
     const chatFilter = normalizeChatFilter(map.get('chat_filter'), DEFAULT_GAME_SETTINGS.chatFilter);
+    const inputDevice = normalizeInputDevice(map.get('input_device'), DEFAULT_GAME_SETTINGS.inputDevice);
     const gamepadDeadzone = getIniInt(map, 'gamepad_deadzone', DEFAULT_GAME_SETTINGS.gamepadDeadzone, 5, 46);
     const gamepadSensitivity = getIniInt(map, 'gamepad_sensitivity', DEFAULT_GAME_SETTINGS.gamepadSensitivity, 10, 101);
     const gamepadGlyphs = normalizeGamepadGlyphs(map.get('gamepad_glyphs'), DEFAULT_GAME_SETTINGS.gamepadGlyphs);
@@ -569,6 +593,7 @@
       healthChanges: map.has('health_changes') ? map.get('health_changes') !== 'off' : DEFAULT_GAME_SETTINGS.healthChanges,
       chatFilter,
       hideTutorialBanner,
+      inputDevice,
       gamepadDeadzone,
       gamepadSensitivity,
       gamepadGlyphs,
@@ -656,6 +681,10 @@
     }
     if (patch.hideTutorialBanner !== undefined) {
       map.set('hide_tutorial_banner', patch.hideTutorialBanner ? 'on' : 'off');
+    }
+    if (patch.inputDevice !== undefined) {
+      const idv = normalizeInputDevice(patch.inputDevice, '');
+      if (idv) map.set('input_device', idv);
     }
     if (patch.gamepadDeadzone !== undefined) {
       map.set('gamepad_deadzone', String(clampInt(patch.gamepadDeadzone, 15, 5, 45)));
@@ -805,6 +834,7 @@
     normalizeFpsLimit,
     normalizeDisplayMode,
     normalizeChatFilter,
+    normalizeInputDevice,
     normalizeGamepadGlyphs,
     normalizeResolution,
     normalizeWebResolution,

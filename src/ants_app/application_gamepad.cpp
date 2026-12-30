@@ -73,6 +73,7 @@ void Application::init_gamepad() {
             return;  // non-fatal under headless/dummy environments
         }
     }
+    refresh_input_devices();
     open_first_gamepad();
 }
 
@@ -85,55 +86,163 @@ void Application::shutdown_gamepad() {
     gamepad_.set_connected(false);
 }
 
+void Application::close_physical_gamepad() {
+    if (game_controller_ != nullptr) {
+        cancel_gamepad_holds();
+        SDL_GameControllerClose(game_controller_);
+        game_controller_ = nullptr;
+        gamepad_instance_id_ = -1;
+    }
+#ifdef __EMSCRIPTEN__
+    if (!virtual_gamepad_active_) {
+        gamepad_.set_connected(false);
+    }
+#else
+    gamepad_.set_connected(false);
+#endif
+    hud_.set_edge_scroll_disabled(edge_scroll_disabled());
+    hud_.set_minimap_pan_locked(controller_cursor_active() || replay_camera_locked());
+}
+
 void Application::open_first_gamepad() {
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::KeyboardMouse) return;
     if (game_controller_ != nullptr) return;
+    if ((SDL_WasInit(SDL_INIT_GAMECONTROLLER) & SDL_INIT_GAMECONTROLLER) == 0u) return;
     const int count = SDL_NumJoysticks();
     for (int i = 0; i < count; ++i) {
-        if (!SDL_IsGameController(i)) continue;
+        const bool is_gc = (SDL_IsGameController(i) == SDL_TRUE);
+        if (!is_gc) continue;
+        const char* idx_name = SDL_GameControllerNameForIndex(i);
+        const std::string pre_name = (idx_name != nullptr && idx_name[0] != '\0') ? std::string(idx_name) : std::string("Gamepad");
+        if (!input_device_accepts(menu_settings_.gamepad, is_gc, pre_name)) continue;
         SDL_GameController* opened = SDL_GameControllerOpen(i);
         if (opened == nullptr) continue;
+        const char* raw_name = SDL_GameControllerName(opened);
+        const std::string final_name = (raw_name != nullptr && raw_name[0] != '\0') ? std::string(raw_name) : pre_name;
+        if (!input_device_accepts(menu_settings_.gamepad, true, final_name)) {
+            SDL_GameControllerClose(opened);
+            continue;
+        }
         game_controller_ = opened;
         SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
         gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
-        const char* raw_name = SDL_GameControllerName(opened);
-        gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
+        const bool arm_rest_guard = (menu_settings_.gamepad.input_mode == InputDeviceMode::Auto);
+        gamepad_.set_connected(true, final_name, arm_rest_guard);
         gamepad_.set_picture_size(picture_.w, picture_.h);
         gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
         break;
     }
 }
 
+void Application::reconfigure_gamepad() {
+    gamepad_.set_settings(menu_settings_.gamepad);
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::KeyboardMouse) {
+        close_physical_gamepad();
+        return;
+    }
+    if (game_controller_ != nullptr) {
+        const char* raw_name = SDL_GameControllerName(game_controller_);
+        const std::string cur_name = (raw_name != nullptr && raw_name[0] != '\0') ? std::string(raw_name) : std::string("Gamepad");
+        if (!input_device_accepts(menu_settings_.gamepad, true, cur_name)) {
+            close_physical_gamepad();
+        }
+    }
+#ifdef __EMSCRIPTEN__
+    if (virtual_gamepad_active_) return;
+#endif
+    if (game_controller_ == nullptr) {
+        open_first_gamepad();
+    }
+}
+
+void Application::refresh_input_devices() {
+    input_device_choices_.clear();
+    input_device_choices_.push_back(InputDeviceChoice{InputDeviceMode::KeyboardMouse, {}, "Keyboard & Mouse"});
+    input_device_choices_.push_back(InputDeviceChoice{InputDeviceMode::Auto, {}, "Auto (Controller)"});
+
+    const auto has_device = [&](const std::string& name) {
+        return std::any_of(input_device_choices_.begin(), input_device_choices_.end(), [&](const InputDeviceChoice& c) {
+            return c.mode == InputDeviceMode::SpecificDevice && c.device_name == name;
+        });
+    };
+
+    if ((SDL_WasInit(SDL_INIT_GAMECONTROLLER) & SDL_INIT_GAMECONTROLLER) != 0u) {
+        const int count = SDL_NumJoysticks();
+        for (int i = 0; i < count; ++i) {
+            if (SDL_IsGameController(i) != SDL_TRUE) continue;
+            const char* raw = SDL_GameControllerNameForIndex(i);
+            if (raw == nullptr || raw[0] == '\0') continue;
+            const std::string name(raw);
+            if (has_device(name)) continue;
+            input_device_choices_.push_back(InputDeviceChoice{InputDeviceMode::SpecificDevice, name, name});
+        }
+    }
+
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::SpecificDevice &&
+        !menu_settings_.gamepad.preferred_device.empty() &&
+        !has_device(menu_settings_.gamepad.preferred_device)) {
+        const std::string& saved = menu_settings_.gamepad.preferred_device;
+        input_device_choices_.push_back(InputDeviceChoice{InputDeviceMode::SpecificDevice, saved, saved + " (Disconnected)"});
+    }
+}
+
+int Application::current_input_device_index() const noexcept {
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::KeyboardMouse) return 0;
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::Auto) return 1;
+    for (size_t i = 0; i < input_device_choices_.size(); ++i) {
+        if (input_device_choices_[i].mode == InputDeviceMode::SpecificDevice &&
+            input_device_choices_[i].device_name == menu_settings_.gamepad.preferred_device) {
+            return static_cast<int>(i);
+        }
+    }
+    return 0;
+}
+
+void Application::apply_input_device_setting(InputDeviceMode mode, const std::string& preferred, bool save) {
+    menu_settings_.gamepad.input_mode = mode;
+    menu_settings_.gamepad.preferred_device = (mode == InputDeviceMode::SpecificDevice) ? preferred : std::string{};
+    if (save) {
+        menu_settings_.write(config_store_, game_menu::kInputDevice);
+    }
+    reconfigure_gamepad();
+    refresh_input_devices();
+}
+
+const std::string& Application::input_device_spec() {
+    input_device_export_buf_ = format_input_device(menu_settings_.gamepad.input_mode, menu_settings_.gamepad.preferred_device);
+    return input_device_export_buf_;
+}
+
+bool Application::set_input_device_spec(const std::string& spec, bool save) {
+    InputDeviceMode mode = InputDeviceMode::KeyboardMouse;
+    std::string device;
+    if (!parse_input_device(spec, mode, device)) return false;
+    apply_input_device_setting(mode, device, save);
+    return true;
+}
+
 void Application::handle_gamepad_device_event(const SDL_Event& event) {
     if (event.type == SDL_CONTROLLERDEVICEADDED) {
+        refresh_input_devices();
+        if (menu_settings_.gamepad.input_mode == InputDeviceMode::KeyboardMouse) return;
 #ifdef __EMSCRIPTEN__
         if (virtual_gamepad_active_) return;  // Rescan on return to physical input.
 #endif
-        if (game_controller_ == nullptr && SDL_IsGameController(event.cdevice.which)) {
-            SDL_GameController* opened = SDL_GameControllerOpen(event.cdevice.which);
-            if (opened != nullptr) {
-                game_controller_ = opened;
-                SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
-                gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
-                const char* raw_name = SDL_GameControllerName(opened);
-                gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
-                gamepad_.set_picture_size(picture_.w, picture_.h);
-                gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
-            }
+        if (game_controller_ == nullptr) {
+            open_first_gamepad();
         }
         return;
     }
     if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
         if (game_controller_ != nullptr && event.cdevice.which == gamepad_instance_id_) {
-            cancel_gamepad_holds();
-            SDL_GameControllerClose(game_controller_);
-            game_controller_ = nullptr;
-            gamepad_instance_id_ = -1;
+            close_physical_gamepad();
 #ifdef __EMSCRIPTEN__
-            if (virtual_gamepad_active_) return;
-#endif
-            gamepad_.set_connected(false);
+            if (!virtual_gamepad_active_) open_first_gamepad();
+#else
             open_first_gamepad();
+#endif
         }
+        refresh_input_devices();
     }
 }
 
@@ -187,6 +296,7 @@ void Application::update_gamepad(float dt) {
         return;
     }
 #endif
+    if (menu_settings_.gamepad.input_mode == InputDeviceMode::KeyboardMouse) return;
     if (!window_focused_ || game_controller_ == nullptr) return;
     update_picture();
     gamepad_.set_picture_size(picture_.w, picture_.h);

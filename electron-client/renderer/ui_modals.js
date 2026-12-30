@@ -52,6 +52,24 @@
     return 'auto';
   }
 
+  function normalizeInputDevice(raw) {
+    if (root.AntsSettingsIni && typeof root.AntsSettingsIni.normalizeInputDevice === 'function') {
+      return root.AntsSettingsIni.normalizeInputDevice(raw, 'kbm');
+    }
+    if (root.AntsGamepadUI && typeof root.AntsGamepadUI.normalizeInputDevice === 'function') {
+      return root.AntsGamepadUI.normalizeInputDevice(raw);
+    }
+    if (typeof raw !== 'string') return 'kbm';
+    const trimmed = raw.trim();
+    const lower = trimmed.toLowerCase();
+    if (lower === 'auto' || lower === '1') return 'auto';
+    if (lower.startsWith('device:')) {
+      const name = trimmed.slice(7).trim();
+      if (name && name.length <= 128 && /^[\x20-\x7e]+$/.test(name)) return `device:${name}`;
+    }
+    return 'kbm';
+  }
+
   function normalizeCloseAction(raw) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase();
     return val === 'tray' || val === 'quit' ? val : 'ask';
@@ -245,6 +263,7 @@
     let graphicsQualityTouched = false;
     let loginItemSupported = true;
     let savedThemeBeforeOpen = null;
+    let savedGamepadBeforeOpen = null;
     let resetConfirmOpen = false;
     let resetConfirmBusy = false;
     let hostPromptSlot = null;
@@ -461,6 +480,47 @@
       });
     }
 
+    function syncInputDeviceSelect(rawVal, detail) {
+      const chosen = normalizeInputDevice(rawVal);
+      const sel = $('setInputDevice');
+      if (sel) {
+        const devices =
+          (detail && Array.isArray(detail.availableDevices) && detail.availableDevices) ||
+          (root.AntsGamepadUI && typeof root.AntsGamepadUI.listConnectedGamepads === 'function'
+            ? root.AntsGamepadUI.listConnectedGamepads()
+            : []);
+        clearNode(sel);
+        const addOpt = (value, label) => {
+          const opt = el('option', '', label);
+          opt.value = value;
+          sel.appendChild(opt);
+        };
+        addOpt('kbm', 'Keyboard & Mouse Only (Default)');
+        addOpt('auto', 'Auto (Standard Controller)');
+        const seen = new Set(['kbm', 'auto']);
+        for (const devName of devices) {
+          const clean = String(devName || '').trim();
+          if (!clean) continue;
+          const val = `device:${clean}`;
+          if (seen.has(val)) continue;
+          seen.add(val);
+          addOpt(val, clean);
+        }
+        if (chosen.startsWith('device:') && !seen.has(chosen)) {
+          addOpt(chosen, `${chosen.slice(7)} (Disconnected)`);
+        }
+        sel.value = chosen;
+      }
+      if (root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
+        root.AntsGamepadUI.setSettings({
+          inputDevice: chosen,
+          deadzone: gameSettingsDraft.gamepadDeadzone !== undefined ? gameSettingsDraft.gamepadDeadzone : 15,
+          sensitivity: gameSettingsDraft.gamepadSensitivity !== undefined ? gameSettingsDraft.gamepadSensitivity : 50,
+          glyphs: normalizeGamepadGlyphs(gameSettingsDraft.gamepadGlyphs),
+        });
+      }
+    }
+
     function syncGamepadGlyphsVisual(rawVal) {
       const glyphs = normalizeGamepadGlyphs(rawVal);
       const group = $('setGamepadGlyphsGroup');
@@ -473,6 +533,7 @@
       }
       if (root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
         root.AntsGamepadUI.setSettings({
+          inputDevice: normalizeInputDevice(gameSettingsDraft.inputDevice),
           deadzone: gameSettingsDraft.gamepadDeadzone !== undefined ? gameSettingsDraft.gamepadDeadzone : 15,
           sensitivity: gameSettingsDraft.gamepadSensitivity !== undefined ? gameSettingsDraft.gamepadSensitivity : 50,
           glyphs,
@@ -484,13 +545,22 @@
       const badge = $('gamepadStatusBadge');
       if (!badge) return;
       const st = detail || (root.AntsGamepadUI && typeof root.AntsGamepadUI.getStatus === 'function' ? root.AntsGamepadUI.getStatus() : null);
+      const mode = normalizeInputDevice(gameSettingsDraft.inputDevice !== undefined ? gameSettingsDraft.inputDevice : (st && st.inputDevice));
+      if (mode === 'kbm') {
+        badge.textContent = 'Keyboard & Mouse only';
+        badge.classList.remove('is-connected');
+        return;
+      }
       if (st && st.connected) {
         const fam = st.prompts && st.prompts.family ? st.prompts.family : 'Xbox';
         const name = st.controllerName ? String(st.controllerName) : 'Controller';
         badge.textContent = `${name} (${fam})`;
         badge.classList.add('is-connected');
+      } else if (mode.startsWith('device:')) {
+        badge.textContent = `Waiting for ${mode.slice(7)}`;
+        badge.classList.remove('is-connected');
       } else {
-        badge.textContent = 'No controller detected';
+        badge.textContent = 'No standard controller detected';
         badge.classList.remove('is-connected');
       }
     }
@@ -814,6 +884,7 @@
       if (hotkeysCtrl) {
         hotkeysCtrl.render();
       }
+      const inputDev = normalizeInputDevice(g.inputDevice);
       const gpDz = Number.isFinite(Number(g.gamepadDeadzone)) ? Math.max(5, Math.min(45, Math.round(Number(g.gamepadDeadzone)))) : 15;
       const gpSens = Number.isFinite(Number(g.gamepadSensitivity)) ? Math.max(10, Math.min(100, Math.round(Number(g.gamepadSensitivity)))) : 50;
       const gpGlyphs = normalizeGamepadGlyphs(g.gamepadGlyphs);
@@ -821,6 +892,7 @@
       if ($('valGamepadDeadzone')) $('valGamepadDeadzone').textContent = `${gpDz}%`;
       if ($('sliderGamepadSensitivity')) $('sliderGamepadSensitivity').value = String(gpSens);
       if ($('valGamepadSensitivity')) $('valGamepadSensitivity').textContent = String(gpSens);
+      syncInputDeviceSelect(inputDev);
       syncGamepadGlyphsVisual(gpGlyphs);
       syncGamepadStatusBadge();
 
@@ -987,6 +1059,7 @@
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
       }
       gameSettingsDraft.chatFilter = normalizeChatFilter(gameSettingsDraft.chatFilter);
+      gameSettingsDraft.inputDevice = normalizeInputDevice(gameSettingsDraft.inputDevice);
       gameSettingsDraft.gamepadDeadzone = Number.isFinite(Number(gameSettingsDraft.gamepadDeadzone))
         ? Math.max(5, Math.min(45, Math.round(Number(gameSettingsDraft.gamepadDeadzone))))
         : 15;
@@ -994,12 +1067,14 @@
         ? Math.max(10, Math.min(100, Math.round(Number(gameSettingsDraft.gamepadSensitivity))))
         : 50;
       gameSettingsDraft.gamepadGlyphs = normalizeGamepadGlyphs(gameSettingsDraft.gamepadGlyphs);
+      savedGamepadBeforeOpen = {
+        inputDevice: gameSettingsDraft.inputDevice,
+        deadzone: gameSettingsDraft.gamepadDeadzone,
+        sensitivity: gameSettingsDraft.gamepadSensitivity,
+        glyphs: gameSettingsDraft.gamepadGlyphs,
+      };
       if (root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
-        root.AntsGamepadUI.setSettings({
-          deadzone: gameSettingsDraft.gamepadDeadzone,
-          sensitivity: gameSettingsDraft.gamepadSensitivity,
-          glyphs: gameSettingsDraft.gamepadGlyphs,
-        });
+        root.AntsGamepadUI.setSettings(savedGamepadBeforeOpen);
       }
       // Keep display mode & resolution aligned with settings.ini.
       const loadedMode = String(gameSettingsDraft.displayMode || (gameSettingsDraft.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
@@ -1129,6 +1204,12 @@
         hotkeys: resetGame.hotkeys ? { ...resetGame.hotkeys } : undefined,
       };
       savedThemeBeforeOpen = settingsDraft.theme;
+      savedGamepadBeforeOpen = {
+        inputDevice: normalizeInputDevice(gameSettingsDraft.inputDevice),
+        deadzone: Number.isFinite(Number(gameSettingsDraft.gamepadDeadzone)) ? Math.round(Number(gameSettingsDraft.gamepadDeadzone)) : 15,
+        sensitivity: Number.isFinite(Number(gameSettingsDraft.gamepadSensitivity)) ? Math.round(Number(gameSettingsDraft.gamepadSensitivity)) : 50,
+        glyphs: normalizeGamepadGlyphs(gameSettingsDraft.gamepadGlyphs),
+      };
       previewTheme(settingsDraft.theme);
       if (hotkeysCtrl) hotkeysCtrl.setStatus('All hotkeys reset to defaults.', 'ok');
       populateSettingsForm();
@@ -1149,7 +1230,11 @@
       if (!keepTheme && savedThemeBeforeOpen) {
         previewTheme(savedThemeBeforeOpen);
       }
+      if (!keepTheme && savedGamepadBeforeOpen && root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
+        root.AntsGamepadUI.setSettings(savedGamepadBeforeOpen);
+      }
       savedThemeBeforeOpen = null;
+      savedGamepadBeforeOpen = null;
       settingsOpen = false;
       $('settingsOverlay').classList.add('hidden');
       if ($('btnOpenSettings')) $('btnOpenSettings').classList.remove('active');
@@ -1202,6 +1287,9 @@
         autoPlayPotg: gameSettingsDraft.autoPlayPotg !== false,
         attackAlerts: gameSettingsDraft.attackAlerts !== false,
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
+        inputDevice: $('setInputDevice')
+          ? normalizeInputDevice($('setInputDevice').value)
+          : normalizeInputDevice(gameSettingsDraft.inputDevice),
         gamepadDeadzone: $('sliderGamepadDeadzone')
           ? Math.max(5, Math.min(45, Math.round(Number($('sliderGamepadDeadzone').value) || 15)))
           : (gameSettingsDraft.gamepadDeadzone !== undefined ? gameSettingsDraft.gamepadDeadzone : 15),
@@ -1785,6 +1873,15 @@
           });
         });
       }
+      const inputDevEl = $('setInputDevice');
+      if (inputDevEl) {
+        inputDevEl.addEventListener('change', (ev) => {
+          const raw = ev && ev.target ? ev.target.value : inputDevEl.value;
+          gameSettingsDraft.inputDevice = normalizeInputDevice(raw);
+          syncInputDeviceSelect(gameSettingsDraft.inputDevice);
+          syncGamepadStatusBadge();
+        });
+      }
       const gpDzEl = $('sliderGamepadDeadzone');
       if (gpDzEl) {
         gpDzEl.addEventListener('input', (ev) => {
@@ -1812,7 +1909,20 @@
       }
       if (typeof root.addEventListener === 'function') {
         root.addEventListener('ants-gamepad-status', (ev) => {
-          syncGamepadStatusBadge(ev && ev.detail ? ev.detail : null);
+          const detail = ev && ev.detail ? ev.detail : null;
+          if (settingsOpen && detail && Array.isArray(detail.availableDevices)) {
+            const sel = $('setInputDevice');
+            if (sel) {
+              const curVal = normalizeInputDevice(gameSettingsDraft.inputDevice);
+              const existingVals = Array.from(sel.options || []).map((o) => o.value).join('\n');
+              const expectedVals = ['kbm', 'auto', ...detail.availableDevices.map((d) => `device:${d}`)];
+              if (curVal.startsWith('device:') && !expectedVals.includes(curVal)) expectedVals.push(curVal);
+              if (existingVals !== expectedVals.join('\n')) {
+                syncInputDeviceSelect(curVal, detail);
+              }
+            }
+          }
+          syncGamepadStatusBadge(detail);
         });
       }
       const toggleTutorialBanner = $('toggleShowTutorialBanner');

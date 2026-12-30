@@ -30,6 +30,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'notifyJoinSound',
   'notifyLeaveSound',
   'notifyLobbyChatSound',
+  'inputDevice',
   'gamepadDeadzone',
   'gamepadSensitivity',
   'gamepadGlyphs',
@@ -173,6 +174,21 @@ function sanitizeSettingsPatch(patch) {
       const n = Number(patch[key]);
       if (Number.isFinite(n)) {
         out.uiAudioVolume = Math.max(0, Math.min(100, Math.round(n)));
+      }
+      continue;
+    }
+    if (key === 'inputDevice') {
+      if (typeof patch[key] === 'string') {
+        const trimmed = patch[key].trim();
+        const lower = trimmed.toLowerCase();
+        if (lower === 'kbm' || lower === 'auto') {
+          out.inputDevice = lower;
+        } else if (lower.startsWith('device:')) {
+          const name = trimmed.slice(7).trim();
+          if (name && name.length <= 128 && /^[\x20-\x7e]+$/.test(name)) {
+            out.inputDevice = `device:${name}`;
+          }
+        }
       }
       continue;
     }

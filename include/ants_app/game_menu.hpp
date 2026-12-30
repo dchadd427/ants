@@ -56,6 +56,7 @@ enum RowId : int {
     kAttackAlerts = 44,     // Automatic minimap under-attack pulses and off-screen alert audio cues (default On), both desktop and web, remembered under `attack_alerts`
     kScreenshotFolder = 46,
     kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
+    kInputDevice = 47,      // Active physical input device mode ("kbm" default, "auto", or "device:<name>"), both desktop and web, remembered under `input_device`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)

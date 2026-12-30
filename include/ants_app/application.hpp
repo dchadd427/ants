@@ -585,6 +585,8 @@ public:
     GamepadModel& gamepad_model() noexcept { return gamepad_; }
     const GamepadModel& gamepad_model() const noexcept { return gamepad_; }
     void feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float dt);
+    const std::string& input_device_spec();
+    bool set_input_device_spec(const std::string& spec, bool save = true);
 
     /// Alt+Enter (native builds): the window leaves fullscreen or enters it (SDL's desktop fullscreen, the same as --fullscreen); true when it is fullscreen afterwards. The web
     /// build has the page's own button and never does; a macOS fullscreen Space (the green button) is left with the operating system's own controls.
@@ -900,9 +902,14 @@ private:
     bool touch_late_press_still_fits(const TouchAction& action) const;
     void touch_feedback();                                   // the hold's feedback (a buzz where the browser has one)
     void render_touch_feedback();                            // the ring around a finger that may become a hold and the pulse after one (touch_feedback.hpp), over the match and under the pointer
-    void init_gamepad();                                     // initializes SDL_INIT_GAMECONTROLLER (non-fatal) and opens first controller
+    void init_gamepad();                                     // initializes SDL_INIT_GAMECONTROLLER (non-fatal) and applies current input_device mode
     void shutdown_gamepad();                                 // closes open SDL_GameController cleanly
-    void open_first_gamepad();                               // opens the first available SDL_GameController
+    void close_physical_gamepad();                           // closes open physical SDL_GameController without touching mobile virtual pad
+    void open_first_gamepad();                               // opens the first available physical SDL_GameController allowed by input_device
+    void reconfigure_gamepad();                              // re-evaluates physical controller state after input_device setting changes
+    void refresh_input_devices();                            // refreshes dropdown choices for Settings -> Controls -> Input device
+    int current_input_device_index() const noexcept;
+    void apply_input_device_setting(InputDeviceMode mode, const std::string& preferred, bool save);
     void handle_gamepad_device_event(const SDL_Event& event);
     void cancel_gamepad_holds();
     void update_gamepad(float dt);
@@ -1156,11 +1163,18 @@ private:
     std::deque<TouchAction> touch_queue_;                  // what the model said and the event loop has not done yet (always the actions of one finger event, and what a cancel adds)
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
+    struct InputDeviceChoice {
+        InputDeviceMode mode{InputDeviceMode::KeyboardMouse};
+        std::string device_name{};
+        std::string label{};
+    };
     GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
     bool virtual_gamepad_active_{false};
     bool controller_cursor_active() const noexcept { return virtual_gamepad_active_ || gamepad_.active(); }
     SDL_GameController* game_controller_{nullptr};
     SDL_JoystickID gamepad_instance_id_{-1};
+    std::vector<InputDeviceChoice> input_device_choices_;
+    std::string input_device_export_buf_;
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test
     int32_t mouse_screen_x_{320};
     int32_t mouse_screen_y_{240};
