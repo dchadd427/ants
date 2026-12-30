@@ -491,24 +491,46 @@ function pinClientCoords(ev, clientX, clientY) {
     return ev;
 }
 
-function handToGame(type, pixel, buttons) {
+function makeMousePointerEvent(type, init, clientX, clientY) {
+    var PEv = (typeof window !== 'undefined' && window && typeof window.PointerEvent === 'function') ? window.PointerEvent : (typeof PointerEvent === 'function' ? PointerEvent : null);
+    if (!PEv) return null;
+    var mx = typeof init.movementX === 'number' ? init.movementX : 0, my = typeof init.movementY === 'number' ? init.movementY : 0;
+    var ev = new PEv(type, {
+        bubbles: !!init.bubbles, cancelable: !!init.cancelable, view: window, detail: init.detail || 0,
+        clientX: clientX, clientY: clientY, movementX: mx, movementY: my,
+        button: typeof init.button === 'number' ? init.button : -1, buttons: init.buttons || 0,
+        pointerId: 1, pointerType: 'mouse', isPrimary: true,
+        ctrlKey: !!init.ctrlKey, shiftKey: !!init.shiftKey, altKey: !!init.altKey, metaKey: !!init.metaKey
+    });
+    pinClientCoords(ev, clientX, clientY);
+    if (ev.movementX !== mx || ev.movementY !== my) {
+        try {
+            Object.defineProperty(ev, 'movementX', { value: mx, enumerable: true, configurable: true });
+            Object.defineProperty(ev, 'movementY', { value: my, enumerable: true, configurable: true });
+        } catch (err) {}
+    }
+    return ev;
+}
+
+function handToGame(type, pixel, buttons, moveDx, moveDy) {
     if (!isReadyToPlay || !canvas) return;
     var rect = getCanvasRect();
     if (!rect) return;
     var at = ANTS_PAGE.clientFor(rect.left, rect.top, pixel);
-    var send = function (kind) {
+    var send = function (kind, dx, dy) {
+        var isMove = kind === 'mousemove';
+        var ptrKind = isMove ? 'pointermove' : (kind === 'mouseleave' ? 'pointerleave' : '');
+        var pev = ptrKind ? makeMousePointerEvent(ptrKind, { bubbles: isMove, cancelable: false, movementX: dx || 0, movementY: dy || 0, button: -1, buttons: buttons || 0 }, at.clientX, at.clientY) : null;
+        if (pev) canvas.dispatchEvent(pev);
         canvas.dispatchEvent(pinClientCoords(
-            new MouseEvent(kind, { bubbles: kind === 'mousemove', cancelable: false, view: window, clientX: at.clientX, clientY: at.clientY, buttons: buttons || 0 }),
+            new MouseEvent(kind, { bubbles: isMove, cancelable: false, view: window, clientX: at.clientX, clientY: at.clientY, buttons: buttons || 0 }),
             at.clientX, at.clientY
         ));
     };
     handingOver = true;
     try {
-        if (type === 'mousemove' && !focusPrimed) {
-            focusPrimed = true;
-            send('mouseleave');
-        }
-        send(type);
+        if (type === 'mousemove' && !focusPrimed) { focusPrimed = true; send('mouseleave', 0, 0); }
+        send(type, moveDx, moveDy);
     } finally {
         handingOver = false;
     }
@@ -541,13 +563,20 @@ window.addEventListener('pointermove', function (e) {
 }, true);
 
 if (canvas) {
+    canvas.addEventListener('pointermove', function (e) { if (e.isTrusted && e.pointerType !== 'touch') edgeForwarded = false; }, true);
     canvas.addEventListener('mousemove', function (e) { if (e.isTrusted) edgeForwarded = false; }, true);
+}
+
+function suppressFullscreenCanvasPointerLeave(e) {
+    if (handingOver || e.pointerType === 'touch' || e.target !== canvas || !isFullscreen()) return;
+    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) e.stopPropagation();
 }
 
 window.addEventListener('mouseleave', function (e) {
     if (handingOver || e.target !== canvas || !isFullscreen()) return;
     if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) e.stopPropagation();
 }, true);
+window.addEventListener('pointerleave', suppressFullscreenCanvasPointerLeave, true);
 
 if (stageElement) {
     stageElement.addEventListener('mouseleave', function () {
@@ -584,6 +613,8 @@ function primeFocusOverTheGame(e) {
     focusPrimed = true;
     handingOver = true;
     try {
+        var pev = makeMousePointerEvent('pointerleave', { bubbles: false, cancelable: false, button: -1, buttons: 0 }, e.clientX, e.clientY);
+        if (pev) canvas.dispatchEvent(pev);
         canvas.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, cancelable: false, view: window, clientX: e.clientX, clientY: e.clientY }));
     } finally {
         handingOver = false;
@@ -626,6 +657,15 @@ window.addEventListener('mouseleave', function (e) {
         e.stopPropagation();
     }
 }, true);
+
+function suppressMarginCanvasPointerLeave(e) {
+    if (handingOver || e.pointerType === 'touch' || e.target !== canvas || !e.relatedTarget || isLocked() || isFullscreen()) return;
+    var rect = getCanvasRect();
+    if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {
+        e.stopPropagation();
+    }
+}
+window.addEventListener('pointerleave', suppressMarginCanvasPointerLeave, true);
 
 document.documentElement.addEventListener('mouseleave', function () {
     marginLast = null;
@@ -695,19 +735,21 @@ function lockKeys(on) {
     } catch (e) {}
 }
 
+function lockedCursorAt() {
+    if (!isLocked() || !lockCursor) return null;
+    var r = getCanvasRect();
+    if (!r) return null;
+    return { x: r.left + lockCursor.x, y: r.top + lockCursor.y, edge: lockCursor.x < 1 || lockCursor.y < 1 || lockCursor.x >= r.width - 1 || lockCursor.y >= r.height - 1 };
+}
+
 var barLock = window.AntsReplay ? window.AntsReplay.barPointer({
     doc: document, win: window, stage: stageElement, canvas: canvas,
     PointerEvent: window.PointerEvent, MouseEvent: window.MouseEvent,
     replayMode: function () { return ANTS_REPLAY_MODE; },
     handing: function () { return handingOver; },
     leave: function () { handToGame('mouseleave', edgeLast, 0); },
-    cursorAt: function () {
-        if (!isLocked() || !lockCursor) return null;
-        var r = getCanvasRect();
-        if (!r) return null;
-        return { x: r.left + lockCursor.x, y: r.top + lockCursor.y, edge: lockCursor.x < 1 || lockCursor.y < 1 || lockCursor.x >= r.width - 1 || lockCursor.y >= r.height - 1 };
-    }
-}) : { mode: function () { return false; }, move: function () { return false; }, reset: function () {}, hideMark: function () {} };
+    cursorAt: lockedCursorAt
+}) : { mode: function () { return false; }, under: function () { return null; }, move: function () { return false; }, reset: function () {}, hideMark: function () {} };
 
 function startLockedCursor() {
     var rect = getCanvasRect();
@@ -736,12 +778,21 @@ function keepLockedCursor() {
 // - On document capture: stopImmediatePropagation() so in browsers where non-bubbling document events
 //   bypass window capture (e.g. Firefox / Safari), Emscripten/SDL2's later document listener never sees
 //   pointer lock and stays in absolute clientX/clientY mode driven by lockCursor.
+var sawLockedPointerMove = false, sawLockedPointerDownButton = -1, sawLockedPointerUpButton = -1;
+var swallowLockedCountdownMouseDown = false, barOwnsLockedPress = false;
+
+function resetLockedPointerState() {
+    sawLockedPointerMove = false; sawLockedPointerDownButton = -1; sawLockedPointerUpButton = -1;
+    swallowLockedCountdownMouseDown = false; barOwnsLockedPress = false;
+}
+
 var lastLockChangeEvent = null;
 function onPointerLockChange(e) {
     if (e.currentTarget === document && e.stopImmediatePropagation) e.stopImmediatePropagation();
     e.stopPropagation();
     if (e === lastLockChangeEvent) return;
     lastLockChangeEvent = e;
+    resetLockedPointerState();
     if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
     if (isLocked()) {
         if (isOverlayModalOpen()) { releaseLock(); return; }
@@ -785,45 +836,64 @@ function lockedEventCoords() {
     return ANTS_PAGE.clientFor(rect.left, rect.top, { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) });
 }
 
+function stopLockedEvent(e) {
+    if (e.currentTarget === document && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    e.stopPropagation();
+}
+
+function isLockedCursorOverReplayBar() {
+    if (!ANTS_REPLAY_MODE) return false;
+    if (barLock.mode()) return true;
+    var at = typeof barLock.under === 'function' ? lockedCursorAt() : null;
+    return !!(at && !at.edge && barLock.under(at.x, at.y));
+}
+
 function forwardLockedMouseEvent(e) {
-    if (handingOver || !e.isTrusted || !isLocked() || !isReadyToPlay || !canvas) return;
-    if (ANTS_REPLAY_MODE && barLock.mode()) return;
+    var isPtr = e.type === 'pointerdown' || e.type === 'pointerup';
+    if ((isPtr && e.pointerType === 'touch') || handingOver || !e.isTrusted || !isLocked() || !isReadyToPlay || !canvas) return;
+    if (e.type === 'pointerdown') {
+        if (ANTS_REPLAY_MODE && isLockedCursorOverReplayBar()) { barOwnsLockedPress = true; stopLockedEvent(e); return; }
+        barOwnsLockedPress = false;
+    } else if (e.type === 'pointerup') {
+        if (ANTS_REPLAY_MODE && barOwnsLockedPress) { barOwnsLockedPress = false; stopLockedEvent(e); return; }
+    } else if (ANTS_REPLAY_MODE && (e.defaultPrevented || (e.type !== 'mouseup' && barLock.mode()))) {
+        return;
+    }
+    if (e.type === 'mousedown' && swallowLockedCountdownMouseDown) {
+        swallowLockedCountdownMouseDown = false; stopLockedEvent(e); e.preventDefault(); return;
+    }
     var at = lockedEventCoords();
     if (!at) return;
-    if (e.type === 'mousedown' && e.button === 0 && isInCountdown() && !isFullscreen()) {
+    if ((e.type === 'pointerdown' || e.type === 'mousedown') && e.button === 0 && isInCountdown() && !isFullscreen()) {
         var cbtn = document.getElementById('countdown-fs');
         if (cbtn && !cbtn.hidden && typeof cbtn.getBoundingClientRect === 'function') {
             var cr = cbtn.getBoundingClientRect();
-            if (cr && cr.width > 0 && cr.height > 0 &&
-                at.clientX >= cr.left && at.clientX <= cr.right &&
-                at.clientY >= cr.top && at.clientY <= cr.bottom) {
-                e.stopPropagation();
-                e.preventDefault();
-                enterFullscreen();
-                return;
+            if (cr && cr.width > 0 && cr.height > 0 && at.clientX >= cr.left && at.clientX <= cr.right && at.clientY >= cr.top && at.clientY <= cr.bottom) {
+                if (e.type === 'pointerdown') swallowLockedCountdownMouseDown = true;
+                stopLockedEvent(e); e.preventDefault(); enterFullscreen(); return;
             }
         }
     }
-    e.stopPropagation();
-    if (e.type === 'mousedown' || e.type === 'auxclick') {
-        if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
-    }
+    stopLockedEvent(e);
+    if ((e.type === 'mousedown' || e.type === 'auxclick') && (e.button === 1 || e.button === 3 || e.button === 4)) e.preventDefault();
+    if (e.type === 'mousedown' && sawLockedPointerDownButton === e.button) { sawLockedPointerDownButton = -1; return; }
+    if (e.type === 'mouseup' && sawLockedPointerUpButton === e.button) { sawLockedPointerUpButton = -1; return; }
+    if (e.type === 'pointerdown') sawLockedPointerDownButton = e.button;
+    else if (e.type === 'pointerup') sawLockedPointerUpButton = e.button;
+    var isDown = e.type === 'pointerdown' || e.type === 'mousedown', isUp = e.type === 'pointerup' || e.type === 'mouseup';
+    var ptrType = isDown ? 'pointerdown' : (isUp ? 'pointerup' : ''), mouseType = isDown ? 'mousedown' : (isUp ? 'mouseup' : e.type);
+    var releaseMask = isUp ? (e.button === 0 ? 1 : (e.button === 1 ? 4 : (e.button === 2 ? 2 : (e.button === 3 ? 8 : (e.button === 4 ? 16 : 0))))) : 0;
+    var btns = (e.buttons || 0) & ~releaseMask;
+    var evInit = {
+        bubbles: true, cancelable: e.cancelable, view: window, detail: e.detail || 0,
+        clientX: at.clientX, clientY: at.clientY, button: e.button, buttons: btns,
+        ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey
+    };
     handingOver = true;
     try {
-        canvas.dispatchEvent(pinClientCoords(new MouseEvent(e.type, {
-            bubbles: true,
-            cancelable: e.cancelable,
-            view: window,
-            detail: e.detail || 0,
-            clientX: at.clientX,
-            clientY: at.clientY,
-            button: e.button,
-            buttons: e.buttons || 0,
-            ctrlKey: e.ctrlKey,
-            shiftKey: e.shiftKey,
-            altKey: e.altKey,
-            metaKey: e.metaKey
-        }), at.clientX, at.clientY));
+        var pev = ptrType ? makeMousePointerEvent(ptrType, evInit, at.clientX, at.clientY) : null;
+        if (pev) canvas.dispatchEvent(pev);
+        canvas.dispatchEvent(pinClientCoords(new MouseEvent(mouseType, evInit), at.clientX, at.clientY));
     } finally {
         handingOver = false;
     }
@@ -840,19 +910,9 @@ function forwardLockedWheelEvent(e) {
     try {
         if (typeof WheelEvent === 'function') {
             canvas.dispatchEvent(pinClientCoords(new WheelEvent('wheel', {
-                bubbles: true,
-                cancelable: true,
-                view: window,
-                clientX: at.clientX,
-                clientY: at.clientY,
-                deltaX: e.deltaX,
-                deltaY: e.deltaY,
-                deltaZ: e.deltaZ,
-                deltaMode: e.deltaMode,
-                ctrlKey: e.ctrlKey,
-                shiftKey: e.shiftKey,
-                altKey: e.altKey,
-                metaKey: e.metaKey
+                bubbles: true, cancelable: true, view: window, clientX: at.clientX, clientY: at.clientY,
+                deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode,
+                ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey
             }), at.clientX, at.clientY));
         }
     } finally {
@@ -860,27 +920,73 @@ function forwardLockedWheelEvent(e) {
     }
 }
 
-window.addEventListener('mousemove', function (e) {
-    if (handingOver || !e.isTrusted) return;
-    var rect = getCanvasRect();
-    if (!rect) return;
-    if (!isLocked()) { if (lockStartAt) lockStartAt = { x: e.clientX - rect.left, y: e.clientY - rect.top }; return; }
-    e.stopPropagation();
+function moveLockedCursorFromEvent(e, rect) {
     if (!lockCursor) startLockedCursor();
     var dx = typeof e.movementX === 'number' ? e.movementX : (typeof e.mozMovementX === 'number' ? e.mozMovementX : (typeof e.webkitMovementX === 'number' ? e.webkitMovementX : 0));
     var dy = typeof e.movementY === 'number' ? e.movementY : (typeof e.mozMovementY === 'number' ? e.mozMovementY : (typeof e.webkitMovementY === 'number' ? e.webkitMovementY : 0));
     lockCursor = ANTS_PAGE.moveLocked(lockCursor, dx, dy, rect.width, rect.height);
     if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);
     if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;
-    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, e.buttons);
-}, true);
+    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, e.buttons, dx, dy);
+}
 
-['mousedown', 'mouseup', 'auxclick'].forEach(function (name) {
+function onLockedPointerMove(e) {
+    if (handingOver || !e.isTrusted || e.pointerType === 'touch') return;
+    var rect = getCanvasRect();
+    if (!rect) return;
+    if (!isLocked()) { if (lockStartAt) lockStartAt = { x: e.clientX - rect.left, y: e.clientY - rect.top }; return; }
+    sawLockedPointerMove = true;
+    stopLockedEvent(e);
+    moveLockedCursorFromEvent(e, rect);
+}
+
+function onLockedMouseMove(e) {
+    if (handingOver || !e.isTrusted) return;
+    var rect = getCanvasRect();
+    if (!rect) return;
+    if (!isLocked()) { if (lockStartAt) lockStartAt = { x: e.clientX - rect.left, y: e.clientY - rect.top }; return; }
+    stopLockedEvent(e);
+    if (sawLockedPointerMove) return;
+    moveLockedCursorFromEvent(e, rect);
+}
+
+function stopLockedPointerFocusEvent(e) {
+    if (handingOver || !e.isTrusted || e.pointerType === 'touch' || !isLocked()) return;
+    stopLockedEvent(e);
+}
+
+window.addEventListener('pointermove', onLockedPointerMove, true);
+document.addEventListener('pointermove', onLockedPointerMove, true);
+window.addEventListener('mousemove', onLockedMouseMove, true);
+document.addEventListener('mousemove', onLockedMouseMove, true);
+
+['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'auxclick'].forEach(function (name) {
     window.addEventListener(name, forwardLockedMouseEvent, true);
+    document.addEventListener(name, forwardLockedMouseEvent, true);
+});
+['pointerleave', 'pointercancel', 'pointerenter', 'mouseleave', 'mouseenter'].forEach(function (name) {
+    window.addEventListener(name, stopLockedPointerFocusEvent, true);
+    document.addEventListener(name, stopLockedPointerFocusEvent, true);
 });
 window.addEventListener('wheel', forwardLockedWheelEvent, { capture: true, passive: false });
 
+function canRetakeCanvasLock() {
+    if (!(lockHeldOnce && !lockRefused)) return false;
+    var request = canvas && (canvas.requestPointerLock || canvas.webkitRequestPointerLock || canvas.mozRequestPointerLock);
+    if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger || isOverlayModalOpen()) return false;
+    if (typeof window !== 'undefined' && window && typeof window.antsReplayCameraLocked === 'function' && window.antsReplayCameraLocked()) return false;
+    var inMatch = false;
+    try {
+        inMatch = isReadyToPlay && typeof Module !== 'undefined' && !!Module._ants_match_running && Module._ants_match_running() === 1;
+    } catch (err) {}
+    return (isStageFullscreen() || inMatch || ANTS_REPLAY_MODE) && !!getCanvasRect();
+}
+
 if (canvas) {
+    canvas.addEventListener('pointerdown', function (e) {
+        if (!e.isTrusted || handingOver || isLocked() || e.pointerType === 'touch' || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen()) return;
+        if (canRetakeCanvasLock()) e.stopPropagation();
+    }, true);
     canvas.addEventListener('mousedown', function (e) {
         if (!e.isTrusted || handingOver || isLocked() || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen()) return;
         var inMatch = false;
