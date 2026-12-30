@@ -4,6 +4,24 @@ Use a clean checkout of the reviewed release commit. The local command never pub
 tags, or updates a branch. Only a successful three-platform run is a release candidate.
 Windows-only and two-platform runs are useful for testing.
 
+## Immediately after every live deploy
+
+Run `python3 tools/check_live_smoke.py` from the repository root. Require nine
+PASS lines and exit code 0 before announcing success. A failure with HTTP 200
+can mean invalid JSON or a login challenge in place of the Discord redirect.
+HTTP --- means the request could not complete. Both WebSocket upgrades must
+return 101. The check starts one short-lived handoff without completing OAuth.
+It never prints response bodies or redirect targets.
+
+Deploy the hub with support for Electron's `session_kind` request before shipping
+the browser sign-in client. Electron requests a web session at handoff start,
+checks the scope at pickup, verifies the new cookie against `/hub/me` and stores
+it in the default session. Native clients continue to receive desktop Bearer
+tokens. For release testing, compare the code in the desktop dialog with the
+browser, cancel once, then sign in and check chat, launch identity, active match
+recovery, Map Maker AI, authorized admin access and sign-out. The live smoke
+check does not exercise those authenticated actions.
+
 ## Prepare the version
 
 Write release notes under a top-level `## Next` section above the newest release.

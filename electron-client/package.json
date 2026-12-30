@@ -8,7 +8,7 @@
     "start": "electron .",
     "dev": "node scripts/dev_stack.js",
     "dev:server": "node scripts/dev_stack.js --server-only",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test tests/*.test.js test/*.test.js",
     "predist": "node scripts/stamp_build_info.js",
     "dist": "electron-builder"
   },

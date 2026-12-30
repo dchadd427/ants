@@ -20,7 +20,7 @@ from test_hub_login import LoginTest, OLD, you_without_the_key  # noqa: E402
 GATE_SECRET = "desktop-test-gate-secret-0123456789abcdef"
 
 
-class TheDesktopHandoff(LoginTest):
+class HandoffFixture(LoginTest):
     env = {"ANTS_ADMIN_GATE_SECRET": GATE_SECRET, "ANTS_HUB_AI_KEYS": "on"}
 
     def setUp(self):
@@ -114,6 +114,43 @@ class TheDesktopHandoff(LoginTest):
         back = v.at_discord(loc)
         return v, v.callback(back)
 
+
+class ElectronHandoff(HandoffFixture):
+    limits = dict(owner=OLD)
+
+    def test_electron_web_handoff(self):
+        browser = self.member((OLD, "maple.leaf"))
+        before = browser.jar.header()
+        start = self.desktop_call("POST", "/hub/desktop/start", {"session_kind": "web"})
+        data = json.loads(start.body)
+        self.assertEqual(data["session_kind"], "web")
+        _, page = self.complete_in_browser(data["login_url"], data["user_code"], visitor=browser)
+        self.assertEqual(page.status, 200)
+        self.assertEqual(browser.jar.header(), before)
+        poll = {"poll_token": data["poll_token"]}
+        result = json.loads(self.desktop_call("POST", "/hub/desktop/poll", poll).body)
+        self.assertEqual(result["session_kind"], "web")
+        self.assertGreater(result["expires_in"], 0)
+        self.assertEqual(self.desktop_call("POST", "/hub/desktop/poll", poll).status, 404)
+        token = result["token"]
+        headers = {"Authorization": "Bearer " + token}
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers=headers).status, 401)
+        client = Visitor(self.rig.port, self.fake, address=browser.address)
+        client.jar.cookies["__Host-ants_hub"] = token
+        me = json.loads(client.call("GET", "/hub/me").body)
+        self.assertEqual(me["you"], result["you"])
+        self.assertTrue(me["play"]["pass"])
+        self.assertEqual(self.socket(client).welcome["you"], me["you"])
+        self.assertEqual(client.call("GET", "/hub/ai/keys").status, 200)
+        self.assertEqual(client.call("GET", "/hub/active-match").status, 200)
+        self.assertEqual(client.call("GET", "/hub/admin/gate").status, 204)
+        self.assertEqual(client.call("GET", "/hub/admin/api/me").status, 200)
+        self.assertEqual(client.call("POST", "/hub/logout").status, 200)
+        client.jar.cookies["__Host-ants_hub"] = token  # Replay the revoked cookie.
+        self.assertIsNone(json.loads(client.call("GET", "/hub/me").body)["you"])
+
+
+class TheDesktopHandoff(HandoffFixture):
     def test_full_desktop_handoff_protocol29_pass_and_bearer_ws(self):
         # Existing browser login cookie must not be overwritten or revoked by desktop handoff
         browser_user = self.member((OLD, "maple.leaf"))
