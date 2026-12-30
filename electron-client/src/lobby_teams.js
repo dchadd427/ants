@@ -413,7 +413,75 @@
       return splitSides ? '2v2' : '';
     }
 
+    // 2v2 with Hard Bot teammate: 1 human + 1 teamed Hard bot vs 2 teamed Hard bots
+    if (humans.length === 1 && open.length === 0 && bots.length === 3) {
+      return (t1.length === 2 && t2.length === 2) ? '2v2' : '';
+    }
+
     return '';
+  }
+
+  function isBotRole(role) {
+    return role === 'bot-easy' || role === 'bot-medium' || role === 'bot-hard';
+  }
+
+  function defaultBotRoleForSeats(seats, preferredRole) {
+    if (isBotRole(preferredRole)) return preferredRole;
+    if (Array.isArray(seats)) {
+      for (let i = 0; i < seats.length; i++) {
+        if (seats[i] && isBotRole(seats[i].role)) return seats[i].role;
+      }
+    }
+    return 'bot-hard';
+  }
+
+  /**
+   * Plan what happens when the host clicks an inactive (empty) color swatch `seat`
+   * in Team 1 or Team 2:
+   *  - Move an unassigned Solo bot into `seat` and assign it to `targetTeam` (keeps 1v2 clean).
+   *  - Or if `targetTeam` is full and has a bot, swap the highest-index bot in `targetTeam`
+   *    into `seat` (1-click Green+Blue -> Green+Black in 1v2).
+   *  - Otherwise activate `seat` with a bot role and assign it to `targetTeam` (e.g. expanding
+   *    1v2 into 2v2 with a Hard Bot teammate).
+   */
+  function activateSeatForTeam(seats, packed, seat, targetTeam, opts) {
+    if (!Array.isArray(seats) || seats.length !== 4) return null;
+    if (!validSeat(seat) || (targetTeam !== SEAT_TEAM.TEAM1 && targetTeam !== SEAT_TEAM.TEAM2)) return null;
+    if (!seats[seat] || seats[seat].role !== 'empty') return null;
+
+    const active = activeSeatsFromSeats(seats);
+    if (active.length < 3) return null;
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    const { t1, t2, solo } = collectTeamMembers(cleaned, active);
+    const members = targetTeam === SEAT_TEAM.TEAM1 ? t1 : t2;
+    const maxSize = getMaxTeamSize(active);
+    const nextSeats = seats.map((s) => (s ? { ...s } : { role: 'empty' }));
+
+    const soloBots = solo.filter((idx) => nextSeats[idx] && isBotRole(nextSeats[idx].role));
+    if (soloBots.length > 0 && members.length < maxSize) {
+      const src = soloBots[soloBots.length - 1];
+      nextSeats[seat] = { ...nextSeats[src] };
+      nextSeats[src] = { role: 'empty' };
+      const nextTeams = setSeatTeam(setSeatTeam(cleaned, src, SEAT_TEAM.SOLO), seat, targetTeam);
+      return { seats: nextSeats, seatTeams: nextTeams, action: 'move', sourceSeat: src };
+    }
+
+    if (members.length >= maxSize) {
+      const teamBots = members.filter((idx) => nextSeats[idx] && isBotRole(nextSeats[idx].role));
+      if (teamBots.length > 0) {
+        const src = teamBots[teamBots.length - 1];
+        nextSeats[seat] = { ...nextSeats[src] };
+        nextSeats[src] = { role: 'empty' };
+        const nextTeams = setSeatTeam(setSeatTeam(cleaned, src, SEAT_TEAM.SOLO), seat, targetTeam);
+        return { seats: nextSeats, seatTeams: nextTeams, action: 'swap', sourceSeat: src };
+      }
+      if (active.length >= 4) return null;
+    }
+
+    const preferred = opts && typeof opts === 'object' ? opts.defaultRole : undefined;
+    nextSeats[seat] = { role: defaultBotRoleForSeats(nextSeats, preferred) };
+    const nextTeams = setSeatTeam(cleaned, seat, targetTeam);
+    return { seats: nextSeats, seatTeams: nextTeams, action: 'activate', sourceSeat: -1 };
   }
 
   function activeSeatsFromSeats(seats) {
@@ -941,6 +1009,7 @@
     formatTeamsCliArg,
     challengePlan,
     challengeFormat,
+    activateSeatForTeam,
     activeSeatsFromSeats,
     defaultTeamPairForSeats,
     coercePairToActiveSeats,

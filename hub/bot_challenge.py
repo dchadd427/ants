@@ -47,6 +47,42 @@ def remember_name(store, account, name, now):
             query("REPLACE INTO challenge_names (name, account, issued) VALUES (?, ?, ?)", name, account, now)
 
 
+def _challenge_format_and_valid(seats, rows, won):
+    if type(won) is not bool:
+        return None
+    humans = [s for s in seats if not s.get("bot")]
+    bots = [s for s in seats if s.get("bot")]
+    if not humans or not bots:
+        return None
+    if any(not s.get("name") or s.get("winner") is not won for s in humans):
+        return None
+    if any(s["bot"] != "Hard" for s in bots):
+        return None
+    n_h, n_b = len(humans), len(bots)
+    if (n_h, n_b) == (1, 1):
+        return "1v1" if bots[0].get("winner") is (not won) else None
+    seat_ids = {s.get("seat") for s in seats}
+    if len(seat_ids) != len(seats) or None in seat_ids or len(rows) != 2:
+        return None
+    row_sets = [frozenset(r.get("seats", ())) for r in rows]
+    if (n_h, n_b) in ((1, 2), (2, 2)):
+        if any(s.get("winner") is not (not won) for s in bots):
+            return None
+        sides = {frozenset(s.get("seat") for s in humans), frozenset(s.get("seat") for s in bots)}
+        return f"{n_h}v{n_b}" if set(row_sets) == sides else None
+    if (n_h, n_b) == (1, 3):
+        if any(len(rs) != 2 for rs in row_sets) or (row_sets[0] & row_sets[1]) or (row_sets[0] | row_sets[1]) != seat_ids:
+            return None
+        human_seat = humans[0]["seat"]
+        human_side = row_sets[0] if human_seat in row_sets[0] else row_sets[1]
+        for s in bots:
+            expected = won if s["seat"] in human_side else (not won)
+            if s.get("winner") is not expected:
+                return None
+        return "2v2"
+    return None
+
+
 def record(store, match):
     if match.get("bot_challenge") is not True or match.get("result") != "decided":
         return False
@@ -54,19 +90,10 @@ def record(store, match):
         return False
     seats = match.get("seats", [])
     humans = [s for s in seats if not s.get("bot")]
-    bots = [s for s in seats if s.get("bot")]
-    fmt = f"{len(humans)}v{len(bots)}"
     won = match.get("human_won")
-    if (fmt not in OPPONENTS or match.get("format") != fmt or type(won) is not bool
-            or any(not s.get("name") or s.get("winner") is not won for s in humans)
-            or any(s["bot"] != "Hard" or s.get("winner") is not (not won) for s in bots)):
+    fmt = _challenge_format_and_valid(seats, match.get("rows", []), won)
+    if fmt not in OPPONENTS or match.get("format") != fmt:
         return False
-    if len(seats) > 2:
-        sides = {frozenset(s.get("seat") for s in team) for team in (humans, bots)}
-        rows = match.get("rows", [])
-        if (len({s.get("seat") for s in seats}) != len(seats) or len(rows) != 2
-                or sides != {frozenset(r["seats"]) for r in rows}):
-            return False
     with transaction(store) as query:
         if query("SELECT 1 FROM challenge_matches WHERE match_id = ?", match["id"]).fetchone():
             return False

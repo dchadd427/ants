@@ -71,6 +71,43 @@ class Challenges(unittest.TestCase):
         self.assertEqual(brackets["all|ISLANDS.LVL"][0]["name"], "Bob")
         self.assertNotIn("all|TREASURE.LVL", brackets)
 
+    def test_2v2_with_hard_bot_teammate_rates_human_and_rejects_invalid(self):
+        def bot_ally_match(mid, won=True, ally_tier="Hard", rows=None, fmt="2v2", flip_ally_win=False):
+            ally_win = (not won) if flip_ally_win else won
+            seats = [
+                dict(seat=0, name="Alice", bot="", winner=won),
+                dict(seat=3, name="Bot (Hard)", bot=ally_tier, winner=ally_win),
+                dict(seat=1, name="Bot (Hard)", bot="Hard", winner=not won),
+                dict(seat=2, name="Bot (Hard)", bot="Hard", winner=not won),
+            ]
+            return dict(
+                duel(mid, won),
+                format=fmt,
+                map="TREASURE.LVL",
+                seats=seats,
+                rows=rows if rows is not None else [dict(seats=[0, 3]), dict(seats=[1, 2])],
+            )
+
+        # Reject invalid setups: Medium ally, 3v1 rows, wrong format, mismatched ally winner
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-tier", ally_tier="Medium")))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-3v1", rows=[dict(seats=[0]), dict(seats=[1, 2, 3])])))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-fmt", fmt="1v3")))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-win", flip_ally_win=True)))
+
+        # Valid 1 Human + 1 Hard Bot vs 2 Hard Bots win & loss update only the human player under 2v2
+        self.assertTrue(challenge.record(self.store, bot_ally_match("ally-win", True)))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("ally-win", True)))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Alice", bot_challenge_rating=1212, wins=1, losses=0, streak=1)])
+        self.assertEqual(board["brackets"]["2v2|TREASURE.LVL"],
+                         [dict(name="Alice", bot_challenge_rating=1212, wins=1, losses=0, streak=1)])
+        self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]], [("2v2", 0, 1)])
+
+        self.assertTrue(challenge.record(self.store, bot_ally_match("ally-loss", False)))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Alice", bot_challenge_rating=1200, wins=1, losses=1, streak=0)])
+        self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]], [("2v2", 1, 1)])
+
     def test_previous_players_migrate_splits_column(self):
         self.store.db.execute("ALTER TABLE challenge_players DROP COLUMN splits_json")
         self.store.db.execute("INSERT INTO challenge_players VALUES ('legacy', 'LegacyHero', 1248, 4, 1, 2)")

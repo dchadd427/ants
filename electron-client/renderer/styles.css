@@ -2619,6 +2619,17 @@ button.ping-bars:focus-visible {
   opacity: 0.16;
   cursor: not-allowed;
 }
+.team-swatch-btn.is-inactive:not(:disabled) {
+  opacity: 0.46;
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+}
+.team-swatch-btn.is-inactive:not(:disabled):hover {
+  opacity: 0.92;
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.85);
+}
 .team-swatch-btn:disabled {
   cursor: not-allowed;
 }
