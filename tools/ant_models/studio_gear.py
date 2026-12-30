@@ -107,7 +107,8 @@ def _brawler(doc, binary, names):
         return np.column_stack(
             (
                 x * (1.24 + 0.18 * (1 - upper)),
-                y + upper * (0.025 + 0.075 * back),
+                y + upper * (0.025 + 0.075 * back)
+                - 0.17 * upper * rig._smooth((z + 0.075) / 0.17),
                 z * 1.27 + 0.030 * upper - 0.020 * back * upper,
             )
         )
@@ -116,7 +117,7 @@ def _brawler(doc, binary, names):
         rig._deform(doc, binary, p, barrel)
     for side, sign in (("left", 1), ("right", -1)):
         arm = doc["nodes"][names.index("Arm breadth " + side)]
-        arm["translation"][0] += sign * 0.074
+        arm["translation"][0] += sign * 0.095
         arm["translation"][2] += 0.046
         arm["scale"] = (np.array(arm.get("scale", [1] * 3)) * [1.08, 1, 1.18]).tolist()
         for p in rig._prims(doc, "Body_Deltoid_" + side):
@@ -126,26 +127,25 @@ def _brawler(doc, binary, names):
                 p,
                 lambda v: v * [1.22, 1.18, 1.32] + [sign * 0.009, -0.077, 0.053],
             )
+    # Roll the knot around the bicep, out of the hand's path in the recoil.
+    axis = np.array([-0.42, 0.58, 0.06])
+    half_roll = np.deg2rad(-75) / 2
+    roll = rig._quat_matrix([np.sin(half_roll), 0, 0, np.cos(half_roll)])
+    for part in rig._prims(doc, "Body_gear_bow"):
+        rig._deform(doc, binary, part, lambda v: (
+            ((v - axis) * [0.44, 0.76, 0.76]) @ roll.T + axis + [0.012, 0, 0]
+        ))
     for p in rig._prims(doc, "Body_gaster"):
         rig._deform(doc, binary, p, lambda v: v * [1.35, 1.10, 1.12])
-    rig._surface(
-        doc,
-        binary,
-        rig._prims(doc, rig.COLLAR_NAME)[0],
-        [0.01, 0.710, 0.155],
-        [0.199, 0.169, 0.235],
-        tilt=-0.30,
-    )
     seat = doc["nodes"][names.index(rig.SEAT_NAME)]
-    # Raise the gaze above the chest. Offset the seat for rotation around
-    # the rig origin so the animated neck pivot stays between the shoulders.
+    # Option D keeps the walking gaze but tucks the pivot down and back.
     half_pitch = np.deg2rad(-18) / 2
     seat["rotation"] = [np.sin(half_pitch), 0, 0, np.cos(half_pitch)]
     seat["translation"] = list(BRAWLER_SEAT)
 
 
 BRAWLER_SCALE = 0.84
-BRAWLER_SEAT = (0.0, 0.0, 0.368)
+BRAWLER_SEAT = (0.0, -0.074, 0.271)
 
 
 def _tangents(mesh):
@@ -176,21 +176,186 @@ def _tangents(mesh):
 
 
 def _round_nape(doc, binary):
-    """Sweep a broad, rounded column forward into the underside of the skull."""
-    collar = rig._prims(doc, rig.COLLAR_NAME)[0]
-    rig._surface(doc, binary, collar, [0, 0, 0], [1, 1, 1], tilt=-np.pi / 2, rings=24)
+    """Loft the bulldog collar from the traps to the underside of the skull."""
+    from scipy.interpolate import CubicHermiteSpline
 
-    def nape(v):
-        x, height, z = v.T
-        # Ease the top backward to clear the sockets during BlownUp and Drown.
-        center_z = 0.187 + 0.065 * height - 0.030 * height**2
+    # Height, half width, rear edge and throat. Roll the hidden front edge
+    # back below the moving sockets in BlownUp and Drown.
+    stations = np.array([
+        [0.630, 0.100, -0.040, 0.200],
+        [0.755, 0.175, -0.040, 0.260],
+        [0.830, 0.159, 0.034, 0.224],
+        [0.917, 0.112, 0.119, 0.206],
+        [0.965, 0.072, 0.185, 0.227],
+    ])
+    heights, profile = stations[:, 0], stations[:, 1:]
+    curve = CubicHermiteSpline(heights, profile, np.gradient(profile, heights, axis=0))
+
+    def loft(points):
+        u, v, h = points.T
+        y = heights[0] + np.ptp(heights) * (h + 1) / 2
+        width, rear, front = curve(y).T
+        # Preserve the station widths except at the rounded caps.
+        # Smooth the transition to the caps so the latitude rings do not kink.
+        r2 = 1 - h * h
+        radius = np.sqrt(0.5 * (r2 + 0.16 + np.hypot(r2 - 0.16, 0.055)))
         return np.column_stack((
-            0.012 + 0.182 * x * (1.0 + 0.28 * height**2),
-            0.845 + 0.249 * height,
-            center_z + 0.140 * z,
+            0.016 + u * width / radius, y,
+            (rear + front - v * (front - rear) / radius) / 2,
         ))
 
-    rig._deform(doc, binary, collar, nape)
+    collar = rig._prims(doc, rig.COLLAR_NAME)[0]
+    rig._surface(doc, binary, collar, [0, 0, 0], [1, 1, 1], segments=64, rings=48)
+    rig._deform(doc, binary, collar, loft)
+
+
+def _bulldog_skull(doc, binary, names):
+    """Relax the rear rim in the original study frame, welding UV seams."""
+    world = rig._world_matrices(doc)
+    frame = world[names.index(rig.HEAD_NAME)].copy()
+    frame[:3, 3] += world[names.index("Move_body")][:3, :3] @ [0, 0.074, 0.097]
+    frame[:3] *= BRAWLER_SCALE
+    inverse = np.linalg.inv(frame)
+
+    def soften(points):
+        q = rig._apply(frame, points)
+        high = rig._smooth((q[:, 1] - 0.84) / 0.105)
+        q[:, 2] += 0.033 * high * rig._smooth((0.245 - q[:, 2]) / 0.11)
+        return rig._apply(inverse, q)
+
+    def catchlight(points):
+        # Fit both highlights between the pupil cap and the rotating lid.
+        radius = np.linalg.norm(points, axis=1, keepdims=True)
+        return rig._unit(points) * (0.0805 + 0.22 * (radius - 0.078))
+
+    for name in names:
+        if name.startswith("glints"):
+            for part in rig._prims(doc, name):
+                rig._deform(doc, binary, part, catchlight)
+
+    shell = rig._prims(doc, rig.HEAD_NAME)
+    for part in shell:
+        rig._deform(doc, binary, part, soften)
+
+    def recess(points):
+        # Keep the inner corners of the eyes clear during a sideways glance.
+        x, y, z = points.T
+        result = points.copy()
+        for center in rig.EYES:
+            radius = np.hypot(x - center, y - rig.EYE_Y)
+            result[:, 2] -= (0.081 * rig._smooth((0.141 - radius) / 0.060)
+                             * rig._smooth((z - 0.25) / 0.16))
+        return result
+
+    rig._deform(doc, binary, shell[0], recess)
+    attrs = shell[0]["attributes"]
+    pos = rig._view(doc, binary, attrs["POSITION"])
+    points, remap = np.unique(pos.round(5), axis=0, return_inverse=True)
+    remap = remap.ravel()
+    triangles = remap[rig._view(doc, binary, shell[0]["indices"]).reshape(-1, 3)]
+    edges = np.vstack([triangles[:, [i, (i + 1) % 3]] for i in range(3)])
+    i, j = np.unique(edges, axis=0).T
+    degree = np.maximum(1, np.bincount(i, minlength=len(points)))[:, None]
+    xyz = rig._apply(frame, points)
+    weight = (rig._smooth((0.252 - xyz[:, 2]) / 0.067)
+              * rig._smooth((xyz[:, 1] - 0.79) / 0.08))[:, None]
+    for _ in range(9):
+        mean = np.zeros_like(points)
+        np.add.at(mean, i, points[j])
+        points += 0.45 * weight * (mean / degree - points)
+    blend = weight[remap]
+    pos[:] = pos * (1 - blend) + points[remap] * blend
+    doc["accessors"][attrs["POSITION"]].update(min=pos.min(0).tolist(), max=pos.max(0).tolist())
+    a, b, c = points[triangles].transpose(1, 0, 2)
+    normals = np.zeros_like(points)
+    for ids in triangles.T:
+        np.add.at(normals, ids, np.cross(b - a, c - a))
+    normal = rig._view(doc, binary, attrs["NORMAL"])
+    normal[:] = rig._unit(normal * (1 - blend) + rig._unit(normals)[remap] * blend)
+    tangent = rig._view(doc, binary, attrs["TANGENT"])[:, :3]
+    tangent[:] = rig._unit(tangent - normal * (normal * tangent).sum(1, keepdims=True))
+
+
+def _jaw_planes(doc, binary, names):
+    """Sweep each mandible independently with its parent nod in the torso frame."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    world = rig._world_matrices(doc)
+    pivot = names.index(rig.PIVOT_NAME)
+    base = world[names.index(rig.SEAT_NAME)].copy()
+    base[:3, 3] = world[pivot][:3, 3]
+    for side in "LR":
+        joint = names.index("Move_jaw" + side)
+        jaw = names.index("Mandible." + side)
+        face = np.linalg.inv(world[pivot]) @ world[names.index("Compact face")]
+        vertices = np.vstack(rig._node_prim_views(doc, binary, jaw))
+        swept = [rig._apply(world[jaw], vertices)]
+        for clip in doc["animations"]:
+            tracks = {}
+            for channel in clip["channels"]:
+                target = channel["target"]
+                node, path = target["node"], target["path"]
+                if node in (pivot, joint) and path in ("translation", "rotation"):
+                    sampler = clip["samplers"][channel["sampler"]]
+                    tracks[node, path] = (rig._view(doc, binary, sampler["input"]).ravel(),
+                                          rig._view(doc, binary, sampler["output"]))
+            if not tracks:
+                continue
+            keys = np.unique(np.concatenate([t for t, _ in tracks.values()]))
+            times = np.sort(np.r_[keys, (keys[:-1] + keys[1:]) / 2])
+
+            def rotation(node):
+                if (node, "rotation") not in tracks:
+                    return rig._local_matrix(doc["nodes"][node])[:3, :3]
+                t, q = tracks[node, "rotation"]
+                if len(t) == 1:
+                    return rig._quat_matrix(q[0])
+                return Slerp(t, Rotation.from_quat(q))(times.clip(t[0], t[-1])).as_matrix()
+
+            points = vertices @ rotation(joint).swapaxes(-1, -2)
+            if (joint, "translation") in tracks:
+                t, xyz = tracks[joint, "translation"]
+                points = points + np.column_stack([np.interp(times, t, v) for v in xyz.T])[:, None]
+            points = points @ face[:3, :3].T + face[:3, 3]
+            points = points @ rotation(pivot).swapaxes(-1, -2)
+            swept.append(rig._apply(base, points.reshape(-1, 3)))
+        planes = rig._hull(np.vstack(swept))
+        yield "jaw" + side, planes[np.unique(planes[:, :3].round(1), axis=0, return_index=True)[1]]
+
+
+def _seat_pockets(vertices, ribbon, groups, bags):
+    """Slide each rigid bag out to the highest webbing point under its footprint."""
+    for label, ids in groups.items():
+        if label not in bags:
+            continue
+        bag = vertices[bags[label]]
+        center = bag.mean(0)
+        # The shortest principal axis of the rounded box points out of the sash.
+        axes = np.linalg.svd(bag - center, full_matrices=False)[2].T
+        if (axes[2, 2] > 0) != label.startswith("front"):
+            axes[:, 2] *= -1
+        extent = np.abs((bag - center) @ axes).max(0)
+        triangles = (vertices[ribbon] - center) @ axes
+        near = (triangles.min(1)[:, :2] <= extent[:2]).all(1)
+        near &= (triangles.max(1)[:, :2] >= -extent[:2]).all(1)
+        top = -np.inf
+        for polygon in triangles[near]:
+            # Clip each triangle to the four sides of the bag before measuring.
+            for axis, sign in ((0, 1), (0, -1), (1, 1), (1, -1)):
+                if not len(polygon):
+                    break
+                clipped = []
+                a = polygon[-1]
+                for b in polygon:
+                    da, db = sign * a[axis] - extent[axis], sign * b[axis] - extent[axis]
+                    if (da > 0) != (db > 0):
+                        clipped.append(a + (b - a) * da / (da - db))
+                    if db <= 0:
+                        clipped.append(b)
+                    a = b
+                polygon = clipped
+            top = max(top, max((v[2] for v in polygon), default=-np.inf))
+        vertices[ids] += axes[:, 2] * max(0, top + extent[2] + 0.0005)
 
 
 def _leather_roughness(data):
@@ -262,7 +427,7 @@ def belt(ant, pickup, *, low=False):
         return np.column_stack((
             0.03 + (x - 0.03) * (1 + 0.10 * bend - 0.28 * reach**4),
             y + (y - 0.64) * 0.08 * bend - 0.024 * bend,
-            z + 0.094 * reach**1.7,
+            z + 0.090 * reach**1.7,
         ))
 
     for jaw in ("Mandible.L", "Mandible.R"):
@@ -279,12 +444,9 @@ def belt(ant, pickup, *, low=False):
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
     parts.clear()
     pieces = harness_parts(studio=True, low=low)
-    # Freeze the waist and buckle against the original contact field.
-    # Wider ribbons and shallower bags otherwise alter their shading.
-    reference = harness_parts(studio=True, low=low, front=(30, 40, 50), back=(72, 64, 56), waist_reference=True)
-    drape = []
-    fixed = []
     groups = {}
+    bags = {}
+    ribbon = []
     offset = 0
     for i, material in enumerate(src["materials"]):
         name = material["name"]
@@ -300,10 +462,11 @@ def belt(ant, pickup, *, low=False):
         elif name == "saddle_stitch":
             pbr["baseColorFactor"] = [0.115, 0.032, 0.009, 1]
         meshes = [p for p, finish in pieces if finish == name]
-        drape.extend(p.positions for p, finish in reference if finish == name)
         for mesh in meshes:
-            if mesh.name.startswith(("waist_belt", "buckle_")):
-                fixed.extend(range(offset, offset + len(mesh.positions)))
+            if mesh.name.startswith("bandolier") or mesh.name == "waist_belt":
+                ribbon.append(mesh.indices.reshape(-1, 3).astype(int) + offset)
+            if mesh.name.startswith("tactical_pouch_"):
+                bags[mesh.name.split("_", 2)[-1]] = slice(offset, offset + len(mesh.positions))
             # A single rigid correction for each pouch including its flap, trim and stud.
             if not mesh.name.startswith(("bandolier", "waist_belt")):
                 label = mesh.name.split("_", 2)[-1]
@@ -320,8 +483,15 @@ def belt(ant, pickup, *, low=False):
             "COLOR_0": mesh.colors,
         }
         parts.append(_primitive(doc, binary, first + i, attrs, mesh.indices))
+    _bulldog_skull(doc, binary, names)
+    _round_nape(doc, binary)
     matrix, obstacles = rig._clearances(doc, binary, names)
+    obstacles.update(_jaw_planes(doc, binary, names))
     original, faces = rig._geometry(doc, binary, matrix)
+
+    def seat_pockets(vertices):
+        _seat_pockets(vertices, np.vstack(ribbon), groups, bags)
+
     rig._resolve_contacts(
         doc,
         binary,
@@ -331,11 +501,10 @@ def belt(ant, pickup, *, low=False):
         faces,
         original.copy(),
         [np.asarray(ids) for ids in groups.values()],
-        margin=rig.MARGIN / BRAWLER_SCALE,
-        drape=(rig._apply(matrix, np.vstack(drape).astype("<f4")), fixed),
+        # Reserve a small allowance for float32 output and the scaled hull.
+        margin=(rig.MARGIN + 0.0001) / BRAWLER_SCALE,
+        seat_pockets=seat_pockets,
     )
-    # Shape the nape after fitting so the shoulder arches retain their exact drape.
-    _round_nape(doc, binary)
 
     # Scale all roots together so skinned legs, torso and gear share the same ground pivot.
     scene = doc["scenes"][doc.get("scene", 0)]

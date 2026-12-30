@@ -240,6 +240,121 @@ class StudioPackTests(unittest.TestCase):
                 np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)
 
     @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_bulldog_clearance(self):
+        import numpy as np
+        from scipy.spatial.transform import Rotation
+        from tools.ant_models import combat_neck_stocky as rig, studio_gear
+
+        path = Path(os.environ["STUDIO_PACK_DIR"]) / "ants_3d.pack"
+        self.assertGreater(path.stat().st_size, 150 * 2**20)
+        ants = packs.read_pack(path)
+        for lod in (0, 1):
+            blob = ants[f"ant_combat_lod{lod}.glb"]
+            doc, binary, _ = rig._split(blob)
+            names = [node["name"] for node in doc["nodes"]]
+            world = rig._world_matrices(doc)
+            seat = names.index(rig.SEAT_NAME)
+            pivot = names.index(rig.PIVOT_NAME)
+            collar = names.index(rig.COLLAR_NAME)
+            np.testing.assert_allclose(doc["nodes"][seat]["translation"], [0, -.074, .271])
+            neck = rig._node_prim_views(doc, binary, collar)[0]
+            np.testing.assert_allclose([neck[:, 1].min(), neck[:, 1].max()], [.63, .965], atol=1e-6)
+            # The high back of the original tube extended behind the skull.
+            self.assertGreater(neck[neck[:, 1] > .91, 2].min(), .10)
+            self.assertGreater(np.ptp(neck[:, 0]), .34)
+            self.assertEqual(len(doc["animations"]), 19)
+
+            def geometry(name):
+                return rig._geometry(doc, binary, world[names.index(name)], name)
+
+            matrix, obstacles = rig._clearances(doc, binary, names)
+            obstacles.update(studio_gear._jaw_planes(doc, binary, names))
+            gear = rig._geometry(doc, binary, matrix)
+            for label, planes in obstacles.items():
+                with self.subTest(lod=lod, obstacle=label):
+                    self.assertGreaterEqual(rig._separation(*gear, planes)[0].min(), .004)
+            for name in (rig.BODY, "Body_Deltoid_left", "Body_Deltoid_right", rig.COLLAR_NAME):
+                for label in ("head", "jawL", "jawR"):
+                    if name == rig.COLLAR_NAME and label == "head":
+                        continue  # The collar terminates inside the skull.
+                    with self.subTest(lod=lod, mesh=name, sweep=label):
+                        self.assertGreater(rig._separation(*geometry(name), obstacles[label])[0].min(), .004)
+
+            # Undo each nod in the torso frame, then undo face compression.
+            # The socket radius is measured in the uncompressed eye frame.
+            base = world[seat].copy()
+            base[:3, 3] = world[pivot][:3, 3]
+            points = rig._apply(np.linalg.inv(base) @ world[collar], neck)
+            to_face = np.linalg.inv(world[names.index("Compact face")]) @ world[pivot]
+            for clip in doc["animations"]:
+                track = next(ch for ch in clip["channels"]
+                             if ch["target"] == {"node": pivot, "path": "rotation"})
+                keys = rig._view(doc, binary, clip["samplers"][track["sampler"]]["output"])
+                for start in range(0, len(keys), 32):
+                    rotations = Rotation.from_quat(keys[start:start + 32]).as_matrix()
+                    local = rig._apply(to_face, (points @ rotations).reshape(-1, 3))
+                    for x in rig.EYES:
+                        delta = local - [x, rig.EYE_Y, rig.EYE_Z]
+                        self.assertGreater(np.min(np.sum(delta**2, axis=1)), .085**2,
+                                           (lod, clip["name"], x))
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_bulldog_harness_layers(self):
+        import numpy as np
+        from tools.ant_models import ant_combat, combat_neck_stocky as rig
+
+        def crosses(edges, triangles):
+            # Intersect segments with triangle planes, then check barycentric
+            # coordinates. Test both directions to catch a corner piercing a flap.
+            origin, b, c = triangles.transpose(1, 0, 2)
+            normal = np.cross(b - origin, c - origin)
+            for i in range(3):
+                start, end = edges[:, i], edges[:, (i + 1) % 3]
+                a = np.sum((start - origin) * normal, axis=1)
+                z = np.sum((end - origin) * normal, axis=1)
+                active = a * z < 0
+                t = a[active] / (a[active] - z[active])
+                point = start[active] + t[:, None] * (end - start)[active]
+                inside = np.ones(len(t), dtype=bool)
+                for j in range(3):
+                    u, v = triangles[active, j], triangles[active, (j + 1) % 3]
+                    inside &= np.sum(np.cross(v - u, point - u) * normal[active], axis=1) >= 0
+                if inside.any():
+                    return True
+            return False
+
+        ants = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "ants_3d.pack")
+        for lod in (0, 1):
+            doc, binary, _ = rig._split(ants[f"ant_combat_lod{lod}.glb"])
+            vertices, faces = rig._geometry(doc, binary, np.eye(4))
+            # The pack merges parts by material, preserving each part's index range.
+            parts = ant_combat.harness_parts(studio=True, low=bool(lod))
+            self.assertEqual(sum(finish == "pouch" for _, finish in parts), 12)
+            offset, previous = 0, []
+            for prim in rig._prims(doc, rig.BANDOLIER_NAME):
+                material = doc["materials"][prim["material"]]["name"]
+                for mesh, finish in parts:
+                    if finish != material:
+                        continue
+                    count = mesh.indices.size // 3
+                    triangles = vertices[faces[offset:offset + count]]
+                    offset += count
+                    lo, hi = triangles.min(1), triangles.max(1)
+                    for label, other, lower, upper in previous:
+                        if (hi.max(0) < lower.min(0)).any() or (lo.min(0) > upper.max(0)).any():
+                            continue
+                        overlap = (lo[:, None, 0] <= upper[:, 0]) & (hi[:, None, 0] >= lower[:, 0])
+                        for axis in (1, 2):
+                            overlap &= lo[:, None, axis] <= upper[:, axis]
+                            overlap &= hi[:, None, axis] >= lower[:, axis]
+                        a, b = np.nonzero(overlap)
+                        if len(a):
+                            self.assertFalse(crosses(triangles[a], other[b]) or crosses(other[b], triangles[a]),
+                                             (lod, mesh.name, label))
+                    previous.append((mesh.name, triangles, lo, hi))
+            self.assertEqual(offset, len(faces))
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
     def test_studio_faces_and_sponge(self):
         from tools.ant_models.glb_decimate import read_accessor
 

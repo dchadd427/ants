@@ -161,7 +161,6 @@ def _sculpted_ribbon_mesh(
     half_widths: np.ndarray,
     half_thicknesses: np.ndarray,
     *,
-    lower_edge=None,
     lining=None,
     closed: bool = False,
     profile_segs: int = 8,
@@ -186,8 +185,6 @@ def _sculpted_ribbon_mesh(
         w = _normalize(np.cross(o, t), (1.0, 0.0, 0.0))
         o = _normalize(np.cross(t, w), (0.0, 1.0, 0.0))
         ring = pts[i] + np.outer(half_widths[i] * cu, w) + np.outer(half_thicknesses[i] * su, o)
-        if lower_edge is not None:
-            ring += np.outer(np.maximum(0, -np.sign(w[1]) * cu), lower_edge[i])
         if lining is not None:
             ring += np.outer(np.maximum(0, -su), lining[i])
         rings.append(ring)
@@ -734,7 +731,7 @@ def _build_legs(scene: SceneBuilder) -> None:
 # Crossed gold bandoliers and utility belt
 # ---------------------------------------------------------------------------
 
-def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 65), waist_reference=False):
+def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 65)):
     """Build the whole rig in torso space. Studio and compact have different shoulder heights."""
     parts = []
 
@@ -781,12 +778,23 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         out = _normalize(np.array(normal, dtype=float))
         across = _normalize(np.cross(uphill, out))
         frame = _frame(seat, across, np.cross(out, across), out)
-        width, depth = (1.16, 1.14) if waist_reference else (0.95, 0.84)
-        frame[:3, :3] *= [width, 1.03 if studio else 0.94, depth]
+        if studio and label.startswith("front"):
+            frame[:3, :3] *= [0.77, 0.78, 0.62]
+        else:
+            frame[:3, :3] *= [0.95, 1.03 if studio else 0.94, 0.84]
+        if studio:
+            # Stack the leather, thread, tab and stud against the preceding
+            # outer face. Keep the contact solver's translations rigid.
+            box("tactical_pouch_" + label, "pouch", (0.136, 0.124, 0.060), frame, (0, 0, 0.021))
+            box("pouch_flap_" + label, "flap", (0.140, 0.069, 0.026), frame, (0, 0.030, 0.0643))
+            box("pouch_seam_" + label, "saddle_stitch", (0.114, 0.005, 0.005), frame, (0, 0.005, 0.0801))
+            box("pouch_tab_" + label, "leather_goggle", (0.036, 0.065, 0.012), frame, (0, -0.013, 0.089))
+            box("pouch_stud_" + label, "brushed_brass", (0.035, 0.029, 0.012), frame, (0, -0.024, 0.1013))
+            return
         box("tactical_pouch_" + label, "pouch", (0.136, 0.124, 0.074), frame, (0, 0, 0.028))
-        flat = low and not studio
+        flat = low
         box("pouch_flap_" + label, "flap", (0.140, 0.069, 0.032), frame, (0, 0.030, 0.050 if flat else 0.064))
-        if studio or not low:
+        if not low:
             box("pouch_seam_" + label, "saddle_stitch", (0.114, 0.005, 0.005), frame, (0, 0.005, 0.080))
             box("pouch_tab_" + label, "leather_goggle", (0.036, 0.065, 0.012), frame, (0, -0.013, 0.083))
         box(
@@ -801,17 +809,17 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
     if studio:
         # Lift the spans off the chest and back, turning only at the shoulder and hip.
         controls = np.array([
-            [-0.213, 0.463, 0.163],
-            [-0.136, 0.524, 0.261],
-            [0, 0.630, 0.316],
-            [0.235, 0.804, 0.285],
-            [0.373, 0.901, 0.145],
+            [-0.213, 0.463, 0.275],
+            [-0.136, 0.510, 0.303],
+            [0, 0.574, 0.303],
+            [0.267, 0.631, 0.246],
+            [0.381, 0.887, 0.145],
             [0.310, 0.945, 0.031],
             [0.245, 0.898, -0.202],
             [0.149, 0.772, -0.329],
             [0, 0.633, -0.356],
-            [-0.149, 0.515, -0.281],
-            [-0.219, 0.462, -0.205],
+            [-0.149, 0.515, -0.358],
+            [-0.219, 0.462, -0.339],
         ])
     else:
         controls = np.array([
@@ -834,14 +842,9 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         # need a border on both sides, including on the turns near the hips.
         station = np.arange(len(pts)) * (5 if low else 2)
         widths = np.interp(station, [35, 42, 55, 60], [0.086, 0.061, 0.061, 0.086])
-        lower_edge = lining = None
-        if waist_reference:
-            widths[:] = 0.061
-        elif studio:
-            # The head clearance fit folds the top edge inward. Extend only
-            # the lower lip beneath the two upper chest clasps.
-            lip = np.interp(station, [18, 24, 30, 36], [0, 1, 0.8, 0])
-            lower_edge = np.outer(lip, [sign * 0.025, -0.070, 0.055])
+        lining = None
+        if studio:
+            widths *= np.interp(station, [0, 16, 24, 33, 40], [0.82, 0.71, 0.71, 0.83, 1])
             # Follow the rounded back with the inside face. Keep the outside
             # on the original clasp seats and taper out before the waist.
             rear = np.interp(station, [58, 64, 70, 78, 83, 88], [0, 0.045, 0.061, 0.063, 0.036, 0])
@@ -863,11 +866,9 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
             station = station[keep]
         # Ease only the bare span down onto the deltoid and dorsal shell.
         # Leave the pouch frames on the original curve, including the rear seat.
-        arch = np.zeros(len(pts))
-        if not waist_reference:
-            arch = np.interp(station, [32, 40, 46, 52, 59, 65], [0, 0.82, 1, 1, 0.64, 0])
-            pts[:, 1] -= arch * (0.071 if studio else 0.074)
-            pts[:, 2] += arch * np.interp(station, [48, 60], [0, 0.036])
+        arch = np.interp(station, [32, 40, 46, 52, 59, 65], [0, 0.82, 1, 1, 0.64, 0])
+        pts[:, 1] -= arch * (0.071 if studio else 0.074)
+        pts[:, 2] += arch * np.interp(station, [48, 60], [0, 0.036])
         normals = pts - [0, 0.61, -0.026]
         normals[:, 1] = np.maximum(0, normals[:, 1]) * 1.5
         normals[:, 0] *= 0.58
@@ -877,7 +878,13 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         roll = np.interp(station, [36, 44, 52, 62], [0.35, 0, 0.05, 0.38])
         surface = np.column_stack((sign * roll, np.ones_like(roll), np.zeros_like(roll)))
         normals += arch[:, None] * (surface - normals)
-        if side:
+        if studio and side:
+            # Bridge the lower sash at both crossovers. Keep the padded
+            # lining away from the crossing on the back.
+            lining *= np.clip((74 - station[:, None]) / 8, 0, 1)
+            pts[:, 2] += np.interp(station, [0, 10, 20, 27, 32, 65, 74, 82, 98],
+                                   [0.006, 0.053, 0.059, 0.064, 0, 0, -0.064, -0.068, 0])
+        elif side:
             pts += 0.038 * np.exp(-((pts[:, :1] / 0.125) ** 2)) * normals
         add(
             _sculpted_ribbon_mesh(
@@ -885,7 +892,6 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
                 normals,
                 widths,
                 np.full(len(pts), 0.019),
-                lower_edge=lower_edge,
                 lining=lining,
                 profile_segs=4 if low else 10,
                 name=f"bandolier_strap_{side}",
@@ -898,8 +904,13 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
         for run, indices in (("front", front), ("back", back)):
             for slot, i in enumerate(indices):
-                seat = curve[i]
+                seat = curve[i].copy()
+                if studio and run == "front":
+                    seat[0] += sign * (-0.023, -0.013, -0.024)[slot]
+                    seat[1] += (-0.014, 0.015, -0.018)[slot]
                 out = (seat - [0, 0.61, -0.026]) * [0.58, 1.5, 1]
+                if studio:
+                    out[1] = np.clip(out[1], -0.025, 0.12)
                 uphill = curve[i + 1] - curve[i - 1]
                 if run == "back":
                     uphill = -uphill
@@ -909,14 +920,14 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
                 pouch(f"{run}_{side}_{slot}", seat, out, uphill)
 
     angle = np.linspace(0, 2 * np.pi, 16 if low else 48, endpoint=False)
-    rx, rz = (0.337, 0.275) if studio else (0.342, 0.325)
-    waist = 0.453
+    rx, rz = (0.374, 0.292) if studio else (0.342, 0.325)
+    waist = 0.46 if studio else 0.453
     belt = np.column_stack((rx * np.sin(angle), np.full(len(angle), waist), rz * np.cos(angle) - 0.026))
     add(
         _sculpted_ribbon_mesh(
             belt,
             belt - [0, waist, -0.026],
-            np.full(len(angle), 0.057),
+            np.full(len(angle), 0.049 if studio else 0.057),
             np.full(len(angle), 0.018),
             closed=True,
             profile_segs=4 if low else 10,
@@ -926,12 +937,14 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         "webbing",
     )
     for label, pos, sign in (("front", [0, waist, rz - 0.006], 1), ("back", [0, 0.598, -0.378], -1)):
+        if studio:
+            pos[2] = 0.401 if sign > 0 else -0.466
         frame = _frame(pos, np.array([sign, 0, 0]), np.array([0, 1, 0]), np.array([0, 0, sign]))
         if sign < 0:
             frame[:3, :3] *= 0.57
         box("buckle_frame_" + label, "brushed_brass", (0.166, 0.123, 0.034), frame)
-        box("buckle_recess_" + label, "leather_goggle", (0.118, 0.078, 0.017), frame, (0, 0, 0.017))
-        box("buckle_boss_" + label, "brushed_brass", (0.076, 0.024, 0.014), frame, (0.027, 0, 0.028))
+        box("buckle_recess_" + label, "leather_goggle", (0.118, 0.078, 0.017), frame, (0, 0, 0.0258 if studio else 0.017))
+        box("buckle_boss_" + label, "brushed_brass", (0.076, 0.024, 0.014), frame, (0.027, 0, 0.0416 if studio else 0.028))
     return parts
 
 

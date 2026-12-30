@@ -482,14 +482,16 @@ def _fit_contacts(matrix, obstacles, original, faces, v, pockets, margin):
 
 
 def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets, *, margin=MARGIN,
-                      drape=None):
+                      seat_pockets=None):
     local, rotation = _fit_contacts(matrix, obstacles, original, faces, v, pockets, margin)
-    if drape is not None:
-        reference, ribbon = drape
-        fixed, frames = _fit_contacts(
-            matrix, obstacles, reference, faces, reference.copy(), pockets, margin
-        )
-        local[ribbon], rotation[ribbon] = fixed[ribbon], frames[ribbon]
+    if seat_pockets is not None:
+        # A rigid translation preserves the fitted tangent frames. Validate
+        # the final geometry against the same sweep after seating the bags.
+        seat_pockets(v)
+        for name, planes in obstacles.items():
+            if _separation(v, faces, planes)[0].min() < margin:
+                raise ValueError(f"Seated harness intersects {name}")
+        local = _apply(np.linalg.inv(matrix), v)
     for p in _prims(g, BANDOLIER_NAME):
         idx = p["attributes"]["POSITION"]
         pos = _view(g, b, idx)

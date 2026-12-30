@@ -76,7 +76,7 @@ straps mostly bare at 53 degrees. Each strap now has three clasped pouches
 on the chest and three on the back. The waist keeps its belt and brass buckle.
 The pickup and #610 nod are unchanged. The earlier saddle-brown finish
 made the pockets difficult to distinguish in shadow. Studio now uses the
-pickup's warm ochre webbing, gold flaps and brass hardware with bronze
+pickup's warm ochre webbing, cognac flaps and brass hardware with brown
 stitching. Compact and web tint the gold cloth. Both rigs darken the
 outer vertices of each strap ring for edge piping without extra triangles.
 There are no ammunition meshes.
@@ -89,41 +89,28 @@ head clears the shoulder bags in Stunned. A 23-degree Studio lift caught
 the left jaw during Attack. The 18-degree seat lifts the eyes while leaving
 room for the hooked tips.
 
-The shallow front crossing in bb1281af1 read as a collar. Both gold
-ribbons now rise diagonally from opposing hips through chest center.
-Depth follows the shell. The rear X and buckle keep their original controls.
-Both LODs use the same pouch tangents. Raising
-the crossing alone pinched the ribbon under the chin and caught a feeler
-in Idle. Lifting the Studio face clears the upper bags. The compact neck
-collar and trim sit farther back to clear the new diagonal. Moving the
-compact arms inward caught the bow in Drown, so compact scales the whole
-rig after fitting. Studio brings each arm in 0.033 before scaling all
-roots together and compensates the fit margin to preserve 0.004 clearance.
+The shallow front crossing in bb1281af1 read as a collar. Raising the
+crossing alone pinched the ribbon under the chin and caught a feeler
+in Idle. Option D lowers the chest crossing and gives the two diagonals
+separate depths at both Xs. Studio fits the waist, buckle and straps in
+one pass. The earlier reference drape used a second set of pouch seats and
+could move the belt through the left knee in Stunned after changing the fit.
 
-The former front samples 24, 31, 39 and rear samples 72, 64, 56 left
-bags on the shoulder arches. Each diagonal now carries two bags above
-the X and one below it, using front samples 5, 25, 31 and rear samples
-91, 73, 65 in all three packs. Front samples 9 and 6 crowded the buckle
-and rear sample 75 put the inner bags in contact. Studio fits the waist
-and brass buckle against the original strap and bag dimensions at reference
-seats 30, 40, 50 and 72, 64, 56. Fitting them against the wider straps
-also moved the waist and changed the buckle shading.
-
-The 0.162-wide flaps overhung the old 0.122-wide diagonals. The new flaps
-span 0.133 on 0.172-wide webbing and the pouch depth multiplier drops from
-1.14 to 0.84. Both X paths retain their control points and taper back to
-0.122 across the bare arches. Uniform widening left the upper front bags
-over the lower edge after Studio fitting, so the webbing extends under
-those four clasps. The compact LOD0 rear tip tapers into the waist to
-clear the body in Idle. Check each fitted ring along the pouch width axis
-and sample all 19 clips at both LODs in Studio, compact and web.
+Each diagonal carries two bags above the X and one below it. All three
+packs start at front stations 5, 25, 31 and rear stations 91, 73, 65.
+Studio adjusts the front seats in the tangent frame of the new strap.
+Its smaller front bags clear the jaw on Attack. The back bags keep the
+0.133-wide flaps. Fitting the bags against the preliminary ribbon left
+flaps inside the finished webbing. Clip the fitted strap triangles to the
+footprint of each bag, then translate its five layers together along the
+short axis. Recheck clearance after seating. Keep the compact LOD0 rear
+tip tapered into the waist to clear the body in Idle.
 
 ### Combat shoulder and leather fit (#716, #697)
 
 The arches in `7c2cede56` tilted up beside the neck. Lower the bare span
 between stations 32 and 65 and turn the cross-section upward over the
-deltoid. Keep the original spline for all twelve pouch frames and for the
-waist reference. A 0.090 drop touched the compact body in Idle, so the
+deltoid. A 0.090 drop touched the compact body in Idle, so the
 compact and web rigs use 0.074. Studio uses 0.071 before contact fitting.
 
 Lowering the crown alone left grass visible behind the upper back in
@@ -140,29 +127,43 @@ area under each flap in pouch space before rotating the bags.
 
 ### Combat neck review (#716, #697)
 
-In `4830d6308` the Studio collar ended below the broad part of the skull.
-The exposed underside formed a V behind the head. The new nape curves
-forward into the skull and stays attached to the torso during head turns.
-Keep the original collar for harness fitting, then replace its surface.
-The first wider trial crossed the right strap. The final surface clears
-the harness by at least 0.015 model units on both Studio LODs. All other
-Studio mesh and animation streams match the baseline. Check facial parts
-separately from the harness. Early trials reached the Studio eye sockets
-in BlownUp and Drown and the procedural jaws in Harvest. The upper curve
-now rolls back, with the procedural neck seated farther behind the jaw.
+Option D, Tight Bulldog Brawler, is the Studio default. The seat is
+(0, -0.074, 0.271) with a -18 degree pitch. Relax the rear skull rim in
+the study frame and loft the collar from height 0.630 to 0.965 before
+solving contacts. The old raised tube prolonged the back of the neck.
+The first low study drove the chin through the chest and the upper
+clasps into the jaws. Its throat also reached the sockets in BlownUp
+and Drown. The final loft rolls back inside the skull. The eye corners
+are recessed and the glints sit between pupil and lid. Rolling the bow
+around the bicep clears the moving palm and fingers.
 
-`test_combat_neck_stocky` slices the neck at 21 heights from the traps
-into the lower skull. Minimum widths in local coordinates are 0.31 for
-Studio and 0.24 / 0.20 for procedural LOD0 / LOD1. Minimum depth is 0.18.
-The old Studio mesh fails at height 0.82. Web LOD1 uses the compact
-LOD1 neck because a single equatorial ring restored the pointed taper. Check the packed back and profile
-views alongside the front, game camera and shared-scale Worker lineup.
-The harness contact sweep found no intersections at keys or quarter intervals
-in the 19 clips on either LOD in Studio, compact or web.
+Fit both simplified LODs independently. Sweep the skull through the neck
+keys and each jaw through its own keys and the parent nod, including
+midpoints. Preserve at least 0.004 model units between the finished
+harness and the head, jaws, collar, thorax and deltoids after scaling.
+The first revised hook protruded 0.10143 on LOD0. Reducing the extension
+to 0.090 keeps both tips within the original 0.085 to 0.100 range.
+No additional simplification floors were needed. Compact and Web keep
+their procedural neck and shoulder fit.
+
+The packed tests check the seat, taper, eye clearance, triangle separation
+from swept hulls, twelve bags and crossings between individual harness
+parts. The neck test slices the broad Studio base at 21 heights from 0.73
+to 0.82 before the taper. Compact and Web keep their 0.63 to 0.77 slices.
+The Studio ant pack must exceed 150 MiB.
+
+The review sampled rest and 25 poses per clip on both LODs. Each LOD
+went from 129 intersecting harness part pairs to zero against other gear
+and anatomy. A second pass checked all keys and midpoints for harness
+and moving-part clearances, including the knees in Stunned. These checks
+do not establish a globally intersection-free surface. The collar joins
+the skull and thorax through buried geometry. Eye mounts, jaw roots,
+antennae, limb joints and animation effects also cross other meshes.
+Review those joins separately from the harness.
 
 ### Combat size review (#716, #697)
 
-LOD0 rest bounds in model units, rounded to three decimals, include
+Historical LOD0 rest bounds in model units, rounded to three decimals, include
 outstretched arms, antennae and gear. Studio uses the same source rig
 with each revision's gear pass. Compact uses the procedural builder.
 
@@ -173,7 +174,8 @@ with each revision's gear pass. Compact uses the procedural builder.
 
 The pack loader leaves class sizing to UnitsRenderer3D. Normal gameplay
 uses 1.40 times 1.015 for Worker and 1.40 times 0.945 for Combat. That puts
-Combat about 2.6% taller than Worker in Studio and 1.6% taller in compact.
+the earlier Front X Combat about 2.6% taller than Worker in Studio and
+1.6% taller in compact. Option D measures 1.362/1.042/0.939 at rest.
 Compare the first Idle frame in daylight against aaf4c352b and the 1998
 sprites at front, 53 degrees, profile and back. The fifth row uses a shared
 ground line and pixels per tile with both class multipliers applied.

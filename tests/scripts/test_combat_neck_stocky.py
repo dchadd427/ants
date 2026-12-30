@@ -167,7 +167,7 @@ class CombatNeckStocky(unittest.TestCase):
 
         g, b, _ = _parts(_synthetic_glb(0.65))
         studio_gear._round_nape(g, b)
-        self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.80, 1.00, 0.31)
+        self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.73, 0.82, 0.32)
         for lod in ("lod0", "lod1", "web_ant"):
             with self.subTest(lod=lod):
                 body = ant_combat.build_ant(lod=lod).get_node("body")
@@ -184,7 +184,8 @@ class CombatNeckStocky(unittest.TestCase):
         self.assertTrue(g["nodes"][i]["extras"][cns.MARKER])
         pos = cns._node_prim_views(g, b, i)[0]
         # Uniform latitude steps without an isolated spike.
-        ring = pos[1:-1].reshape(-1, 32, 3)
+        segments = 64 if expected_seat != cns.SEAT_STOCKY else 32
+        ring = pos[1:-1].reshape(-1, segments, 3)
         self.assertGreater(np.ptp(pos[:, 0]), 0.34)
         self.assertLess(np.linalg.norm(np.diff(ring, n=2, axis=0), axis=2).max(), 0.009)
         for side, cx in enumerate(cns.EYES):
@@ -264,7 +265,7 @@ class CombatNeckStocky(unittest.TestCase):
                 from tools.ant_models.studio_gear import BRAWLER_SEAT
                 self.check_sculpt(blob, BRAWLER_SEAT)
                 g, b, _ = _parts(blob)
-                self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.80, 1.00, 0.31)
+                self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.73, 0.82, 0.32)
 
 
 if __name__ == "__main__":
