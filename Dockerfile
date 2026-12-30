@@ -434,7 +434,13 @@ RUN set -e && \
     cp -a /src/map_site/nginx/. /src/web_stage/etc_nginx/ants-map-pages/ && \
     cp -a /src/docker_nginx/nginx.conf /src/web_stage/etc_nginx/conf.d/default.conf && \
     cp -a /src/docker_nginx/trusted-proxies.conf /src/web_stage/etc_nginx/ants-trusted-proxies/proxies.conf && \
-    cp -a /src/docker_nginx/web-log.sh /src/web_stage/etc_nginx/ants-web-log.sh
+    cp -a /src/docker_nginx/web-log.sh /src/web_stage/etc_nginx/ants-web-log.sh && \
+    chmod 0755 \
+        /src/web_stage/html/assets/ui_3d/emojis \
+        /src/web_stage/html/assets/ui_3d/lobby_art \
+        /src/web_stage/html/assets/ui_3d/map_previews_3d \
+        /src/web_stage/html/front \
+        /src/web_stage/html/mapmaker_atlas_3d
 
 # =============================================================================
 # Stage 5: High-Performance Lightweight Nginx Web Server
