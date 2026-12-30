@@ -1400,7 +1400,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             leg_parts = {p.name for p in swimmer.nodes[f"leg_{tag}"]}
             self.assertIn(f"flipper_{tag}", leg_parts, f"flipper_{tag} missing from leg_{tag}")
 
-        # 4. Combat Ant's gold bandolier clears the outer thighs with zero intersection.
+        # 4. Combat Ant's leather bandolier clears the outer thighs with zero intersection.
         combat = scenes["combat"]
         bm = combat.get_world_matrix("gear_bandolier")
         bp = np.vstack([p.positions for p in combat.nodes["gear_bandolier"]])
@@ -1968,7 +1968,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_showcase_lod0_team_tinted_limbs_fire_emblem_and_combat_pouches(self):
-        """Verify Showcase-grade LOD0: zero neutral-black biological limbs/antennae/mandibles, Swimmer rubber flippers, Fire magenta 'A', and Combat beveled gold pouches + 3-piece X-buckle."""
+        """Verify Showcase-grade LOD0: zero neutral-black biological limbs/antennae/mandibles, Swimmer rubber flippers, Fire magenta 'A', and Combat gold pouches and brass belt buckle."""
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
 
         bio_tokens = (
@@ -2020,11 +2020,17 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         pouch_bodies = [p for name, p in c_parts.items() if name.startswith("tactical_pouch_")]
         pouch_flaps = [p for name, p in c_parts.items() if name.startswith("pouch_flap_")]
         pouch_seams = [p for name, p in c_parts.items() if name.startswith("pouch_seam_")]
-        self.assertGreaterEqual(len(pouch_bodies), 30, f"combat lod0 expected >= 30 tactical pouches, got {len(pouch_bodies)}")
+        self.assertEqual({p.name for p in pouch_bodies}, {
+            f"tactical_pouch_{run}_{side}_{slot}"
+            for run in ("front", "back") for side in range(2) for slot in range(3)
+        })
+        self.assertEqual(combat_lod0.node_parents["gear_bandolier"], "upper_body")
         self.assertEqual(len(pouch_flaps), len(pouch_bodies), "combat lod0 pouches missing top flaps")
         self.assertEqual(len(pouch_seams), len(pouch_bodies), "combat lod0 pouches missing seam creases")
         for pb in pouch_bodies:
-            self.assertEqual(pb.material, "gear_gold_metal", f"combat lod0 {pb.name} must be gleaming gear_gold_metal")
+            self.assertEqual(pb.material, "gear_gold")
+        for name in ("bandolier_strap_0", "bandolier_strap_1", "waist_belt"):
+            self.assertEqual(c_parts[name].material, "gear_gold")
         for req_buckle in (
             "buckle_frame_front", "buckle_recess_front", "buckle_boss_front",
             "buckle_frame_back", "buckle_recess_back", "buckle_boss_back",

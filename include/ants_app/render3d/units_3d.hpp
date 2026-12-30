@@ -101,6 +101,11 @@ public:
     void set_team_colors(const CustomTeamColors& overrides);
     const CustomTeamColors& team_colors() const noexcept { return custom_team_colors_; }
     static std::array<std::array<float, 4>, 8> compute_team_ubo_data(const CustomTeamColors& overrides) noexcept;
+    bool has_embedded_lunchbox(ants::sim::AntType type, uint32_t lod) const noexcept {
+        const auto cls = static_cast<size_t>(type);
+        return cls < kAntClassCount && lod < kLodCount && has_embedded_lunchbox_[cls][lod];
+    }
+
     const GlModelAsset* model(ants::sim::AntType type, uint32_t lod = 0u) const noexcept;
     const GlModelAsset* ant_skeleton_model() const noexcept {
         return ant_skeleton_model_.valid() ? &ant_skeleton_model_ : nullptr;
@@ -157,6 +162,10 @@ private:
     GlModelAsset combat_skeleton_model_;
     // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
     std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
+    // True when the ant GLB already embeds an animated `"Lunchbox"` mesh node (e.g. Studio Hyperreal packs),
+    // so we skip emitting a duplicate external `lunchbox.glb` prop in `carried_lunchboxes_out`.
+    bool has_embedded_lunchbox_[kAntClassCount][kLodCount]{};
+    bool studio_rig_[kAntClassCount][kLodCount]{};
     GlUniformBuffer team_ubo_;
     CustomTeamColors custom_team_colors_{};
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;

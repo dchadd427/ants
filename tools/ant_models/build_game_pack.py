@@ -506,6 +506,26 @@ def _build_terrain_entries(repo_root: Path) -> Dict[str, bytes]:
     }
 
 
+def refresh_ant_manifest(manifest, entries):
+    """Refresh per-LOD statistics and aggregate sizes after replacing pack payloads."""
+    if __package__:
+        from .gltf_writer import validate_glb
+    else:
+        from gltf_writer import validate_glb
+    for lods in manifest["ants"].values():
+        for model in lods.values():
+            data = entries[model["file"]]
+            info = validate_glb(data)
+            model.update({k: info[k] for k in ("vertices", "triangles", "bbox_min", "bbox_max")})
+            model.update(bytes=len(data), clips=len(info["animations"]), clip_names=list(info["animations"]))
+    manifest["total_ant_clips"] = sum(lods["lod0"]["clips"] for lods in manifest["ants"].values())
+    for kind in ("raw", "gz"):
+        key = kind + "_bytes"
+        size = sum(meta[key] for meta in manifest["packs"].values())
+        manifest["totals"][key] = size
+        manifest["totals"][kind + "_mib"] = round(size / 1048576, 4)
+
+
 def build_game_packs(
     out_dir: Path,
     *,
@@ -689,7 +709,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Build low-poly Web packs (lod0=lod1, lod1=web_ant, items=web_item)",
     )
     ap.add_argument("--quiet", action="store_true", help="Suppress progress summary")
+    ap.add_argument("--studio-exports", type=Path, help="Repack from native studio GLBs after building the base packs")
     args = ap.parse_args(argv)
+    if args.studio_exports is not None:
+        if args.web:
+            ap.error("--studio-exports requires desktop base packs")
+        if __package__:
+            from . import repack_hyperreal_pack
+        else:
+            import repack_hyperreal_pack
+        with tempfile.TemporaryDirectory() as base:
+            build_game_packs(Path(base), max_texture_size=args.max_texture_size, verbose=not args.quiet)
+            return repack_hyperreal_pack.main([
+                "--src-pack", base, "--exports", str(args.studio_exports), "--out", args.out,
+            ])
     build_game_packs(
         Path(args.out),
         max_texture_size=args.max_texture_size,

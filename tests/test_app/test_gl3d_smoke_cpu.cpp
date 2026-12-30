@@ -446,6 +446,86 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
     } TEST_END();
 
     if (!models_dir.empty()) {
+        TEST_CASE("#610 Combat swings its face both ways per stride at both LODs") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            for (const char* name : {"ant_combat_lod0.glb", "ant_combat_lod1.glb"}) {
+                const uint8_t* data = nullptr;
+                size_t bytes = 0u;
+                ASSERT_TRUE(pack.ants_pack().read_entry(name, data, bytes));
+                BakedGltfCpu ant;
+                ASSERT_TRUE(bake_glb_cpu(data, bytes, true, ant));
+                // Track the horizontal hinge axis in model space, independent of rig node numbering.
+                std::set<uint32_t> lids;
+                for (const auto& v : ant.vertices) {
+                    if ((v.flags & kRigidFlagEyelid) != 0u) lids.insert(v.node_idx);
+                }
+                ASSERT_EQ(lids.size(), 2u);
+                ASSERT_GT(ant.eyelid_closed_angle, 0.1f);
+                for (const char* key : {"walk", "carrywalk"}) {
+                    const auto* clip = ant.find_clip(key);
+                    ASSERT_TRUE(clip && clip->frame_count >= 5u);
+                    for (uint32_t lid : lids) {
+                        const auto yaw = [&](uint32_t quarter) {
+                            const auto row = clip->start_row + ((clip->frame_count - 1u) * quarter + 2u) / 4u;
+                            const auto* m = ant.pose_rgba32f.data() + (row * ant.node_count + lid) * 12u;
+                            return std::atan2(-m[8], m[0]);
+                        };
+                        ASSERT_GT(yaw(1u) - yaw(0u), 0.16f);
+                        ASSERT_GT(yaw(0u) - yaw(3u), 0.16f);
+                        ASSERT_NEAR(yaw(4u), yaw(0u), 0.001f);
+                    }
+                }
+            }
+        } TEST_END();
+
+        TEST_CASE("Issue #697: all four bottle caps stay open through the Thief dive and exit") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            for (const char* name : {"greenhill", "redhill", "bluehill", "blackhill"}) {
+                const auto* metric = pack.find_item_by_name(name);
+                ASSERT_TRUE(metric != nullptr);
+                const uint8_t* data = nullptr;
+                size_t bytes = 0u;
+                ASSERT_TRUE(pack.items_pack().read_entry(metric->id + ".glb", data, bytes));
+                BakedGltfCpu hill;
+                ASSERT_TRUE(bake_glb_cpu(data, bytes, false, hill, nullptr, 24.0f));
+                const auto* raid = hill.find_clip("raid");
+                const auto* idle = hill.find_clip("idle");
+                ASSERT_TRUE(raid && idle);
+                const auto* open = hill.find_clip("thiefdooropen");
+                if (!open) continue;  // Compact hills have only Idle and Raid.
+
+                // The two Studio reference poses differ only at the hinged door and its children.
+                const size_t stride = hill.node_count * 12u;
+                const auto* closed = hill.pose_rgba32f.data() + idle->start_row * stride;
+                const auto* raised = hill.pose_rgba32f.data() + open->start_row * stride;
+                size_t axis = 0u;
+                for (size_t i = 1u; i < stride; ++i) {
+                    if (std::fabs(raised[i] - closed[i]) > std::fabs(raised[axis] - closed[axis])) axis = i;
+                }
+                const float delta = raised[axis] - closed[axis];
+                ASSERT_GT(std::fabs(delta), 0.5f);
+                ASSERT_NEAR(raid->duration, 3.51f, 0.001f);
+                bool opening = false;
+                bool closing = false;
+                for (uint32_t f = 0u; f < raid->frame_count; ++f) {
+                    const float t = raid->duration * static_cast<float>(f) / static_cast<float>(raid->frame_count - 1u);
+                    const float value = hill.pose_rgba32f[(raid->start_row + f) * stride + axis];
+                    const float lift = (value - closed[axis]) / delta;
+                    if (t < 1.62f || f + 1u == raid->frame_count) ASSERT_NEAR(lift, 0.0f, 0.001f);
+                    if (t >= 1.86f && t <= 3.38f) ASSERT_NEAR(lift, 1.0f, 0.001f);
+                    if (lift > 0.05f && lift < 0.95f) {
+                        if (t < 1.86f) opening = true;
+                        if (t > 3.38f) closing = true;
+                    }
+                }
+                ASSERT_TRUE(opening && closing);
+            }
+        } TEST_END();
+
         TEST_CASE("Issue #510: overhead leaves and petals clear walking ants and headgear") {
             using namespace ants::app::render3d;
             using ants::sim::AntType;
@@ -532,6 +612,7 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                         ASSERT_TRUE(pack.items_pack().read_entry(m->id + ".glb", data, bytes));
                         BakedGltfCpu cpu;
                         ASSERT_TRUE(bake_glb_cpu(data, bytes, false, cpu));
+                        fit_whiz_sprite(cpu, *m);
                         const auto& anchor_cell = world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)];
                         ants::app::SceneStructure obj{};
                         obj.kind = anchor_cell.is_food ? ants::app::SceneStructureKind::Food : ants::app::SceneStructureKind::StaticObject;
@@ -557,18 +638,42 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                         checked.insert(tile.tile_index);
                         const float west = x + scale * cpu.bbox_min[0];
                         const float east = x + scale * cpu.bbox_max[0];
-                        const float north = z + scale * cpu.bbox_min[2];
-                        const float south = z + scale * cpu.bbox_max[2];
                         ASSERT_TRUE(scale >= 0.85f * m->scale && scale <= m->scale);
                         if (obj.kind == ants::app::SceneStructureKind::Food || anchor_cell.static_solid) {
                             ASSERT_EQ(scale, m->scale);
                         }
                         if (tile.tile_index == 377u) {
                             ASSERT_TRUE(c == 32u && r == 5u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
-                            ASSERT_TRUE(west > 31.0f && east < 35.0f && east - west > 3.8f && north > 3.0f && south < 5.0f);
+                            ASSERT_EQ(scale, m->scale);
+                            ASSERT_EQ(z, 5.0f + m->oz);
+                            ASSERT_TRUE(cpu.size[1] * scale <= 0.401f);
+                            // Sprite 546 spans [-70,96) px from the drawing anchor.
+                            ASSERT_NEAR(west, 32.0f - 70.0f / 32.0f, 0.01f);
+                            ASSERT_NEAR(east, 35.0f, 0.01f);
+                            const auto tip = std::min_element(cpu.vertices.begin(), cpu.vertices.end(),
+                                [](const auto& a, const auto& b) { return a.px < b.px; });
+                            ASSERT_TRUE(tip != cpu.vertices.end());
+                            const float tip_y = z + scale * (tip->pz - kLift * (tip->py - cpu.bbox_min[1]));
+                            ASSERT_NEAR(tip_y, 5.0f - 10.0f / 32.0f, 0.16f);
+                        } else if (tile.tile_index == 373u && c == 29u && r == 5u) {
+                            ASSERT_NEAR(east, 29.0f + 28.0f / 32.0f, 0.01f);
+                            ASSERT_EQ(z, 5.0f + m->oz);
                         } else if (tile.tile_index == 389u) {
                             ASSERT_TRUE(c == 2u && r == 28u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
-                            ASSERT_TRUE(scale >= 0.95f * m->scale && west > 0.0f && east < 4.0f && north > 26.0f && south < 28.0f);
+                            ASSERT_EQ(scale, m->scale);
+                            ASSERT_EQ(x, 2.0f + m->ox);
+                            ASSERT_EQ(z, 28.0f + m->oz);
+                            // Sprite 558 spans [-37,28) px vertically. The angled
+                            // tube must still cross row 28 after projection.
+                            float top = 60.0f;
+                            float bottom = 0.0f;
+                            for (const auto& v : cpu.vertices) {
+                                const float py = z + scale * (v.pz - kLift * (v.py - cpu.bbox_min[1]));
+                                top = std::min(top, py);
+                                bottom = std::max(bottom, py);
+                            }
+                            ASSERT_NEAR((top + bottom) * 0.5f, 28.0f - 4.5f / 32.0f, 0.01f);
+                            ASSERT_TRUE(west > 0.0f && east < 4.0f && bottom > 28.0f);
                         }
                     }
                 }

@@ -734,7 +734,9 @@ def add_drown(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         root_ss.append((sxz, sy, sxz))
 
         # Torso & head tilt back gasping frantically for air!
-        ub_rs.append(quat_mul(r_ub0, quat_from_euler_xyz(rx=-0.24 + 0.12 * flail2, rz=0.14 * flail)))
+        # Keep the rear belt above Combat's knees during the gasp.
+        lean = .24 if "gear_bandolier" in scene.nodes else 1.
+        ub_rs.append(quat_mul(r_ub0, quat_from_euler_xyz(rx=lean * (-0.24 + 0.12 * flail2), rz=lean * 0.14 * flail)))
         hd_rs.append(quat_mul(r_hd0, quat_from_euler_xyz(rx=-0.34 + 0.10 * flail2, ry=0.20 * flail)))
         gs_rs.append(quat_mul(r_gs0, quat_from_euler_xyz(rx=-0.12)))
 

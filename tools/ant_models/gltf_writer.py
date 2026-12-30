@@ -1205,7 +1205,7 @@ def validate_glb(
             path = target.get("path")
             if not (0 <= n_idx < len(doc["nodes"])):
                 raise ValueError(f"Animation {a_i} channel {c_i}: target node {n_idx} out of range")
-            if path not in ("rotation", "translation", "scale"):
+            if path not in ("rotation", "translation", "scale", "weights"):
                 raise ValueError(f"Animation {a_i} channel {c_i}: unsupported target path {path!r}")
             sampler = samplers[s_idx]
             in_idx = int(sampler["input"])
@@ -1222,8 +1222,15 @@ def validate_glb(
             if abs(float(in_acc["min"][0]) - times[0]) > 1e-4 or abs(float(in_acc["max"][0]) - times[-1]) > 1e-4:
                 raise ValueError(f"Animation {a_i} input accessor {in_idx} min/max mismatch")
             out_type = "VEC4" if path == "rotation" else "VEC3"
+            width = 1
+            if path == "weights":
+                out_type = "SCALAR"
+                mesh = doc["meshes"][doc["nodes"][n_idx]["mesh"]]
+                width = len(mesh["primitives"][0].get("targets", []))
+                if not width:
+                    raise ValueError(f"Animation {a_i} targets weights on a mesh without morphs")
             values = _read_accessor_floats(doc, bin_data, out_idx, out_type)
-            if len(values) != len(times):
+            if len(values) != len(times) * width:
                 raise ValueError(f"Animation {a_i} sampler {s_idx}: input/output count mismatch")
             for v_i, vec in enumerate(values):
                 if not all(math.isfinite(c) for c in vec):

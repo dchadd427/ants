@@ -49,6 +49,16 @@ Mat4 mat4_mul(const Mat4& a, const Mat4& b) noexcept {
     return out;
 }
 
+/// Eyelid nodes whose closure is authored as translation/scale keys in the "Blink" clip (not a +X hinge rotation).
+bool is_blink_lid_name(std::string_view lower) noexcept {
+    static constexpr std::string_view kEyeParts[] = {"closing lid", "eyelid", "iris", "ivory", "pupil",
+                                                     "highlight", "catchlight", "glint", "eyes", "socket"};
+    for (const std::string_view part : kEyeParts) {
+        if (lower.find(part) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
 Mat4 mat4_from_trs(const float t[3], const float q[4], const float s[3]) noexcept {
     const float x = q[0], y = q[1], z = q[2], w = q[3];
     const float xx = x * x, yy = y * y, zz = z * z;
@@ -72,6 +82,28 @@ Mat4 mat4_from_trs(const float t[3], const float q[4], const float s[3]) noexcep
     out.m[14] = t[2];
     out.m[15] = 1.0f;
     return out;
+}
+
+// #610: both rigs counter-turn the head against the shoulders, nearly cancelling
+// world yaw. Add one sweep per distance-driven stride and a nod on each footfall.
+Mat4 combat_strut(float phase, bool studio) noexcept {
+    constexpr float rad = 0.01745329252f;
+    const float swing = std::sin(phase * 360.0f * rad);
+    const float yaw = 17.0f * rad * swing;
+    const float roll = -4.0f * rad * swing;
+    // Lift the Studio gaze toward the oblique camera. Compact already looks up.
+    const float pitch = rad * (3.0f * (1.0f - swing * swing) - (studio ? 18.0f : 0.0f));
+    Mat4 turn, lean, nod;
+    turn.m[0] = turn.m[10] = std::cos(yaw);
+    turn.m[8] = std::sin(yaw);
+    turn.m[2] = -turn.m[8];
+    lean.m[0] = lean.m[5] = std::cos(roll);
+    lean.m[1] = std::sin(roll);
+    lean.m[4] = -lean.m[1];
+    nod.m[5] = nod.m[10] = std::cos(pitch);
+    nod.m[6] = std::sin(pitch);
+    nod.m[9] = -nod.m[6];
+    return mat4_mul(turn, mat4_mul(lean, nod));
 }
 
 void quat_slerp(const float a[4], const float b[4], float u, float out[4]) noexcept {
@@ -105,8 +137,9 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
     if (mat == nullptr) return 0u;
     if (mat->name != nullptr) {
         const std::string_view n(mat->name);
-        if (n == "chitin_team" || n == "weather_team_patch") return 1u;
-        if (n == "chitin_dark") return 2u;
+        if (n == "chitin_team" || n == "chitin_gaster" || n == "weather_team_patch") return 1u;
+        if (starts_with(n, "chitin_dark")) return 2u;
+        if (n == "item_hyper_soil_berm" || n == "anthill_mound_soil") return 4u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
         // and active in shader ONLY when seat has a custom color override):
         //   slot 3 = vivid waving colony banner flag, cap & primary team accents
@@ -129,7 +162,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
             if (p != std::string_view::npos) {
                 ++p;
                 while (p < ex.size() && (ex[p] == ' ' || ex[p] == '\t')) ++p;
-                if (p < ex.size() && ex[p] >= '0' && ex[p] <= '2') {
+                if (p < ex.size() && ex[p] >= '0' && ex[p] <= '4') {
                     return static_cast<uint8_t>(ex[p] - '0');
                 }
             }
@@ -145,7 +178,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
                 if (p != std::string_view::npos) {
                     ++p;
                     while (p < ex.size() && (ex[p] == ' ' || ex[p] == '\t')) ++p;
-                    if (p < ex.size() && ex[p] >= '0' && ex[p] <= '2') {
+                    if (p < ex.size() && ex[p] >= '0' && ex[p] <= '4') {
                         return static_cast<uint8_t>(ex[p] - '0');
                     }
                 }
@@ -156,6 +189,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
 }
 
 float classify_mat_kind(std::string_view n, float metallic, float roughness, bool has_normal_tex) noexcept {
+    if (n == "dive_mask_glass") return 7.0f;  // Clear optics, including the side windows.
     if (starts_with(n, "item_egg_") || n == "item_cola_spill" || n == "item_milk_spill" ||
         n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
         n == "item_water_puddle") {
@@ -215,12 +249,20 @@ struct NodeRest {
 };
 
 struct ChannelSample {
+    bool studio_door_rotation{false};
     uint32_t node_idx{0};
     cgltf_animation_path_type path{cgltf_animation_path_type_invalid};
     cgltf_interpolation_type interp{cgltf_interpolation_type_linear};
     std::vector<float> times;
     std::vector<float> values;  // flattened 3 or 4 floats per keyframe (x3 if cubic)
 };
+
+// Studio's ThiefDoorCycle opens over 0..1 s and closes over 4.4..5.4 s.
+// Sync just the hinge to Steal's pry and pop-out. Keep flags and workers at normal speed.
+float studio_door_time(float raid_sec) noexcept {
+    if (raid_sec < 1.86f) return std::clamp((raid_sec - 1.62f) / 0.24f, 0.0f, 1.0f);
+    return 4.4f + std::clamp((raid_sec - 3.38f) / 0.13f, 0.0f, 1.0f);
+}
 
 void sample_channel_at(const ChannelSample& ch, float t, float out[4]) noexcept {
     const size_t n = ch.times.size();
@@ -355,8 +397,16 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     // 1. Extract node hierarchy and topological evaluation order (parents before children).
     std::vector<NodeRest> rest(node_count);
     int32_t root_bone_idx = -1;
+    uint32_t combat_head = node_count;
+    uint32_t head_group = node_count;
+    bool compact_combat = false;
     for (uint32_t i = 0; i < node_count; ++i) {
         const cgltf_node& cn = data->nodes[i];
+        const std::string_view name = cn.name ? cn.name : "";
+        if (name == "ant_combat") compact_combat = true;
+        if (name == "head_group") head_group = i;
+        if (name == "Neck pivot" && cn.parent && cn.parent->name &&
+            std::strcmp(cn.parent->name, "Combat neck seat") == 0) combat_head = i;
         if (cn.parent != nullptr) {
             const ptrdiff_t pid = cn.parent - data->nodes;
             if (pid >= 0 && static_cast<uint32_t>(pid) < node_count) {
@@ -375,6 +425,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             root_bone_idx = static_cast<int32_t>(i);
         }
     }
+    if (compact_combat) combat_head = head_group;
     if (root_bone_idx < 0) {
         if (data->scenes_count > 0 && data->scenes[0].nodes_count > 0 && data->scenes[0].nodes[0] != nullptr) {
             const ptrdiff_t rid = data->scenes[0].nodes[0] - data->nodes;
@@ -396,10 +447,82 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     };
     for (uint32_t i = 0; i < node_count; ++i) visit_node(visit_node, i);
 
+    // Eye parts (lids, eyeballs, glints) squash/inflate in the "Blink" clip via translation/scale keys. They are replayed
+    // by the per-ant procedural blink, so the same squash keys baked into "Idle" would blink every ant in unison.
+    bool has_legacy_eyelid = false;
+    bool has_worker_shell = false;
+    for (uint32_t ni = 0; ni < node_count && ni < data->nodes_count; ++ni) {
+        if (data->nodes[ni].name == nullptr) continue;
+        if (std::string_view(data->nodes[ni].name) == "Worker shell") has_worker_shell = true;
+        if (starts_with(lower_ascii(data->nodes[ni].name), "eyelid_")) {
+            has_legacy_eyelid = true;
+            break;
+        }
+    }
+    std::vector<uint8_t> blink_node(node_count, 0u);
+    if (!has_legacy_eyelid) {
+        for (size_t ai = 0; ai < data->animations_count; ++ai) {
+            const cgltf_animation& anim = data->animations[ai];
+            if (anim.name == nullptr || lower_ascii(anim.name) != "blink") continue;
+            for (size_t ci = 0; ci < anim.channels_count; ++ci) {
+                const cgltf_animation_channel& ch = anim.channels[ci];
+                if (ch.target_node == nullptr || ch.target_node->name == nullptr) continue;
+                if (ch.target_path != cgltf_animation_path_type_translation &&
+                    ch.target_path != cgltf_animation_path_type_scale) continue;
+                const ptrdiff_t nid = ch.target_node - data->nodes;
+                if (nid >= 0 && static_cast<uint32_t>(nid) < node_count &&
+                    is_blink_lid_name(lower_ascii(ch.target_node->name))) {
+                    blink_node[static_cast<size_t>(nid)] = 1u;
+                }
+            }
+        }
+    }
     std::vector<Mat4> base_world(node_count);
     for (uint32_t ni : node_order) {
         const Mat4 local = rest[ni].has_matrix ? rest[ni].matrix : mat4_from_trs(rest[ni].t, rest[ni].r, rest[ni].s);
         base_world[ni] = (rest[ni].parent >= 0) ? mat4_mul(base_world[static_cast<uint32_t>(rest[ni].parent)], local) : local;
+    }
+
+    // 1b. Register glTF skin joint slots (joint_world(t) * IBM_j) immediately after rigid node slots in pose_tex.
+    struct SkinJointSlot {
+        uint32_t joint_node{0};
+        Mat4 ibm{{1.0f, 0.0f, 0.0f, 0.0f,
+                  0.0f, 1.0f, 0.0f, 0.0f,
+                  0.0f, 0.0f, 1.0f, 0.0f,
+                  0.0f, 0.0f, 0.0f, 1.0f}};
+    };
+    std::vector<SkinJointSlot> skin_slots;
+    std::vector<uint32_t> skin_base_slot(data->skins_count, 0u);
+    for (size_t si = 0; si < data->skins_count; ++si) {
+        const cgltf_skin& sk = data->skins[si];
+        // Joint indices are stored as uint16_t and each pose slot consumes three texels.
+        constexpr size_t max_slots = 4096u / 3u;
+        if (sk.joints_count > max_slots - node_count - skin_slots.size()) {
+            if (error_out) *error_out = "glTF skin exceeds pose texture width";
+            return false;
+        }
+        skin_base_slot[si] = node_count + static_cast<uint32_t>(skin_slots.size());
+        for (size_t ji = 0; ji < sk.joints_count; ++ji) {
+            SkinJointSlot slot{};
+            if (sk.joints[ji] != nullptr) {
+                const ptrdiff_t idx = sk.joints[ji] - data->nodes;
+                if (idx >= 0 && static_cast<uint32_t>(idx) < node_count) {
+                    slot.joint_node = static_cast<uint32_t>(idx);
+                }
+            }
+            if (sk.inverse_bind_matrices != nullptr && ji < sk.inverse_bind_matrices->count) {
+                cgltf_accessor_read_float(sk.inverse_bind_matrices, ji, slot.ibm.m, 16u);
+            }
+            skin_slots.push_back(slot);
+        }
+    }
+    const uint32_t total_pose_slots = node_count + static_cast<uint32_t>(skin_slots.size());
+    out.node_count = total_pose_slots;
+    std::vector<Mat4> base_full_pose(total_pose_slots);
+    for (uint32_t i = 0; i < node_count; ++i) base_full_pose[i] = base_world[i];
+    for (size_t s = 0; s < skin_slots.size(); ++s) {
+        base_full_pose[node_count + static_cast<uint32_t>(s)] =
+            mat4_mul(base_world[skin_slots[s].joint_node], skin_slots[s].ibm);
     }
 
     // 2. Capture any embedded buffer_view images (standalone GLB fallback).
@@ -417,7 +540,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
     }
 
-    // 3. Extract materials into std140 MaterialBlockUbo (up to 32 per GLB).
+    // 3. Extract materials into std140 MaterialBlockUbo (up to 64 per GLB).
     struct MatInfo {
         uint8_t team_slot{0};
         bool is_blend{false};
@@ -466,7 +589,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             MatInfo& info = mat_infos[mi];
             BakedMatTexRef& tref = out.material_tex_refs[mi];
             const std::string_view mname = cm.name != nullptr ? std::string_view(cm.name) : std::string_view{};
-            out.canopy_material[mi] = mname == "item_leaf_rich" || mname.find("item_petal_") == 0u;
+            out.canopy_material[mi] = mname == "item_leaf_rich" || starts_with(mname, "item_petal_") ||
+                                      mname == "mat_clover_leaf" || starts_with(mname, "mat_petal_");
             if (mname == "item_jello_ruby") out.is_jello = true;
             if (mname == "item_fire_volume") info.is_fire_volume = true;
             if (mname == "item_spark_volume") info.is_spark_volume = true;
@@ -487,7 +611,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
 
             info.team_slot = extract_team_slot(data, &cm, is_anthill_model);
             info.is_blend = (cm.alpha_mode == cgltf_alpha_mode_blend) || (bc[3] < 0.99f);
-            info.double_sided = (cm.double_sided != 0) || info.is_blend;
+            // Preserve authored single-sided culling on the flat Espresso cola puddle so its
+            // coplanar underside does not Z-fight with Y=0 terrain through the transparent top.
+            info.double_sided = (cm.double_sided != 0) ||
+                                (info.is_blend && mname != "Espresso cola" && mname != "dive_mask_glass");
             if (!info.is_blend && (mname == "glass_tinted" || mname == "glass_clear")) {
                 bc[3] = (mname == "glass_tinted") ? 0.30f : 0.22f;
                 info.is_blend = true;
@@ -555,7 +682,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         // Standalone StartFire previews use model-local FX. In gameplay only the
         // collector knows the target tile and whether it is visible through fog.
         const std::string_view node_name = cn.name != nullptr ? cn.name : "";
-        if (node_name == "fire_sunbeam" || node_name == "fire_spark") continue;
+        if (node_name == "fire_sunbeam" || node_name == "fire_spark" ||
+            node_name == "Sunlight" || node_name == "Sun glint" ||
+            node_name.rfind("Solar spark ", 0) == 0) {
+            continue;
+        }
         for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prm = cn.mesh->primitives[pi];
             if (prm.type != cgltf_primitive_type_triangles) continue;
@@ -608,14 +739,29 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const cgltf_accessor* acc_nrm = nullptr;
             const cgltf_accessor* acc_uv = nullptr;
             const cgltf_accessor* acc_col = nullptr;
+            const cgltf_accessor* acc_joints = nullptr;
+            const cgltf_accessor* acc_weights = nullptr;
             for (size_t ai = 0; ai < ref.prim->attributes_count; ++ai) {
                 const cgltf_attribute& at = ref.prim->attributes[ai];
                 if (at.type == cgltf_attribute_type_position) acc_pos = at.data;
                 else if (at.type == cgltf_attribute_type_normal) acc_nrm = at.data;
                 else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) acc_uv = at.data;
                 else if (at.type == cgltf_attribute_type_color && at.index == 0) acc_col = at.data;
+                else if (at.type == cgltf_attribute_type_joints && at.index == 0) acc_joints = at.data;
+                else if (at.type == cgltf_attribute_type_weights && at.index == 0) acc_weights = at.data;
             }
             if (acc_pos == nullptr || acc_pos->count == 0u) continue;
+
+            const cgltf_skin* node_skin = (ref.node_idx < data->nodes_count) ? data->nodes[ref.node_idx].skin : nullptr;
+            uint32_t skin_base = 0u;
+            bool is_skinned = false;
+            if (node_skin != nullptr && node_skin->joints_count > 0u && acc_joints != nullptr && acc_weights != nullptr) {
+                const ptrdiff_t sidx = node_skin - data->skins;
+                if (sidx >= 0 && static_cast<size_t>(sidx) < skin_base_slot.size()) {
+                    skin_base = skin_base_slot[static_cast<size_t>(sidx)];
+                    is_skinned = true;
+                }
+            }
 
             const size_t v_base = out.vertices.size();
             const size_t i_base = out.indices.size();
@@ -631,7 +777,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const char* node_nm = (ref.node_idx < data->nodes_count && data->nodes[ref.node_idx].name != nullptr)
                 ? data->nodes[ref.node_idx].name : "";
             const std::string node_lower = lower_ascii(node_nm);
-            const bool is_eyelid_node = starts_with(node_lower, "eyelid_");
+            const bool is_eyelid_node = starts_with(node_lower, "eyelid_") ||
+                (ref.node_idx < node_count && blink_node[ref.node_idx] != 0u);
             bool is_winter_gear = starts_with(node_lower, "weather_winter_");
             bool is_rain_gear = starts_with(node_lower, "weather_rain_");
             int32_t cur_parent = rest[ref.node_idx].parent;
@@ -647,12 +794,14 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 }
                 cur_parent = rest[up].parent;
             }
-            const bool include_in_bounds = (sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
+            const bool include_in_bounds = (is_skinned || sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
             const uint8_t flags = static_cast<uint8_t>(
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
+                (has_worker_shell && starts_with(node_lower, "closing lid ") ? kRigidFlagClosedLid : 0u) |
                 (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
-                (is_rain_gear ? kRigidFlagWeatherRain : 0u));
+                (is_rain_gear ? kRigidFlagWeatherRain : 0u) |
+                (is_skinned ? kRigidFlagSkinned : 0u));
             for (size_t v = 0; v < v_count; ++v) {
                 RigidVertex rv{};
                 float p3[3] = {0.0f, 0.0f, 0.0f};
@@ -681,12 +830,61 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 rv.team_slot = team_slot;
                 rv.mat_idx = static_cast<uint8_t>(ref.mat_idx);
                 rv.flags = flags;
+                float sw[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+                uint16_t sj[4] = {static_cast<uint16_t>(ref.node_idx), 0u, 0u, 0u};
+                if (is_skinned) {
+                    cgltf_uint j4[4] = {0u, 0u, 0u, 0u};
+                    cgltf_accessor_read_uint(acc_joints, v, j4, 4u);
+                    cgltf_accessor_read_float(acc_weights, v, sw, 4u);
+                    float wsum = 0.0f;
+                    for (int k = 0; k < 4; ++k) {
+                        sw[k] = std::max(0.0f, sw[k]);
+                        wsum += sw[k];
+                    }
+                    if (wsum > 1e-6f) {
+                        for (int k = 0; k < 4; ++k) sw[k] /= wsum;
+                    } else {
+                        sw[0] = 1.0f; sw[1] = sw[2] = sw[3] = 0.0f;
+                    }
+                    const uint32_t max_j = static_cast<uint32_t>(node_skin->joints_count - 1u);
+                    int max_k = 0;
+                    int qsum = 0;
+                    int qw[4] = {0, 0, 0, 0};
+                    for (int k = 0; k < 4; ++k) {
+                        const uint32_t clamped_j = std::min<uint32_t>(static_cast<uint32_t>(j4[k]), max_j);
+                        sj[k] = static_cast<uint16_t>(skin_base + clamped_j);
+                        qw[k] = static_cast<int>(std::lround(sw[k] * 255.0f));
+                        qsum += qw[k];
+                        if (sw[k] > sw[max_k]) max_k = k;
+                    }
+                    qw[max_k] = std::clamp(qw[max_k] + (255 - qsum), 0, 255);
+                    rv.j0 = sj[0]; rv.j1 = sj[1]; rv.j2 = sj[2]; rv.j3 = sj[3];
+                    rv.w0 = static_cast<uint8_t>(qw[0]);
+                    rv.w1 = static_cast<uint8_t>(qw[1]);
+                    rv.w2 = static_cast<uint8_t>(qw[2]);
+                    rv.w3 = static_cast<uint8_t>(qw[3]);
+                } else {
+                    rv.j0 = static_cast<uint16_t>(ref.node_idx);
+                    rv.j1 = rv.j2 = rv.j3 = 0u;
+                    rv.w0 = 255u; rv.w1 = rv.w2 = rv.w3 = 0u;
+                }
                 out.vertices[v_base + v] = rv;
 
                 if (include_in_bounds) {
-                    const float wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
-                    const float wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
-                    const float wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+                    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+                    if (is_skinned) {
+                        for (int k = 0; k < 4; ++k) {
+                            if (sw[k] <= 1e-6f) continue;
+                            const Mat4& jm = base_full_pose[sj[k]];
+                            wx += sw[k] * (jm.m[0] * p3[0] + jm.m[4] * p3[1] + jm.m[8] * p3[2] + jm.m[12]);
+                            wy += sw[k] * (jm.m[1] * p3[0] + jm.m[5] * p3[1] + jm.m[9] * p3[2] + jm.m[13]);
+                            wz += sw[k] * (jm.m[2] * p3[0] + jm.m[6] * p3[1] + jm.m[10] * p3[2] + jm.m[14]);
+                        }
+                    } else {
+                        wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
+                        wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
+                        wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+                    }
                     bmin[0] = std::min(bmin[0], wx); bmax[0] = std::max(bmax[0], wx);
                     bmin[1] = std::min(bmin[1], wy); bmax[1] = std::max(bmax[1], wy);
                     bmin[2] = std::min(bmin[2], wz); bmax[2] = std::max(bmax[2], wz);
@@ -773,6 +971,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 continue;
             }
             ChannelSample cs{};
+            cs.studio_door_rotation = pc.meta.key_lower == "thiefdoorcycle" &&
+                ch.target_path == cgltf_animation_path_type_rotation && ch.target_node->name != nullptr &&
+                std::string_view(ch.target_node->name) == "ThiefDoorPivot";
             cs.node_idx = static_cast<uint32_t>(nid);
             cs.path = ch.target_path;
             cs.interp = ch.sampler->interpolation;
@@ -787,6 +988,19 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             cs.values.resize(out_count * dim, 0.0f);
             for (size_t k = 0; k < out_count; ++k) {
                 cgltf_accessor_read_float(ch.sampler->output, k, cs.values.data() + k * dim, dim);
+            }
+            if (pc.meta.key_lower == "idle" && blink_node[static_cast<size_t>(nid)] != 0u &&
+                cs.path != cgltf_animation_path_type_rotation) {
+                // Drop the baked eye squash (scale -> ~0 / compensating translation) so Idle never blinks on its own.
+                bool squash = false;
+                for (const float v : cs.values) {
+                    if ((cs.path == cgltf_animation_path_type_scale && v < 0.05f) ||
+                        (cs.path == cgltf_animation_path_type_translation && std::fabs(v) > 0.3f)) {
+                        squash = true;
+                        break;
+                    }
+                }
+                if (squash) continue;
             }
             if (pc.meta.key_lower == "blink" && cs.path == cgltf_animation_path_type_rotation) {
                 const char* tnm = (ch.target_node->name != nullptr) ? ch.target_node->name : "";
@@ -807,6 +1021,13 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
 
         if (pc.channels.empty()) continue;
+        if (std::any_of(pc.channels.begin(), pc.channels.end(),
+                        [](const ChannelSample& ch) { return ch.studio_door_rotation; })) {
+            // Expose the same non-looping clip as the procedural hills to both renderers.
+            pc.meta.name = "Raid";
+            pc.meta.key_lower = "raid";
+            max_t = 3.51f;
+        }
         pc.meta.duration = std::isfinite(max_t) && max_t > 0.0f ? max_t : 0.0f;
         uint32_t frames = 2u;
         if (pc.meta.duration > 1e-4f && std::isfinite(fps) && fps > 0.0f) {
@@ -825,12 +1046,86 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         prepared.push_back(std::move(pc));
     }
 
+    // Capture the open -> fully-closed local pose of every translation/scale-driven eyelid in the "Blink" clip so the
+    // GPU can replay it per ant (irregular human-like timing) on top of whatever body clip is playing.
+    for (const PreparedClip& pc : prepared) {
+        if (pc.meta.key_lower != "blink") continue;
+        for (uint32_t ni = 0; ni < node_count && out.eyelid_blinks.size() < kMaxEyelidBlinks; ++ni) {
+            if (blink_node[ni] == 0u) continue;
+            std::vector<const ChannelSample*> chans;
+            std::vector<float> key_times;
+            for (const ChannelSample& cs : pc.channels) {
+                if (cs.node_idx != ni) continue;
+                chans.push_back(&cs);
+                key_times.insert(key_times.end(), cs.times.begin(), cs.times.end());
+            }
+            if (chans.empty() || key_times.empty()) continue;
+            struct Trs { float t[3]; float r[4]; float s[3]; };
+            auto eval = [&](float time_s) noexcept {
+                Trs v{};
+                std::memcpy(v.t, rest[ni].t, sizeof(v.t));
+                std::memcpy(v.r, rest[ni].r, sizeof(v.r));
+                std::memcpy(v.s, rest[ni].s, sizeof(v.s));
+                for (const ChannelSample* cs : chans) {
+                    float tmp[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    sample_channel_at(*cs, time_s, tmp);
+                    if (cs->path == cgltf_animation_path_type_translation) std::memcpy(v.t, tmp, sizeof(v.t));
+                    else if (cs->path == cgltf_animation_path_type_rotation) std::memcpy(v.r, tmp, sizeof(v.r));
+                    else if (cs->path == cgltf_animation_path_type_scale) std::memcpy(v.s, tmp, sizeof(v.s));
+                }
+                return v;
+            };
+            const float t_open = *std::min_element(key_times.begin(), key_times.end());
+            const Trs open = eval(t_open);
+            Trs closed = open;
+            float best = 1e-4f;
+            for (const float kt : key_times) {
+                const Trs cand = eval(kt);
+                float dev = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    dev += std::fabs(cand.t[k] - open.t[k]) + std::fabs(cand.s[k] - open.s[k]);
+                }
+                dev += 1.0f - std::fabs(cand.r[0] * open.r[0] + cand.r[1] * open.r[1] + cand.r[2] * open.r[2] + cand.r[3] * open.r[3]);
+                if (dev > best) { best = dev; closed = cand; }
+            }
+            if (best <= 1e-4f) continue;
+            EyelidBlink lid{};
+            lid.node = static_cast<int32_t>(ni);
+            lid.parent = rest[ni].parent;
+            const Mat4 mo = mat4_from_trs(open.t, open.r, open.s);
+            const Mat4 mc = mat4_from_trs(closed.t, closed.r, closed.s);
+            for (size_t row = 0; row < 3u; ++row) {
+                for (size_t col = 0; col < 4u; ++col) {
+                    lid.open[row * 4u + col] = mo.m[col * 4u + row];
+                    lid.closed[row * 4u + col] = mc.m[col * 4u + row];
+                }
+            }
+            out.eyelid_blinks.push_back(lid);
+        }
+        break;
+    }
+
     if (prepared.empty()) {
-        // Static rest-pose asset: pre-bake base_world[node_idx] directly into vertex positions and
-        // cofactor-transformed normals so GPU shaders skip all pose texelFetch + 3x3 cofactor math!
+        // Static rest-pose asset: pre-bake base_world[node_idx] (or blended skin rest pose) directly into vertex
+        // positions and cofactor-transformed normals so GPU shaders skip all pose texelFetch + 3x3 cofactor math!
         for (RigidVertex& rv : out.vertices) {
-            const uint32_t ni = std::min<uint32_t>(rv.node_idx, node_count - 1u);
-            const Mat4& wm = base_world[ni];
+            Mat4 wm{};
+            if ((rv.flags & kRigidFlagSkinned) != 0u) {
+                std::memset(wm.m, 0, sizeof(wm.m));
+                const uint16_t js[4] = {rv.j0, rv.j1, rv.j2, rv.j3};
+                const float ws[4] = {
+                    static_cast<float>(rv.w0) / 255.0f, static_cast<float>(rv.w1) / 255.0f,
+                    static_cast<float>(rv.w2) / 255.0f, static_cast<float>(rv.w3) / 255.0f
+                };
+                for (int k = 0; k < 4; ++k) {
+                    if (ws[k] <= 1e-6f) continue;
+                    const Mat4& jm = base_full_pose[std::min<uint32_t>(js[k], total_pose_slots - 1u)];
+                    for (int c = 0; c < 16; ++c) wm.m[c] += ws[k] * jm.m[c];
+                }
+                rv.flags = static_cast<uint8_t>(rv.flags & ~kRigidFlagSkinned);
+            } else {
+                wm = base_world[std::min<uint32_t>(rv.node_idx, node_count - 1u)];
+            }
             const float px = rv.px, py = rv.py, pz = rv.pz;
             rv.px = wm.m[0] * px + wm.m[4] * py + wm.m[8] * pz + wm.m[12];
             rv.py = wm.m[1] * px + wm.m[5] * py + wm.m[9] * pz + wm.m[13];
@@ -869,8 +1164,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     }
 
     out.pose_rows = total_rows;
-    out.pose_rgba32f.resize(static_cast<size_t>(node_count) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
-    write_pose_row(out.pose_rgba32f, 0u, node_count, base_world);
+    out.pose_rgba32f.resize(static_cast<size_t>(total_pose_slots) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
+    write_pose_row(out.pose_rgba32f, 0u, total_pose_slots, base_full_pose);
 
     struct NodeTrs {
         float t[3];
@@ -880,10 +1175,22 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     };
     std::vector<NodeTrs> frame_trs(node_count);
     std::vector<Mat4> frame_world(node_count);
+    std::vector<Mat4> frame_full_pose(total_pose_slots);
+
+    auto store_frame = [&](uint32_t row) {
+        for (uint32_t ni = 0; ni < node_count; ++ni) frame_full_pose[ni] = frame_world[ni];
+        for (size_t s = 0; s < skin_slots.size(); ++s) {
+            frame_full_pose[node_count + static_cast<uint32_t>(s)] =
+                mat4_mul(frame_world[skin_slots[s].joint_node], skin_slots[s].ibm);
+        }
+        write_pose_row(out.pose_rgba32f, row, total_pose_slots, frame_full_pose);
+    };
 
     for (const PreparedClip& pc : prepared) {
         out.clips.push_back(pc.meta);
         const uint32_t frames = pc.meta.frame_count;
+        const bool strut = combat_head < node_count &&
+            (pc.meta.key_lower == "walk" || pc.meta.key_lower == "carrywalk");
         for (uint32_t fi = 0; fi < frames; ++fi) {
             const float u = (frames > 1u) ? (static_cast<float>(fi) / static_cast<float>(frames - 1u)) : 0.0f;
             const float sample_t = u * pc.meta.duration;
@@ -896,7 +1203,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             }
             for (const ChannelSample& cs : pc.channels) {
                 float val[4] = {};
-                sample_channel_at(cs, sample_t, val);
+                sample_channel_at(cs, cs.studio_door_rotation ? studio_door_time(sample_t) : sample_t, val);
                 NodeTrs& nt = frame_trs[cs.node_idx];
                 nt.overridden = true;
                 if (cs.path == cgltf_animation_path_type_translation) {
@@ -921,14 +1228,16 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 rt.t[2] = rest[static_cast<uint32_t>(root_bone_idx)].t[2];
             }
             for (uint32_t ni : node_order) {
-                const Mat4 local = (!frame_trs[ni].overridden && rest[ni].has_matrix)
+                Mat4 local = (!frame_trs[ni].overridden && rest[ni].has_matrix)
                     ? rest[ni].matrix
                     : mat4_from_trs(frame_trs[ni].t, frame_trs[ni].r, frame_trs[ni].s);
+                // Keep the neck anchor fixed and propagate to all children, including blink hinges.
+                if (strut && ni == combat_head) local = mat4_mul(local, combat_strut(u, !compact_combat));
                 frame_world[ni] = (rest[ni].parent >= 0)
                     ? mat4_mul(frame_world[static_cast<uint32_t>(rest[ni].parent)], local)
                     : local;
             }
-            write_pose_row(out.pose_rgba32f, pc.meta.start_row + fi, node_count, frame_world);
+            store_frame(pc.meta.start_row + fi);
         }
     }
 

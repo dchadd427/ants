@@ -753,9 +753,9 @@ def _build_burrow_clip(
             qa = quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=a_rx * k, rz=side * a_rz * k))
             ov[a_n] = {}
             if ant_class == "combat":
-                qa = quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=0.25 * air_w, rz=-side * 0.57 * air_w))
+                qa = quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=0.25 * air_w, rz=-side * 0.14 * air_w))
                 x, y, z = _rest_t(scene, a_n)
-                ov[a_n]["translation"] = (x - side * 0.10 * air_w, y, z)
+                ov[a_n]["translation"] = (x + side * 0.026 * air_w, y, z)
                 extra.setdefault((a_n, "translation"), []).append(ov[a_n]["translation"])
             ov[a_n]["rotation"] = qa
             arm_rs[a_n].append(qa)

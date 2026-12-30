@@ -49,9 +49,13 @@ uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
 int main(int argc, char* argv[]) {
     bool require_gl = false;
     bool bench_retina = false;
+    std::string studio_dir;
     std::string dump_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
+            require_gl = true;
+        } else if (std::strcmp(argv[i], "--studio-models") == 0 && i + 1 < argc) {
+            studio_dir = argv[++i];
             require_gl = true;
         } else if (std::strcmp(argv[i], "--bench-retina") == 0) {
             bench_retina = true;
@@ -62,7 +66,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << "=== test_gl3d_smoke ===\n";
 
-    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
+    const std::string models_dir = studio_dir.empty()
+        ? ants::app::render3d::discover_models_3d_dir({}, {}) : studio_dir;
     gl3d_smoke::run_cpu_tests(models_dir);
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -872,6 +877,23 @@ int main(int argc, char* argv[]) {
             // Direct UnitsRenderer3D::collect() unit verification inside the live GL context
             ModelPackBundle u_bundle;
             ASSERT_TRUE(u_bundle.load_from_dir(models_dir, false, nullptr));
+            if (!studio_dir.empty()) {
+                for (const auto& entry : u_bundle.ants_pack().entries()) {
+                    const uint8_t* data = nullptr;
+                    size_t size = 0u;
+                    ASSERT_TRUE(u_bundle.ants_pack().read_entry(entry.name, data, size));
+                    BakedGltfCpu cpu{};
+                    ASSERT_TRUE(bake_glb_cpu(data, size, true, cpu));
+                    size_t skinned = 0u;
+                    for (const auto& v : cpu.vertices) {
+                        if ((v.flags & kRigidFlagSkinned) == 0u) continue;
+                        ++skinned;
+                        ASSERT_EQ(v.w0 + v.w1 + v.w2 + v.w3, 255);
+                        ASSERT_LT(std::max({v.j0, v.j1, v.j2, v.j3}), cpu.node_count);
+                    }
+                    ASSERT_GT(skinned, 0u);
+                }
+            }
             TextureLibrary3D u_tex;
             ASSERT_TRUE(u_tex.init(nullptr));
             ants::gl::GLuint u_inst_vbo = 0u;
@@ -882,6 +904,52 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(units_chk.init(u_bundle.ants_pack(), u_tex, u_inst_vbo, &u_err));
             ASSERT_TRUE(units_chk.ant_skeleton_model() != nullptr);
             ASSERT_TRUE(units_chk.combat_skeleton_model() != nullptr);
+
+            // Check the actual draw groups, including the hidden interval and the
+            // change from carrying Enter to empty-handed Hatch on the way out.
+            if (!studio_dir.empty()) {
+                for (uint8_t team = 0u; team < 4u; ++team) {
+                    const auto hill = make_anthill_surface(10, 10, team, true);
+                    ants::app::SceneList sc{};
+                    sc.map_width = sc.map_height = 32u;
+                    sc.structures.push_back({ants::app::SceneStructureKind::Anthill, -1, 0u, 10, 10, team, false});
+                    auto check_pose = [&](bool raid, uint32_t ms, const char* expected) {
+                        ants::app::SceneAnt a{};
+                        a.id = 2000u + team * 2u + (raid ? 1u : 0u);
+                        a.type = raid ? ants::sim::AntType::Thief : ants::sim::AntType::Worker;
+                        a.state = raid ? ants::sim::UnitState::Infiltrating : ants::sim::UnitState::EnteringBase;
+                        a.draw_x = (raid ? 12 : 10) * 32 + 16;
+                        a.draw_y = (raid ? 11 : 10) * 32 + 16;
+                        a.is_holding = !raid;
+                        a.clip_elapsed_ms = ms;
+                        sc.ants = {a};
+                        std::vector<WaterRipple> rip;
+                        std::vector<InstanceData3D> boxes;
+                        units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                        ASSERT_TRUE(boxes.empty());
+                        const auto* asset = units_chk.model(a.type);
+                        bool drawn = false;
+                        for (const auto& group : units_chk.draw_groups()) {
+                            if (group.asset != asset || group.instance_count == 0u) continue;
+                            drawn = true;
+                            if (!expected) continue;
+                            const auto& inst = units_chk.instances()[group.base_instance];
+                            ASSERT_NEAR(inst.x, raid ? hill.cap_wx : hill.crater_wx, 1e-4f);
+                            ASSERT_NEAR(inst.z, raid ? hill.cap_wz : hill.crater_wz, 1e-4f);
+                            const auto* part = asset->find_clip(expected);
+                            ASSERT_TRUE(part != nullptr);
+                            if (part) ASSERT_EQ(inst.clip_max_row, static_cast<float>(part->start_row + part->frame_count - 1u));
+                        }
+                        ASSERT_EQ(drawn, expected != nullptr);
+                    };
+                    check_pose(false, 200u, "carryenter");
+                    check_pose(false, 500u, nullptr);
+                    check_pose(false, 800u, "hatch");
+                    check_pose(true, 2530u, "steal");
+                    check_pose(true, 3000u, nullptr);
+                    check_pose(true, 3260u, "steal");
+                }
+            }
 
             auto run_death_collect = [&](ants::sim::AntType ant_type, uint8_t facing,
                                          ants::sim::UnitState st, uint16_t clip_id, uint32_t elapsed_ms,
@@ -943,7 +1011,7 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(ant_cnt, 1u);
             ASSERT_EQ(std_cnt, 0u);
             ASSERT_EQ(cbt_cnt, 0u);
-            ASSERT_EQ(box_cnt, 1u);
+            ASSERT_EQ(box_cnt, units_chk.has_embedded_lunchbox(ants::sim::AntType::Worker, 0u) ? 0u : 1u);
 
             // Stage 2 peak (u ~= 0.58, 530 ms): Worker routes to Standard skeleton inheriting East yaw (+pi/2); ant & box GONE
             run_death_collect(ants::sim::AntType::Worker, 2u, ants::sim::UnitState::Dead, 102u, 530u,
@@ -978,19 +1046,34 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(cbt_cnt, 0u);
 
             // Verify 3D analytical ant eye blinking across all 6 ant classes (Idle, Walking, Carrying):
-            // eyelid_closed_angle() > 0 drives collapse-free local +X eyelid hinge rotation via inst.phase in [0, 1].
+            // Studio Combat uses hinges, the other five studio rigs use local TRS keys.
+            ASSERT_EQ(u_tex.overflow_count(), 0u);
             for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
                 const auto atype = static_cast<ants::sim::AntType>(cls);
+                for (uint32_t lod = 0u; lod < UnitsRenderer3D::kLodCount; ++lod) {
+                    ASSERT_EQ(units_chk.has_embedded_lunchbox(atype, lod), !studio_dir.empty());
+                }
                 const GlModelAsset* amodel = units_chk.model(atype, 0u);
                 ASSERT_TRUE(amodel != nullptr);
-                ASSERT_GT(amodel->eyelid_closed_angle(), 0.5f);
+                if (studio_dir.empty() || atype == ants::sim::AntType::Combat) {
+                    ASSERT_GT(amodel->eyelid_closed_angle(), 0.5f);
+                } else {
+                    ASSERT_FALSE(amodel->eyelid_blinks().empty());
+                }
                 const BakedClip* bclip = amodel->find_clip("blink");
                 const BakedClip* iclip = amodel->find_clip("idle");
                 const BakedClip* wclip = amodel->find_clip("walk");
                 ASSERT_TRUE(bclip != nullptr);
                 ASSERT_TRUE(iclip != nullptr);
                 ASSERT_TRUE(wclip != nullptr);
-                ASSERT_GE(bclip->duration, 2.60f);
+                if (studio_dir.empty()) {
+                    ASSERT_GE(bclip->duration, 2.60f);
+                } else {
+                    ASSERT_NEAR(bclip->duration, 0.36f, 0.001f);
+                    const GlModelAsset* distant = units_chk.model(atype, 1u);
+                    ASSERT_TRUE(distant != nullptr);
+                    ASSERT_TRUE(distant->has_eyelid_blink());
+                }
 
                 ants::app::SceneList bsc{};
                 bsc.map_width = 32u;
@@ -1335,6 +1418,12 @@ int main(int argc, char* argv[]) {
                 auto border = snap;
                 border.fog_of_war_enabled = false;
                 border.ants.clear();
+                renderer.camera().set_zoom(3.0f, 480, 270, level.width, level.height);
+                renderer.camera().center_on(31 * 32, 4 * 32, level.width, level.height);
+                renderer.begin_frame();
+                renderer.render_world(border, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.request_screenshot(dump_dir + "/treasure_top.png");
+                renderer.end_frame();
                 // The north-east and south-west approaches have neighboring obstacles.
                 for (const auto& pos : std::array<std::array<int, 2>, 8>{{
                          {31, 2}, {33, 2}, {30, 3}, {34, 2}, {35, 4}, {31, 5}, {32, 5}, {34, 5}}}) {
@@ -1819,8 +1908,15 @@ int main(int argc, char* argv[]) {
                     std::cout << " [ant depth pixels] day=" << day_ant_px << " snow=" << snow_ant_px
                               << " rain=" << rain_ant_px << "\n";
                     ASSERT_GT(day_ant_px, 12000u);
-                    ASSERT_GT(snow_ant_px, day_ant_px + 400u);
-                    ASSERT_GT(rain_ant_px, day_ant_px + 400u);
+                    if (studio_dir.empty()) {
+                        ASSERT_GT(snow_ant_px, day_ant_px + 400u);
+                        ASSERT_GT(rain_ant_px, day_ant_px + 400u);
+                    } else {
+                        // Studio masters have no jacket/poncho nodes. Lighting changes
+                        // below must preserve the full silhouette in each preset.
+                        ASSERT_EQ(snow_ant_px, day_ant_px);
+                        ASSERT_EQ(rain_ant_px, day_ant_px);
+                    }
 
                     size_t ant_diff_snow_day = 0u;
                     size_t ant_diff_rain_day = 0u;

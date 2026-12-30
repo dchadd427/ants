@@ -55,10 +55,92 @@ float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
 float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
 float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
 
-// Extracts per-pose-row model-space position of `"lunchbox_socket"` from the baked RGBA32F pose texture.
-std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* glb_bytes,
-                                                               size_t glb_size,
-                                                               const BakedGltfCpu& cpu) {
+// The Studio rig pitches around its feet. Recenter the baked pose, including
+// skin joints and props, before GPU interpolation so every facing shares the
+// same vertical path. Keep the head on axis until it clears the lip, then
+// follow the thorax. Compact clips have their own root motion.
+void center_studio_burrows(BakedGltfCpu& cpu, size_t root) {
+    const size_t stride = static_cast<size_t>(cpu.node_count) * 12u;
+    for (const auto& clip : cpu.clips) {
+        const bool steal = clip.key_lower == "steal";
+        const bool hatch = clip.key_lower == "hatch";
+        if ((!steal && !hatch && clip.key_lower != "enter") || clip.frame_count < 2u) continue;
+        for (uint32_t i = 0; i < clip.frame_count; ++i) {
+            const float u = static_cast<float>(i) / static_cast<float>(clip.frame_count - 1u);
+            const float t = u * clip.duration;
+            const float phase = hatch ? 1.0f - u : u;
+            const float weight = steal ? smooth01((t - 2.12f) / 0.38f) * (1.0f - smooth01((t - 3.30f) / 0.15f))
+                                       : smooth01(phase / 0.36f);
+            if (weight == 0.0f) continue;
+            const float body = steal ? smooth01((t - 2.56f) / 0.10f) * (1.0f - smooth01((t - 3.10f) / 0.10f))
+                                     : smooth01((phase - 0.47f) / 0.18f);
+            const float y = lerpf(0.65f, 0.39f, body);
+            const float z = lerpf(0.04f, -0.03f, body);
+            float* row = cpu.pose_rgba32f.data() + (clip.start_row + i) * stride;
+            const float* m = row + root * 12u;
+            const float dx = weight * (m[1] * y + m[2] * z + m[3]);
+            const float dz = weight * (m[9] * y + m[10] * z + m[11]);
+            // Finish the turn about the tracked point. Enter otherwise
+            // stops nearly horizontal, dragging the abdomen through the rim.
+            const float pitch = steal ? 0.65f * smooth01((t - 2.39f) / 0.12f) * (1.0f - smooth01((t - 2.51f) / 0.13f))
+                                      : 1.24f * smooth01((phase - 0.25f) / 0.22f);
+            const float cs = std::cos(pitch);
+            const float sn = std::sin(pitch);
+            const float pivot_y = m[5] * y + m[6] * z + m[7];
+            for (size_t j = 0; j < stride; j += 12u) {
+                row[j + 3u] -= dx;
+                row[j + 7u] -= pivot_y;
+                row[j + 11u] -= dz;
+                for (size_t col = j; col < j + 4u; ++col) {
+                    const float vy = row[col + 4u];
+                    const float vz = row[col + 8u];
+                    row[col + 4u] = cs * vy - sn * vz;
+                    row[col + 8u] = sn * vy + cs * vz;
+                }
+                row[j + 7u] += pivot_y;
+            }
+        }
+    }
+}
+
+// Enter has no box keys. Give carrying ants a separate pose range that
+// lowers the existing CarryIdle mesh into the shaft before the head follows.
+void add_carry_enter(BakedGltfCpu& cpu, size_t box) {
+    const auto* enter = cpu.find_clip("enter");
+    const auto* carry = cpu.find_clip("carryidle");
+    if (!enter || !carry || enter->frame_count < 2u || cpu.pose_rows + enter->frame_count > 4096u) return;
+    BakedClip deposit = *enter;
+    deposit.name = "CarryEnter";
+    deposit.key_lower = "carryenter";
+    deposit.start_row = cpu.pose_rows;
+    const size_t stride = static_cast<size_t>(cpu.node_count) * 12u;
+    cpu.pose_rows += deposit.frame_count;
+    cpu.pose_rgba32f.resize(cpu.pose_rows * stride);
+    const float* src = cpu.pose_rgba32f.data() + enter->start_row * stride;
+    float* dst = cpu.pose_rgba32f.data() + deposit.start_row * stride;
+    std::copy_n(src, deposit.frame_count * stride, dst);
+    const float* grip = cpu.pose_rgba32f.data() + carry->start_row * stride + box * 12u;
+    for (uint32_t i = 0; i < deposit.frame_count; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(deposit.frame_count - 1u);
+        float* prop = dst + i * stride + box * 12u;
+        const float drop = smooth01((u - 0.08f) / 0.28f);
+        const float scale = 1.0f - smooth01((u - 0.25f) / 0.12f);
+        for (size_t j = 0; j < 12u; ++j) prop[j] = grip[j] * scale;
+        prop[3] = grip[3] * (1.0f - drop);
+        prop[7] = lerpf(grip[7], -0.40f, drop);
+        prop[11] = grip[11] * (1.0f - drop);
+    }
+    cpu.clips.push_back(std::move(deposit));
+}
+
+// Extracts per-pose-row model-space position of `"lunchbox_socket"` from the baked RGBA32F pose texture,
+// and detects whether the GLB already embeds an animated `"Lunchbox"` mesh node (Studio Hyperreal packs).
+std::vector<std::array<float, 3>> prepare_ant_poses(const uint8_t* glb_bytes,
+                                                   size_t glb_size,
+                                                   BakedGltfCpu& cpu,
+                                                   bool& has_embedded_lunchbox_out, bool& studio) {
+    studio = false;
+    has_embedded_lunchbox_out = false;
     std::vector<std::array<float, 3>> rows;
     if (glb_bytes == nullptr || glb_size < 20u || cpu.node_count == 0u || cpu.pose_rows == 0u) {
         return rows;
@@ -70,13 +152,25 @@ std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* gl
     }
     int32_t sock_idx = -1;
     const size_t limit = std::min<size_t>(data->nodes_count, cpu.node_count);
+    size_t box = limit;
     for (size_t i = 0; i < limit; ++i) {
-        if (data->nodes[i].name != nullptr && std::strcmp(data->nodes[i].name, "lunchbox_socket") == 0) {
+        if (data->nodes[i].name == nullptr) continue;
+        if (std::strcmp(data->nodes[i].name, "Articulated stance") == 0) {
+            studio = true;
+            center_studio_burrows(cpu, i);
+        }
+        if (sock_idx < 0 && std::strcmp(data->nodes[i].name, "lunchbox_socket") == 0) {
             sock_idx = static_cast<int32_t>(i);
-            break;
+        }
+        if (data->nodes[i].mesh != nullptr &&
+            (std::strcmp(data->nodes[i].name, "Lunchbox") == 0 ||
+             std::strcmp(data->nodes[i].name, "lunchbox") == 0)) {
+            box = i;
+            has_embedded_lunchbox_out = true;
         }
     }
     cgltf_free(data);
+    if (studio && box < limit) add_carry_enter(cpu, box);
     if (sock_idx < 0) {
         return rows;
     }
@@ -456,12 +550,13 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
                 shutdown();
                 return false;
             }
+            lunchbox_sockets_[cls][lod] = prepare_ant_poses(
+                ptr, sz, cpu, has_embedded_lunchbox_[cls][lod], studio_rig_[cls][lod]);
             if (!models_[cls][lod].upload(cpu, tex_lib, shared_instance_vbo)) {
                 if (error_out != nullptr) *error_out = "failed to upload ant GLB " + entry_name;
                 shutdown();
                 return false;
             }
-            lunchbox_sockets_[cls][lod] = extract_lunchbox_socket_rows(ptr, sz, cpu);
             vram_bytes_ += models_[cls][lod].approx_vram_bytes();
         }
     }
@@ -492,6 +587,8 @@ void UnitsRenderer3D::shutdown() noexcept {
         for (size_t lod = 0; lod < kLodCount; ++lod) {
             models_[cls][lod].destroy();
             lunchbox_sockets_[cls][lod].clear();
+            has_embedded_lunchbox_[cls][lod] = false;
+            studio_rig_[cls][lod] = false;
         }
         buckets_[cls].clear();
     }
@@ -656,7 +753,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     anthills.reserve(4u);
     for (const SceneStructure& s : scene.structures) {
         if (s.kind != SceneStructureKind::Anthill) continue;
-        anthills.push_back(make_anthill_surface(s.anchor_col, s.anchor_row, s.team_or_kind));
+        anthills.push_back(make_anthill_surface(s.anchor_col, s.anchor_row, s.team_or_kind, studio_rig_[0][active_lod_]));
     }
 
     for (const SceneAnt& ant : scene.ants) {
@@ -982,13 +1079,22 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 clip_u = std::clamp(approx_sec / std::max(0.05f, sim_dur), 0.0f, 1.0f);
             }
-            pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
+            float sample_u = clip_u;
+            if (studio_rig_[cls_idx][active_lod_] && ant.state == ants::sim::UnitState::EnteringBase &&
+                ant.action != ants::sim::AntUnit::kActionHatch) {
+                const bool returning = clip_u >= 0.5f;
+                const char* key = returning ? "hatch" : (ant.is_holding ? "carryenter" : "enter");
+                if (const auto* part = model.find_clip(key)) clip = part;
+                const float phase = clamp01(std::min(clip_u, 1.0f - clip_u) / kStudioPlungeFraction);
+                sample_u = returning ? 1.0f - phase : phase;
+            }
+            pose_row = static_cast<float>(clip->start_row) + sample_u * static_cast<float>(clip->frame_count - 1u);
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
         // Overlay analytical eyelid blink directly on top of calm loops (Idle, CarryIdle, Walk,
         // CarryWalk, Swim, IdleWater) via vertex-shader hinge rotation so body motion never pops.
-        if (model.eyelid_closed_angle() > 0.01f && !is_land_death && !is_burn_overlay && !is_drowning &&
+        if (model.has_eyelid_blink() && !is_land_death && !is_burn_overlay && !is_drowning &&
             !ant.is_powering_up()) {
             const bool calm_state =
                 (ant.state == ants::sim::UnitState::Idle ||
@@ -1091,6 +1197,31 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     hill_y = pose.hill_y;
                     burrow_depth = pose.burrow_depth;
                     ant_scale *= pose.scale_mul;
+                    break;
+                }
+                if (is_infiltrating && dist_cap < 2.25f && hill.studio) {
+                    // The Studio flip starts earlier than compact Steal. Finish
+                    // horizontal travel before the nose reaches the sloped lip.
+                    const float t = clip_u * 3.51f;
+                    constexpr float back_x = 0.86f;
+                    constexpr float back_z = 0.51f;
+                    yaw = std::atan2(-back_x, -back_z);
+                    const float recoil = smooth01((t - 1.62f) / 0.35f);
+                    const float launch = smooth01((t - 2.05f) / 0.45f);
+                    const float exit = smooth01((t - 3.30f) / 0.17f);
+                    const float stand = 0.52f;
+                    const float radius = (stand + 0.72f * recoil) * (1.0f - launch) + stand * exit;
+                    render_wx = hill.cap_wx + back_x * radius;
+                    render_wz = hill.cap_wz + back_z * radius;
+                    const float dive = smooth01((t - 2.48f) / 0.26f);
+                    const float emerge = smooth01((t - 3.17f) / 0.16f);
+                    burrow_depth = dive * (1.0f - emerge);
+                    const float tuck = smooth01((t - 2.38f) / 0.19f) * (1.0f - smooth01((t - 3.24f) / 0.18f));
+                    ant_scale *= 1.0f - 0.30f * tuck;
+                    const float arc = 0.50f * std::sin(3.14159265f * recoil);
+                    const float lip = launch * (1.0f - exit);
+                    const float sink = lerpf(0.65f, 1.30f, smooth01((t - 2.78f) / 0.30f));
+                    hill_y = 0.03f + arc + hill.cap_y * lip - sink * burrow_depth;
                     break;
                 }
                 if (is_infiltrating && dist_cap < 2.25f) {
@@ -1260,8 +1391,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         // Hide lunchbox smoothly before the ant pitches head-first into the dark crater throat
         // or once the fallen ant begins morphing into the 3D Ant Skeleton (u >= 0.30).
         const bool hide_death_lunchbox = is_land_death && death_u >= 0.30f;
-        if (ant.is_holding && !submerged && !is_diving && !is_exiting && !is_burn_overlay &&
-            !hide_death_lunchbox && burrow_depth < 0.18f) {
+        if (ant.is_holding && !has_embedded_lunchbox_[cls_idx][active_lod_] && !submerged && !is_diving &&
+            !is_exiting && !is_burn_overlay && !hide_death_lunchbox && burrow_depth < 0.18f) {
             const float box_fade = 1.0f - smooth01(burrow_depth / 0.18f);
             // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
             // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
