@@ -23,6 +23,34 @@
       "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
     },
     {
+      "id": "sdl3_locked_move_doubled",
+      "file": "web/player_viewport.js",
+      "old": "    if (sawLockedPointerMove) return;",
+      "new": "",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_pointermove_default_left_button",
+      "file": "web/player_viewport.js",
+      "old": "button: -1, buttons: buttons || 0 }, at.clientX, at.clientY)",
+      "new": "button: 0, buttons: buttons || 0 }, at.clientX, at.clientY)",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_hand_to_game_omits_pointer_event",
+      "file": "web/player_viewport.js",
+      "old": "var pev = ptrKind ? makeMousePointerEvent(ptrKind,",
+      "new": "var pev = false ? makeMousePointerEvent(ptrKind,",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_click_doubled",
+      "file": "web/player_viewport.js",
+      "old": "if (e.type === 'mousedown' && sawLockedPointerDownButton === e.button) { sawLockedPointerDownButton = -1; return; }",
+      "new": "",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
       "id": "handover_without_the_lock",
       "file": "web/player_boot.js",
       "old": "lock: antsLock, stage: stageElement,",

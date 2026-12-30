@@ -576,6 +576,440 @@ try {
                 dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, isTrusted: true, button: 0, buttons: 1, clientX: 260, clientY: 200 }));
                 expect('countdown #161: overlay modal still blocks pointer lock during countdown', lockRequests, beforeModalClick);
             }
+
+            // ---- SDL3 Emscripten PointerEvent + MouseEvent pipeline regression (#733) ----
+            // SDL3's Emscripten backend listens on canvas pointerenter/pointerleave/pointercancel/pointerdown/pointermove/pointerup
+            // and document pointerup (sdlEventHandlerMouseButtonUpGlobal) + document mousemove/mousedown/mouseup (Module.SDL3.mouse_*).
+            {
+                const makeTarget2 = (name) => {
+                    const cap = {}, bub = {};
+                    const add = (type, fn, opts) => {
+                        const useCap = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+                        const map = useCap ? cap : bub;
+                        (map[type] = map[type] || []).push(fn);
+                    };
+                    return { name, cap, bub, addEventListener: add, removeEventListener() {}, style: {}, classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } }, setAttribute() {}, getAttribute() { return null; } };
+                };
+                const win2 = makeTarget2('window');
+                const doc2 = makeTarget2('document');
+                const stage2 = makeTarget2('stage');
+                const box2 = makeTarget2('box');
+                const canvas2 = makeTarget2('canvas');
+                const docEl2 = makeTarget2('html');
+                const body2 = makeTarget2('body');
+
+                const rect2 = { left: 100, top: 50, width: 960, height: 540 };
+                canvas2.getBoundingClientRect = () => rect2;
+                box2.getBoundingClientRect = () => rect2;
+                stage2.clientWidth = 1280; stage2.clientHeight = 720;
+                stage2.contains = (el) => el === stage2 || el === box2 || el === canvas2;
+                box2.contains = (el) => el === box2 || el === canvas2;
+
+                let lockReq2 = 0;
+                let unlockReq2 = 0;
+                let fX = 200, fY = 150;
+                canvas2.requestPointerLock = () => { lockReq2++; };
+                doc2.pointerLockElement = null;
+                doc2.fullscreenEnabled = true;
+                doc2.fullscreenElement = null;
+                doc2.exitPointerLock = () => {
+                    unlockReq2++;
+                    doc2.pointerLockElement = null;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false });
+                };
+                doc2.body = body2;
+                doc2.documentElement = docEl2;
+                doc2.getElementById = (id) => ({ 'game-stage': stage2, 'game-container': box2, canvas: canvas2 }[id] || null);
+                doc2.querySelector = () => null;
+                doc2.querySelectorAll = () => [];
+                doc2.elementFromPoint = () => stage2;
+
+                const dispatch2 = (path, ev) => {
+                    ev.target = path[path.length - 1];
+                    let stopped = false, immediate = false;
+                    ev.stopPropagation = () => { stopped = true; };
+                    ev.stopImmediatePropagation = () => { stopped = true; immediate = true; };
+                    ev.preventDefault = () => { ev.defaultPrevented = true; };
+                    for (let i = 0; i < path.length; i++) {
+                        if (stopped) break;
+                        const node = path[i];
+                        ev.currentTarget = node;
+                        immediate = false;
+                        for (const fn of (node.cap[ev.type] || [])) {
+                            fn(ev);
+                            if (immediate) break;
+                        }
+                    }
+                    for (let i = path.length - 1; i >= 0; i--) {
+                        if (stopped) break;
+                        const node = path[i];
+                        if (i < path.length - 1 && !ev.bubbles) break;
+                        ev.currentTarget = node;
+                        immediate = false;
+                        for (const fn of (node.bub[ev.type] || [])) {
+                            fn(ev);
+                            if (immediate) break;
+                        }
+                    }
+                };
+                canvas2.dispatchEvent = (ev) => { dispatch2([win2, doc2, stage2, box2, canvas2], ev); return true; };
+
+                function FrozenMouse2(type, init) {
+                    init = init || {};
+                    this.type = type;
+                    this.bubbles = !!init.bubbles;
+                    this.cancelable = !!init.cancelable;
+                    this.isTrusted = !!init.isTrusted;
+                    this.button = typeof init.button === 'number' ? init.button : 0;
+                    this.buttons = init.buttons || 0;
+                    this.detail = init.detail || 0;
+                    this.movementX = init.movementX || 0;
+                    this.movementY = init.movementY || 0;
+                    this.relatedTarget = init.relatedTarget || null;
+                    this.ctrlKey = !!init.ctrlKey;
+                    this.shiftKey = !!init.shiftKey;
+                    this.altKey = !!init.altKey;
+                    this.metaKey = !!init.metaKey;
+                    this._clientX = typeof init.clientX === 'number' ? init.clientX : 0;
+                    this._clientY = typeof init.clientY === 'number' ? init.clientY : 0;
+                }
+                Object.defineProperty(FrozenMouse2.prototype, 'clientX', {
+                    get() { return doc2.pointerLockElement ? fX : this._clientX; },
+                    enumerable: true, configurable: true,
+                });
+                Object.defineProperty(FrozenMouse2.prototype, 'clientY', {
+                    get() { return doc2.pointerLockElement ? fY : this._clientY; },
+                    enumerable: true, configurable: true,
+                });
+                // Simulate browser ignoring movementX/movementY in PointerEvent constructor unless explicitly pinned
+                function FrozenPointer2(type, init) {
+                    FrozenMouse2.call(this, type, init);
+                    init = init || {};
+                    this.pointerId = typeof init.pointerId === 'number' ? init.pointerId : 1;
+                    this.pointerType = init.pointerType || 'mouse';
+                    this.isPrimary = init.isPrimary !== undefined ? !!init.isPrimary : true;
+                    if (!init.isTrusted) { this.movementX = 0; this.movementY = 0; }
+                }
+                FrozenPointer2.prototype = Object.create(FrozenMouse2.prototype);
+                FrozenPointer2.prototype.constructor = FrozenPointer2;
+
+                function FrozenWheel2(type, init) {
+                    FrozenMouse2.call(this, type, init);
+                    this.deltaX = (init && init.deltaX) || 0;
+                    this.deltaY = (init && init.deltaY) || 0;
+                    this.deltaZ = (init && init.deltaZ) || 0;
+                    this.deltaMode = (init && init.deltaMode) || 0;
+                }
+                FrozenWheel2.prototype = Object.create(FrozenMouse2.prototype);
+                FrozenWheel2.prototype.constructor = FrozenWheel2;
+
+                win2.document = doc2;
+                win2.localStorage = makeStorage({});
+                win2.getComputedStyle = () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' });
+                win2.devicePixelRatio = 1;
+                win2.dispatchEvent = () => true;
+                win2.MouseEvent = FrozenMouse2;
+                win2.PointerEvent = FrozenPointer2;
+                win2.WheelEvent = FrozenWheel2;
+                win2.Event = function (t) { this.type = t; };
+                win2.screen = { width: 1280, height: 720 };
+
+                const sdl3State = { mouse_x: 0, mouse_y: 0, mouse_buttons: [false, false, false, false, false], has_pointer_lock: false };
+                const fakeMod2 = { SDL3: sdl3State, _ants_match_running: () => 1, _ants_probe: () => -1 };
+                new Function(
+                    'window', 'document', 'navigator', 'screen', 'canvas', 'isReadyToPlay',
+                    'ANTS_PAGE', 'ANTS_ASPECT', 'ANTS_ASPECT_SOURCE', 'ANTS_ARGS', 'ANTS_REPLAY_MODE',
+                    'Module', 'MouseEvent', 'PointerEvent', 'WheelEvent', 'Event',
+                    'setInterval', 'setTimeout', 'clearTimeout', 'clearInterval',
+                    vpSource
+                )(
+                    win2, doc2, { userAgent: 'Mozilla/5.0 Chrome/134.0.0.0 Safari/537.36' },
+                    win2.screen, canvas2, true, P, '16:9', 'default', [], false,
+                    fakeMod2, FrozenMouse2, FrozenPointer2, FrozenWheel2, win2.Event,
+                    () => 0, () => 0, () => {}, () => {}
+                );
+
+                // Register SDL3's exact Emscripten callbacks AFTER player_viewport.js loads
+                const sdl3CanvasLog = [];
+                const sdl3GlobalUpLog = [];
+                const handlePointerGeneric = (ev) => {
+                    const r = canvas2.getBoundingClientRect();
+                    sdl3CanvasLog.push({
+                        type: ev.type,
+                        pointerType: ev.pointerType,
+                        pointerId: ev.pointerId,
+                        isPrimary: ev.isPrimary,
+                        button: ev.button,
+                        buttons: ev.buttons,
+                        targetX: ev.clientX - r.left,
+                        targetY: ev.clientY - r.top,
+                        movementX: ev.movementX,
+                        movementY: ev.movementY,
+                        shiftKey: !!ev.shiftKey,
+                    });
+                };
+                const handlePointerLeave = (ev) => {
+                    const r = canvas2.getBoundingClientRect();
+                    sdl3CanvasLog.push({ type: ev.type, pointerType: ev.pointerType, button: ev.button, targetX: ev.clientX - r.left, targetY: ev.clientY - r.top });
+                };
+                canvas2.addEventListener('pointerenter', (ev) => sdl3CanvasLog.push({ type: 'pointerenter', pointerType: ev.pointerType }), false);
+                canvas2.addEventListener('pointerleave', handlePointerLeave, false);
+                canvas2.addEventListener('pointercancel', handlePointerLeave, false);
+                canvas2.addEventListener('pointerdown', handlePointerGeneric, false);
+                canvas2.addEventListener('pointermove', handlePointerGeneric, false);
+                canvas2.addEventListener('pointerup', handlePointerGeneric, false);
+                doc2.addEventListener('pointerup', (ev) => {
+                    if (ev.pointerType === 'mouse') {
+                        sdl3GlobalUpLog.push({ type: ev.type, button: ev.button, buttons: ev.buttons, clientX: ev.clientX, clientY: ev.clientY });
+                    }
+                }, false);
+                doc2.addEventListener('mousemove', (ev) => { sdl3State.mouse_x = ev.clientX; sdl3State.mouse_y = ev.clientY; }, false);
+                doc2.addEventListener('mousedown', (ev) => { if (ev.button >= 0 && ev.button < 5) sdl3State.mouse_buttons[ev.button] = true; }, false);
+                doc2.addEventListener('mouseup', (ev) => { if (ev.button >= 0 && ev.button < 5) sdl3State.mouse_buttons[ev.button] = false; }, false);
+                doc2.addEventListener('pointerlockchange', () => { sdl3State.has_pointer_lock = !!doc2.pointerLockElement; }, false);
+
+                // 1. User clicks canvas at (200, 150) -> browser fires pointerdown + mousedown -> requests pointer lock
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: clicking canvas requests pointer lock', lockReq2, 1);
+
+                doc2.pointerLockElement = canvas2;
+                fX = 200; fY = 150;
+                dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false });
+                expect('sdl3 #733: SDL3 never sees pointerlockchange', sdl3State.has_pointer_lock, false);
+                // Release initial click while locked
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+
+                // 2. Paired browser pointermove + mousemove (+80, +45) with frozen anchor (200, 150):
+                //    MUST deliver exactly ONE pointermove at moved coords (180, 145) (client 280, 195), button -1, ZERO 2x doubling!
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 80, movementY: 45 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150, movementX: 80, movementY: 45 }));
+                expect('sdl3 #733: paired pointermove+mousemove delivers 1x delta (no 2x doubling) and button=-1', sdl3CanvasLog, [{
+                    type: 'pointermove', pointerType: 'mouse', pointerId: 1, isPrimary: true,
+                    button: -1, buttons: 0, targetX: 180, targetY: 145, movementX: 80, movementY: 45, shiftKey: false,
+                }]);
+                expect('sdl3 #733: Module.SDL3.mouse_x/mouse_y track pinned locked cursor', [sdl3State.mouse_x, sdl3State.mouse_y], [280, 195]);
+
+                // Second paired move (-30, +20) -> target (150, 165), client (250, 215)
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -30, movementY: 20 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150, movementX: -30, movementY: 20 }));
+                expect('sdl3 #733: second paired move accumulates 1x delta cleanly', [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY], [1, 150, 165]);
+
+                // 3. Paired pointerdown+mousedown, chorded right-click, and paired pointerup+mouseup: zero double-clicks + document global up
+                sdl3CanvasLog.length = 0;
+                sdl3GlobalUpLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, shiftKey: true, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, shiftKey: true, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: paired pointerdown+mousedown delivers exactly one SDL3 pointerdown at locked cursor', [sdl3CanvasLog.length, sdl3CanvasLog[0].type, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY, sdl3CanvasLog[0].button, sdl3CanvasLog[0].buttons, sdl3CanvasLog[0].shiftKey, sdl3State.mouse_buttons[0]], [1, 'pointerdown', 150, 165, 0, 1, true, true]);
+
+                // Chorded right button press & release while left button stays held (W3C fires pointermove+mousedown / pointermove+mouseup)
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 2, buttons: 3, movementX: 0, movementY: 0, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 2, buttons: 3, clientX: 200, clientY: 150 }));
+                const chordDowns = sdl3CanvasLog.filter((e) => e.type === 'pointerdown');
+                expect('sdl3 #733: chorded right-press delivers one SDL3 pointerdown for button 2', [chordDowns.length, chordDowns[0] && chordDowns[0].button, chordDowns[0] && chordDowns[0].buttons, sdl3State.mouse_buttons[2]], [1, 2, 3, true]);
+
+                sdl3CanvasLog.length = 0;
+                sdl3GlobalUpLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 2, buttons: 1, movementX: 0, movementY: 0, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 2, buttons: 1, clientX: 200, clientY: 150 }));
+                const chordUps = sdl3CanvasLog.filter((e) => e.type === 'pointerup');
+                expect('sdl3 #733: chorded right-release delivers one SDL3 pointerup for button 2', [chordUps.length, chordUps[0] && chordUps[0].button, chordUps[0] && chordUps[0].buttons, sdl3GlobalUpLog.length, sdl3State.mouse_buttons[2], sdl3State.mouse_buttons[0]], [1, 2, 1, 1, false, true]);
+
+                // Release left button
+                sdl3CanvasLog.length = 0;
+                sdl3GlobalUpLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: paired pointerup+mouseup delivers one canvas pointerup and one bubbling document pointerup with pinned coords', [sdl3CanvasLog.length, sdl3CanvasLog[0].type, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY, sdl3GlobalUpLog, sdl3State.mouse_buttons[0]], [1, 'pointerup', 150, 165, [{ type: 'pointerup', button: 0, buttons: 0, clientX: 250, clientY: 215 }], false]);
+
+                // 4. Direct drag-up on document ([doc2]-targeted pointerup while locked): blocked & re-dispatched with pinned coords
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 1, movementX: 40, movementY: 10, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, buttons: 1, movementX: 40, movementY: 10, clientX: 200, clientY: 150 }));
+                sdl3CanvasLog.length = 0;
+                sdl3GlobalUpLog.length = 0;
+                dispatch2([doc2], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: direct document pointerup delivers pinned (290, 225) with cleared button bit to SDL3 global mouseup', [sdl3CanvasLog.length, sdl3GlobalUpLog], [1, [{ type: 'pointerup', button: 0, buttons: 0, clientX: 290, clientY: 225 }]]);
+
+                // 5. Spurious trusted pointerleave / pointercancel while locked are suppressed; touch pointer events pass straight through
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, clientX: 200, clientY: 150 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointercancel', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: trusted mouse pointerleave and pointercancel are blocked while locked', sdl3CanvasLog.length, 0);
+
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, isTrusted: true, pointerType: 'touch', pointerId: 7, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                expect('sdl3 #733: touch pointerType events are strictly untouched', [sdl3CanvasLog.length, sdl3CanvasLog[0].pointerType, sdl3CanvasLog[0].pointerId], [1, 'touch', 7]);
+
+                // 6. Pointer-lock release (Ctrl+Alt & browser Escape), retake click swallowing, and SDL3 edge scrolling (windowed + fullscreen)
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2], { type: 'keydown', key: 'Alt', ctrlKey: true, altKey: true, shiftKey: false, metaKey: false });
+                expect('sdl3 #733: Ctrl+Alt releases lock and sends SDL3 pointerleave', [unlockReq2, doc2.pointerLockElement, sdl3CanvasLog.map((e) => e.type)], [1, null, ['pointerleave']]);
+
+                // Retake click after release: BOTH trusted pointerdown and mousedown are swallowed while re-requesting lock
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 320, clientY: 240 }));
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 320, clientY: 240 }));
+                expect('sdl3 #733: retake click requests lock without leaking pointerdown to SDL3', [lockReq2, sdl3CanvasLog.length], [2, 0]);
+                // Browser grants lock, then user exits via browser Escape (pointerlockchange -> null)
+                doc2.pointerLockElement = canvas2;
+                dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false });
+                sdl3CanvasLog.length = 0;
+                doc2.pointerLockElement = null;
+                dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false });
+                expect('sdl3 #733: browser Escape pointer-lock exit sends SDL3 pointerleave', sdl3CanvasLog.map((e) => e.type), ['pointerleave']);
+
+                // Windowed 96px margin edge scroll in SDL3 (unlocked): moving 40px left of canvas (clientX=60, clientY=200) clamps to targetX=0, targetY=150
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', relatedTarget: stage2, clientX: 60, clientY: 200 }));
+                expect('sdl3 #733: canvas pointerleave into 96px windowed margin is suppressed', sdl3CanvasLog.length, 0);
+                dispatch2([win2, doc2, stage2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 60, clientY: 200 }));
+                expect('sdl3 #733: windowed margin edge scroll dispatches SDL3 pointermove at clamped edge', [sdl3CanvasLog.length, sdl3CanvasLog[0].type, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY, sdl3CanvasLog[0].button], [1, 'pointermove', 0, 150, -1]);
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 1, clientY: 200 }));
+                expect('sdl3 #733: leaving 96px windowed margin dispatches SDL3 pointerleave', sdl3CanvasLog.map((e) => e.type), ['pointerleave']);
+
+                // Fullscreen letterbox bar edge scroll in SDL3 (unlocked, Free mouse):
+                // First move after pointer-lock release settles quietAfterRelease; moving >= 1px dispatches SDL3 pointermove at clamped top edge
+                doc2.fullscreenElement = stage2;
+                sdl3CanvasLog.length = 0;
+                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', relatedTarget: stage2, clientX: 300, clientY: 10 }));
+                expect('sdl3 #733: fullscreen canvas pointerleave onto stage bar is suppressed', sdl3CanvasLog.length, 0);
+                dispatch2([win2, doc2, stage2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 300, clientY: 10 }));
+                expect('sdl3 #733: first fullscreen move after lock release settles quietAfterRelease', sdl3CanvasLog.length, 0);
+                dispatch2([win2, doc2, stage2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 305, clientY: 10 }));
+                expect('sdl3 #733: fullscreen letterbox bar dispatches SDL3 pointermove at clamped top edge', [sdl3CanvasLog.length, sdl3CanvasLog[0] && sdl3CanvasLog[0].type, sdl3CanvasLog[0] && sdl3CanvasLog[0].targetX, sdl3CanvasLog[0] && sdl3CanvasLog[0].targetY, sdl3CanvasLog[0] && sdl3CanvasLog[0].button], [1, 'pointermove', 205, 0, -1]);
+                sdl3CanvasLog.length = 0;
+                dispatch2([stage2], new FrozenMouse2('mouseleave', { bubbles: false, isTrusted: true, clientX: 305, clientY: -5 }));
+                expect('sdl3 #733: leaving fullscreen stage dispatches SDL3 pointerleave', sdl3CanvasLog.map((e) => e.type), ['pointerleave']);
+
+                // 7. Replay bar (barPointer) under pointer lock with SDL3:
+                //    (a) Clicking a replay bar button under pointer lock clicks the bar and leaks ZERO pointerdown/pointerup to SDL3 canvas;
+                //    (b) Pressing on the game picture, dragging onto the replay bar, and releasing over the replay bar still delivers SDL3 pointerup!
+                {
+                    const AntsReplay = require(require('path').resolve(__dirname, '..', '..', 'web', 'replay_page.js'));
+                    const win3 = makeTarget2('window');
+                    const doc3 = makeTarget2('document');
+                    const stage3 = makeTarget2('stage');
+                    const box3 = makeTarget2('box');
+                    const canvas3 = makeTarget2('canvas');
+                    const rbar3 = makeTarget2('rbar');
+                    const playBtn3 = makeTarget2('button');
+                    let playClicks3 = 0;
+                    let hitEl3 = canvas3;
+
+                    rbar3.classList = { toggle() {}, add() {}, remove() {}, contains: (c) => c === 'over' };
+                    rbar3.contains = (el) => el === rbar3 || el === playBtn3;
+                    playBtn3.closest = (sel) => (sel.indexOf('button') >= 0 ? playBtn3 : null);
+                    playBtn3.click = () => { playClicks3++; };
+                    playBtn3.dispatchEvent = () => true;
+                    rbar3.dispatchEvent = () => true;
+                    stage3.appendChild = () => {};
+                    canvas3.getBoundingClientRect = () => rect2;
+                    box3.getBoundingClientRect = () => rect2;
+                    stage3.clientWidth = 1280; stage3.clientHeight = 720;
+                    stage3.contains = (el) => el === stage3 || el === box3 || el === canvas3 || el === rbar3 || el === playBtn3;
+                    box3.contains = (el) => el === box3 || el === canvas3;
+                    canvas3.requestPointerLock = () => {};
+                    doc3.pointerLockElement = canvas3;
+                    doc3.fullscreenEnabled = true;
+                    doc3.fullscreenElement = stage3;
+                    doc3.body = makeTarget2('body');
+                    doc3.documentElement = makeTarget2('html');
+                    doc3.getElementById = (id) => ({ 'game-stage': stage3, 'game-container': box3, canvas: canvas3, rbar: rbar3 }[id] || null);
+                    doc3.querySelector = () => null;
+                    doc3.querySelectorAll = () => [];
+                    doc3.elementFromPoint = () => hitEl3;
+                    doc3.createElement = () => ({ style: {}, setAttribute() {}, appendChild() {} });
+                    doc3.createElementNS = () => ({ style: {}, setAttribute() {}, appendChild() {} });
+
+                    const dispatch3 = (path, ev) => {
+                        ev.target = path[path.length - 1];
+                        let stopped = false, immediate = false;
+                        ev.stopPropagation = () => { stopped = true; };
+                        ev.stopImmediatePropagation = () => { stopped = true; immediate = true; };
+                        ev.preventDefault = () => { ev.defaultPrevented = true; };
+                        for (let i = 0; i < path.length; i++) {
+                            if (stopped) break;
+                            const node = path[i];
+                            ev.currentTarget = node;
+                            immediate = false;
+                            for (const fn of (node.cap[ev.type] || [])) { fn(ev); if (immediate) break; }
+                        }
+                        for (let i = path.length - 1; i >= 0; i--) {
+                            if (stopped) break;
+                            const node = path[i];
+                            if (i < path.length - 1 && !ev.bubbles) break;
+                            ev.currentTarget = node;
+                            immediate = false;
+                            for (const fn of (node.bub[ev.type] || [])) { fn(ev); if (immediate) break; }
+                        }
+                    };
+                    canvas3.dispatchEvent = (ev) => { dispatch3([win3, doc3, stage3, box3, canvas3], ev); return true; };
+
+                    win3.document = doc3;
+                    win3.localStorage = makeStorage({});
+                    win3.getComputedStyle = () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' });
+                    win3.devicePixelRatio = 1;
+                    win3.dispatchEvent = () => true;
+                    win3.MouseEvent = FrozenMouse2;
+                    win3.PointerEvent = FrozenPointer2;
+                    win3.WheelEvent = FrozenWheel2;
+                    win3.Event = function (t) { this.type = t; };
+                    win3.screen = { width: 1280, height: 720 };
+                    win3.AntsReplay = AntsReplay;
+
+                    new Function(
+                        'window', 'document', 'navigator', 'screen', 'canvas', 'isReadyToPlay',
+                        'ANTS_PAGE', 'ANTS_ASPECT', 'ANTS_ASPECT_SOURCE', 'ANTS_ARGS', 'ANTS_REPLAY_MODE',
+                        'Module', 'MouseEvent', 'PointerEvent', 'WheelEvent', 'Event',
+                        'setInterval', 'setTimeout', 'clearTimeout', 'clearInterval',
+                        vpSource
+                    )(
+                        win3, doc3, { userAgent: 'Mozilla/5.0 Chrome/134.0.0.0 Safari/537.36' },
+                        win3.screen, canvas3, true, P, '16:9', 'default', [], true,
+                        { SDL3: {}, _ants_match_running: () => 0, _ants_probe: () => -1 },
+                        FrozenMouse2, FrozenPointer2, FrozenWheel2, win3.Event,
+                        () => 0, () => 0, () => {}, () => {}
+                    );
+
+                    const sdl3ReplayLog = [];
+                    canvas3.addEventListener('pointerdown', (ev) => sdl3ReplayLog.push(['down', ev.button]), false);
+                    canvas3.addEventListener('pointerup', (ev) => sdl3ReplayLog.push(['up', ev.button]), false);
+                    canvas3.addEventListener('pointerleave', () => sdl3ReplayLog.push(['leave']), false);
+
+                    dispatch3([win3, doc3], { type: 'pointerlockchange', bubbles: false });
+
+                    // (a) Move locked cursor over #rbar play button and click: bar button clicks once, SDL3 gets pointerleave and ZERO pointerdown/pointerup!
+                    hitEl3 = playBtn3;
+                    sdl3ReplayLog.length = 0;
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', button: -1, movementX: 0, movementY: 50, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, movementX: 0, movementY: 50, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                    expect('sdl3 #733 replay bar: locked click on #rbar clicks Play once and leaks zero pointerdown/pointerup to SDL3', [playClicks3, sdl3ReplayLog], [1, [['leave']]]);
+
+                    // (b) Move back onto canvas picture, press button 0, drag over #rbar, and release over #rbar: SDL3 receives both pointerdown and pointerup!
+                    hitEl3 = canvas3;
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', button: -1, movementX: 0, movementY: -50, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, movementX: 0, movementY: -50, clientX: 200, clientY: 150 }));
+                    sdl3ReplayLog.length = 0;
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                    hitEl3 = playBtn3;
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', button: -1, buttons: 1, movementX: 0, movementY: 50, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mousemove', { bubbles: true, isTrusted: true, buttons: 1, movementX: 0, movementY: 50, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                    dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+                    expect('sdl3 #733 replay bar: drag started on picture and released over #rbar still delivers SDL3 pointerup without clicking bar', [playClicks3, sdl3ReplayLog], [1, [['down', 0], ['leave'], ['up', 0]]]);
+                }
+            }
         }
     }
 } catch (e) {

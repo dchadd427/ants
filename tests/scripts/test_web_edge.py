@@ -104,6 +104,9 @@ class TheListeners(PageCase):
         self.found(self.viewport, r"window\.addEventListener\(name, onPointerLockChange, true\);")
         self.assertIn("ANTS_PAGE.moveLocked(", self.viewport)
         self.assertIn("ANTS_PAGE.lockStart(", self.viewport)
+        self.assertIn("function makeMousePointerEvent(", self.viewport)
+        self.assertIn("window.addEventListener('pointermove', onLockedPointerMove, true);", self.viewport)
+        self.assertIn("['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'auxclick'].forEach", self.viewport)
 
     def test_a_windowed_page_is_left_alone_by_the_bars_and_the_lock(self):
         """Every listener of the bars and the lock starts with a test of fullscreen or of the lock itself (the margin's own listeners, which come after them, are checked below)."""
