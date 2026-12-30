@@ -58,9 +58,13 @@ class TheWiring(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_and_the_ci_carry_the_module_and_its_wrapper(self):
-        docker, ci = read("Dockerfile"), read(".github", "workflows", "ci.yml")
-        self.assertIn("COPY --from=builder /src/build_web/lvl_core/lvl_core.js /src/build_web/lvl_core/lvl_core.wasm /usr/share/nginx/html/", docker)
-        self.assertRegex(docker, r"(?m)^COPY web/lvl_core_api\.js ")
+        docker, ci = re.sub(r"\\\r?\n", " ", read("Dockerfile")), read(".github", "workflows", "ci.yml")
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", docker)
+        stage_part = docker[docker.index("AS web-stage"):docker.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/build_web/lvl_core/lvl_core.js", staged)
+        self.assertIn("/src/build_web/lvl_core/lvl_core.wasm", staged)
+        self.assertIn("/src/web/lvl_core_api.js", staged)
         self.assertIn("lvl_core.js lvl_core.wasm lvl_core_api.js", ci)
         self.assertIn("node tests/scripts/lvl_core_check.js --module lvl_core_from_image --require", ci)
 

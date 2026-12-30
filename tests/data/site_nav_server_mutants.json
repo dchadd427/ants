@@ -124,14 +124,14 @@
   {
    "id": "the_image_does_not_copy_the_script",
    "file": "Dockerfile",
-   "old": "COPY web/site_nav.js /usr/share/nginx/html/site_nav.js\n",
+   "old": "        /src/web/site_nav.js \\\n",
    "new": "",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
   },
   {
    "id": "the_image_does_not_copy_the_style",
    "file": "Dockerfile",
-   "old": "COPY web/site_nav.css /usr/share/nginx/html/site_nav.css\n",
+   "old": "        /src/web/site_nav.css \\\n",
    "new": "",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
   },

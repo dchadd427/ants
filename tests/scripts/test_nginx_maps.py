@@ -180,7 +180,8 @@ class TheBuildPutsThePicturesAndTheMapsWhereNginxLooks(unittest.TestCase):
     def test_the_web_image_copies_the_previews_and_the_level_files_outside_the_web_root(self):
         text = read("Dockerfile")
         self.assertIn("COPY --from=ant-models /src/community_previews_3d/ /srv/community-maps/previews/", text)
-        self.assertRegex(text, r"COPY Community-Maps/\*\.lvl Community-Maps/\*\.LVL /srv/community-maps/files/")
+        self.assertIn("cp -a /src/Community-Maps/*.lvl /src/Community-Maps/*.LVL /src/web_stage/srv_maps_files/", text)
+        self.assertIn("COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/", text)
         self.assertNotIn("/usr/share/nginx/html/maps", text)                                 # (no copy under the web root: only the two locations reach them)
         self.assertNotIn("COPY Community-Maps/ ", text)                                       # (the lists and the README are not served)
 

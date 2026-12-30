@@ -186,7 +186,10 @@ class TheWiring(unittest.TestCase):
 
     def test_the_image_has_the_list(self):
         with open(os.path.join(REPO, "Dockerfile"), encoding="utf-8") as f:
-            self.assertIn("COPY docker/trusted-proxies.conf /etc/nginx/ants-trusted-proxies/proxies.conf", f.read())
+            docker = f.read()
+        self.assertIn("docker/trusted-proxies.conf", docker)
+        self.assertIn("cp -a /src/docker_nginx/trusted-proxies.conf /src/web_stage/etc_nginx/ants-trusted-proxies/proxies.conf", docker)
+        self.assertIn("COPY --from=web-stage /src/web_stage/etc_nginx/ /etc/nginx/", docker)
 
     def test_a_zone_counts_and_a_door_is_told_the_address_nginx_settled_on_and_never_a_header(self):
         told = re.findall(r"proxy_set_header\s+X-Client-Address\s+(\S+);", CONF)

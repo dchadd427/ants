@@ -332,7 +332,11 @@ class TheFooterLinks(unittest.TestCase):
 
 class TheRouteAndTheImage(unittest.TestCase):
     def test_the_dockerfile_copies_the_page_to_the_site(self):
-        self.assertIn("\nCOPY --from=builder /src/legal.html /usr/share/nginx/html/legal.html\n", read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/legal.html", staged)
 
     def test_nginx_serves_legal_and_changelog_at_their_clean_addresses_and_the_old_files_answer_200_not_a_redirect(self):
         conf = read("docker", "nginx.conf")

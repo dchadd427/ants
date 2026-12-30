@@ -23,27 +23,36 @@ import test_nginx_maps as maps  # noqa: E402
 
 REPO = maps.REPO
 ORIGINALS = ("TINY.LVL", "SMALL.LVL", "MEDIUM.LVL", "GAUNTLET.LVL", "TREASURE.LVL", "ISLANDS.LVL")       # (the lobby's six: web/lobby_rules.js MAPS, MapStore::originals())
-FILES_FOLDER = "/srv/community-maps/files/"
+FILES_FOLDER = "/src/web_stage/srv_maps_files/"
+SRV_STAGE_COPY = "COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/"
 
 
 def image_files():
-    """{name: source path} of the folder /srv/community-maps/files/ as the web image's Dockerfile fills it: every COPY line with that destination, its wildcards read against the checkout, in order."""
+    """{name: source path} of the folder /srv/community-maps/files/ as the web image's Dockerfile fills it via web-stage."""
     out = {}
-    for line in maps.read("Dockerfile").replace("\\\n", " ").splitlines():
-        if "/srv/community-maps" in line.split("#", 1)[0]:
-            known = line.startswith("COPY ") and shlex.split(line.split("#", 1)[0])[-1] in (FILES_FOLDER, "/srv/community-maps/previews/")
+    dockerfile = maps.read("Dockerfile")
+    assert SRV_STAGE_COPY in dockerfile, "runner stage must copy web-stage srv_maps_files to /srv/community-maps/files/"
+    for line in dockerfile.replace("\\\n", " ").splitlines():
+        code = line.split("#", 1)[0].strip()
+        if "/srv/community-maps" in code:
+            words = shlex.split(code)
+            known = code.startswith("COPY ") and words[-1] in ("/srv/community-maps/files/", "/srv/community-maps/previews/")
             assert known, "a Dockerfile line puts something under /srv/community-maps in a way this test does not read (a file as the destination, ADD, RUN cp, ...): " + line
-        if not line.startswith("COPY "):
-            continue
-        words = shlex.split(line.split("#", 1)[0])
-        if len(words) < 3 or words[-1] != FILES_FOLDER:
-            continue
-        for pattern in words[1:-1]:
-            for path in sorted(glob.glob(os.path.join(REPO, pattern))):
-                name = os.path.basename(path)
-                path = os.path.normpath(path)
-                assert out.get(name, path) == path, "two COPY lines put %s into the folder: %s and %s" % (name, out[name], path)       # (Windows folds case: *.lvl and *.LVL find the same files there)
-                out[name] = path
+        if code.startswith("RUN ") and "/src/web_stage/srv_maps_files" in code:
+            for cmd in code[4:].split("&&"):
+                cmd = cmd.strip()
+                if "/src/web_stage/srv_maps_files" not in cmd or cmd.startswith("mkdir "):
+                    continue
+                words = shlex.split(cmd)
+                known = len(words) >= 4 and words[:2] == ["cp", "-a"] and words[-1] == FILES_FOLDER
+                assert known, "a web-stage command puts something under srv_maps_files in a way this test does not read: " + cmd
+                for pattern in words[2:-1]:
+                    rel = pattern[len("/src/"):] if pattern.startswith("/src/") else pattern
+                    for path in sorted(glob.glob(os.path.join(REPO, rel))):
+                        name = os.path.basename(path)
+                        path = os.path.normpath(path)
+                        assert out.get(name, path) == path, "two staging commands put %s into the folder: %s and %s" % (name, out[name], path)
+                        out[name] = path
     return out
 
 

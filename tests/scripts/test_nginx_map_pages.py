@@ -65,8 +65,9 @@ class TheFile(unittest.TestCase):
         found = re.findall(r"include (/etc/nginx/ants-map-pages/\*\.map);", self.conf)
         self.assertEqual(len(found), 1)                                                         # (a glob: a server with no such folder, a test of this file, starts and moves no name)
         dockerfile = stats.read("Dockerfile")
-        self.assertIn("/etc/nginx/ants-map-pages/", dockerfile)
-        self.assertIn(os.path.dirname(found[0]) + "/", dockerfile)
+        self.assertIn("/src/web_stage/etc_nginx/ants-map-pages/", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/etc_nginx/ /etc/nginx/", dockerfile)
+        self.assertEqual(os.path.dirname(found[0]), "/etc/nginx/ants-map-pages")
 
     def test_the_other_names_are_a_permanent_redirect_that_keeps_the_query_and_come_before_any_page_is_served(self):
         server = self.conf[self.conf.index("server {"):]

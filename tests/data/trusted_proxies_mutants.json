@@ -97,7 +97,7 @@
     {
       "id": "image_does_not_have_the_list",
       "file": "Dockerfile",
-      "old": "COPY docker/trusted-proxies.conf /etc/nginx/ants-trusted-proxies/proxies.conf\n",
+      "old": "    cp -a /src/docker_nginx/trusted-proxies.conf /src/web_stage/etc_nginx/ants-trusted-proxies/proxies.conf && \\\n",
       "new": ""
     },
     {

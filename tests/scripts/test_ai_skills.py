@@ -373,8 +373,8 @@ class TheServedFiles(unittest.TestCase):
 class TheWiring(unittest.TestCase):
     def test_the_image_makes_the_files_after_the_compile_and_carries_them_to_the_site(self):
         text = read("Dockerfile")
-        for line in ("COPY ai_skills/ /src/ai_skills/", "COPY tools/make_ai_skills.py /src/tools/make_ai_skills.py", "COPY --from=builder /src/ai_site/ai/ /usr/share/nginx/html/ai/"):
-            self.assertIn(line + "\n", text, line)
+        for line in ("COPY ai_skills/ /src/ai_skills/", "COPY tools/make_ai_skills.py /src/tools/make_ai_skills.py", "cp -a /src/ai_site/ai/. /src/web_stage/html/ai/", "COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/"):
+            self.assertIn(line, text, line)
         run = text[text.index("RUN python3 tools/make_ai_skills.py"):].split("\n", 1)[0]
         self.assertIn("--build ai_site", run)
         for output in ("ai_site/ai/skills/index.json", "ai_site/ai/skills/all.zip"):

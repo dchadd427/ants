@@ -202,8 +202,9 @@ class ThePlacesThatCarryIt(unittest.TestCase):
         text = read("Dockerfile")
         runner = re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", text).start()
         self.assertIn("COPY assets/ui_3d/mapmaker_atlas_3d/ /src/assets/ui_3d/mapmaker_atlas_3d/", text)
-        copy_runner = text.index("COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/share/nginx/html/mapmaker_atlas_3d/")
-        self.assertGreater(copy_runner, runner, "the runner copies the 3D map maker atlas into the web root")
+        self.assertIn("cp -a /src/assets/ui_3d/mapmaker_atlas_3d/. /src/web_stage/html/mapmaker_atlas_3d/", text)
+        copy_runner = text.index("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/")
+        self.assertGreater(copy_runner, runner, "the runner copies the assembled web root with the 3D map maker atlas")
         self.assertNotIn("COPY asset_catalog/sprites/", text, "the image never copies legacy 1998 sprites")
 
     @needs("Dockerfile", ".dockerignore")

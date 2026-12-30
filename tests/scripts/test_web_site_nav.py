@@ -161,9 +161,13 @@ class TheMenuLinks(unittest.TestCase):
 class TheFiles(unittest.TestCase):
     def test_the_dockerfile_copies_each_file_once(self):
         docker = read("Dockerfile")
+        joined = re.sub(r"\\\r?\n", " ", docker)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for name in ("site_nav.css", "site_nav.js"):
-            self.assertEqual(docker.count("COPY web/%s /usr/share/nginx/html/%s\n" % (name, name)), 1, name)
-        self.assertEqual(len(re.findall(r"site_nav", docker)), 4)                                              # (a source and an address, for each)
+            self.assertEqual(staged.count("/src/web/" + name), 1, name)
+        self.assertEqual(len(re.findall(r"site_nav", docker)), 2)                                              # (one staged source entry for each)
 
     def test_they_are_ascii_and_within_their_budgets(self):
         for name, text, budget, gzip_budget in (("site_nav.css", CSS, CSS_BUDGET, CSS_GZIP_BUDGET), ("site_nav.js", JS, JS_BUDGET, JS_GZIP_BUDGET)):

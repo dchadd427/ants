@@ -203,8 +203,12 @@ class ThePagesLoadTheTable(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_and_the_ci_check_carry_it(self):
-        self.assertIn("COPY web/shapes.js /usr/share/nginx/html/shapes.js", read("Dockerfile"))
-        self.assertIn("COPY web/shape_picker.js /usr/share/nginx/html/shape_picker.js", read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/web/shapes.js", staged)
+        self.assertIn("/src/web/shape_picker.js", staged)
         self.assertRegex(read(".github", "workflows", "ci.yml"), r"lvl_core_api\.js shapes\.js shape_picker\.js admin\.html")
 
 

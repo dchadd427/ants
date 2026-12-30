@@ -409,7 +409,9 @@ class TheFolder(unittest.TestCase):
 
 class TheWayIntoTheImage(unittest.TestCase):
     def test_the_dockerfile_copies_the_folder_to_where_nginx_serves_front(self):
-        self.assertIn("COPY web/front/ /usr/share/nginx/html/front/", read("Dockerfile"))
+        dockerfile = read("Dockerfile")
+        self.assertIn("cp -a /src/web/front/. /src/web_stage/html/front/", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
 
     def test_the_local_web_build_packs_it_too(self):
         script = read("scripts/build_web.sh")

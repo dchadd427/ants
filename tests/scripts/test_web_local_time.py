@@ -104,7 +104,11 @@ class TheGamePageAndTheImage(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_and_the_ci_carry_the_script(self):
-        self.assertIn("COPY web/local_time.js /usr/share/nginx/html/local_time.js", read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/web/local_time.js", staged)
         self.assertRegex(read(".github", "workflows", "ci.yml"), r"hud_fullscreen\.js wake_lock\.js local_time\.js")
 
 

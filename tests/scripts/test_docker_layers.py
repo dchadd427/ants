@@ -89,6 +89,7 @@ class TheWebImage(unittest.TestCase):
         cls.builder = cls.docker.stage("builder")
         cls.ant_models_env = cls.docker.stage("ant-models-env")
         cls.ant_models = cls.docker.stage("ant-models")
+        cls.web_stage = cls.docker.stage("web-stage")
         cls.runner = cls.docker.stage("runner")
 
     def build(self, text):
@@ -100,12 +101,14 @@ class TheWebImage(unittest.TestCase):
         return hits[nth]
 
     def test_the_stages_are_the_two_compiler_images_the_warm_one_the_3d_models_the_builder_and_the_runner_in_that_order(self):
-        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env", "ant-models", "builder", "runner"])
+        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env", "ant-models", "builder", "web-stage", "runner"])
         self.assertEqual(self.builder[0].words[0], "emsdk-warm", "the builder starts from the stage that has Emscripten's libraries")
         self.assertNotIn("python3-numpy", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
         self.assertNotIn("python3-pil", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
         self.assertRegex(self.ant_models_env[0].words[0], r"^debian:\d+-slim@sha256:[0-9a-f]{64}$")
         self.assertEqual(self.ant_models[0].words[0], "ant-models-env", "the 3D models stage starts from its own small environment stage")
+        self.assertEqual(self.web_stage[0].words[0], "builder", "web-stage starts from builder so static assembly runs in 1 COPY + 1 RUN")
+        self.assertNotIn("ARG", [s.op for s in self.web_stage], "web-stage takes no build argument")
         self.assertRegex(self.runner[0].words[0], r"^nginx:alpine(@sha256:[0-9a-f]{64})?$")
 
     def test_the_compiler_image_is_the_same_release_for_each_processor_pinned_by_two_digests_and_the_warm_stage_takes_the_one_of_the_machine_that_builds(self):
@@ -251,14 +254,32 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("ccache", self.warm[1].text, "ccache is installed in the stage that is reused")
 
     def test_the_runner_stage_copies_the_same_builder_outputs_and_runs_as_before(self):
-        outputs = sorted(w for s in self.runner if s.op == "COPY" and "from" in s.flags for w in s.words[:-1])
-        self.assertEqual(outputs, sorted([
-            "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
-            "/src/mapmaker.html", "/src/lobby.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
-        ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
-        for needed in ("electron-client/renderer/app.js", "electron-client/renderer/name_sheet.js", "electron-client/renderer/chat_images.js", "electron-client/renderer/chat_images.css", "electron-client/renderer/platform_bridge.js", "electron-client/renderer/auth_popup_done.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
-            self.assertIn(needed, ctx_copies, needed)
-        self.assertNotIn("web/home/", ctx_copies)
+        runner_copies = [(s.flags.get("from"), s.words[:-1], s.words[-1]) for s in self.runner if s.op == "COPY"]
+        self.assertEqual(runner_copies, [
+            ("ant-models", ["/src/community_previews_3d/"], "/srv/community-maps/previews/"),
+            ("web-stage", ["/src/web_stage/srv_maps_files/"], "/srv/community-maps/files/"),
+            ("builder", ["/src/build_web/src/ants_app/index.*"], "/usr/share/nginx/html/"),
+            ("web-stage", ["/src/web_stage/html/"], "/usr/share/nginx/html/"),
+            ("web-stage", ["/src/web_stage/etc_nginx/"], "/etc/nginx/"),
+        ])
+        runner_layers = [s for s in self.runner if s.op in ("COPY", "RUN")]
+        self.assertLessEqual(len(runner_layers), 6, "runner stage must stay consolidated to <= 6 layers (got %d)" % len(runner_layers))
+        self.assertEqual([s.op for s in self.web_stage], ["FROM", "COPY", "RUN"], "web-stage only copies docker nginx files and assembles /src/web_stage in one RUN")
+        stage_run = self.web_stage[2].text
+        staged_tokens = [tok for cmd in stage_run.split("&&") if cmd.strip().startswith("cp -a ") for tok in cmd.strip().split()[2:-1]]
+        for expected in (
+            "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
+            "/src/mapmaker.html", "/src/lobby.html", "/src/map_site/html/.", "/src/map_site/nginx/.", "/src/ai_site/ai/.", "/src/changelog/changelog.html",
+            "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html",
+            "/src/electron-client/renderer/app.js", "/src/electron-client/renderer/name_sheet.js", "/src/electron-client/renderer/chat_images.js",
+            "/src/electron-client/renderer/chat_images.css", "/src/electron-client/renderer/platform_bridge.js", "/src/electron-client/renderer/auth_popup_done.js",
+            "/src/electron-client/src/themes.js", "/src/assets/ui_3d/app_icon_3d.png", "/src/assets/ui_3d/ants_logo.png",
+            "/src/assets/ui_3d/lobby_art", "/src/assets/ui_3d/map_previews_3d",
+        ):
+            self.assertIn(expected, staged_tokens, expected)
+        self.assertNotIn("/src/web/home", staged_tokens)
+        self.assertNotIn("/src/web/home/.", staged_tokens)
+        self.assertNotIn("/src/VERSION", staged_tokens)
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(len(re.findall(r"(?m)^USER ", text)), 0)
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 80"])

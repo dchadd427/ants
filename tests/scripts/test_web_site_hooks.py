@@ -66,20 +66,29 @@ class ThePagesAndTheLists(unittest.TestCase):
 
     def test_every_file_of_the_lists_is_a_file_of_web_or_of_the_site_folder_and_copied_into_the_image(self):
         dockerfile, build, ci = read("Dockerfile"), read("scripts/build_web.sh") + read("scripts/build_site.sh"), read(".github", "workflows", "ci.yml")
+        joined = re.sub(r"\\\r?\n", " ", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for page, lists in site_pages.pages().items():
             for url in lists["styles"] + lists["scripts"]:
                 name = url.lstrip("/")
                 in_site = os.path.isfile(os.path.join(REPO, "web", "site", name)) and not os.path.isfile(os.path.join(REPO, "web", name))
                 self.assertTrue(os.path.isfile(os.path.join(REPO, "web", "site" if in_site else "", name)), "%s: %s is not a file of web/" % (page, name))
-                self.assertRegex(dockerfile, r"(?m)^COPY web/%s " % re.escape(name) if not in_site else r"(?m)^COPY web/site/%s /usr/share/nginx/html/%s$" % ((re.escape(name),) * 2), "%s: %s is not copied into the image" % (page, name))
+                expected = "/src/web/site/" + name if in_site else "/src/web/" + name
+                self.assertIn(expected, staged, "%s: %s is not copied into the image" % (page, name))
                 self.assertRegex(ci, r"ls -l [^\n]*\b%s\b" % re.escape(name), "%s: %s is not in the CI's check of the image" % (page, name))
 
     def test_the_image_serves_the_site_folder_at_the_root_and_never_the_stub_and_the_local_build_copies_both(self):
         dockerfile, build, ci = read("Dockerfile"), read("scripts/build_web.sh") + read("scripts/build_site.sh"), read(".github", "workflows", "ci.yml")        # (the stub is copied by the first, the site's folder by the second)
+        joined = re.sub(r"\\\r?\n", " ", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for name in ("site_hooks.js", "mapmaker_site.js", "site_topnav.js"):
-            self.assertEqual(dockerfile.count("COPY web/site/%s /usr/share/nginx/html/%s\n" % (name, name)), 1, name)
-        self.assertEqual(re.findall(r"(?m)^COPY web/site/? [^\n]*", dockerfile), [], "the folder is not copied as a whole: its files are listed, so that a file added there is not served by accident")
-        self.assertEqual(re.findall(r"(?m)^(?:COPY|ADD) web/site_hooks[^\n]*", dockerfile), [], "the image serves the site's own file in the stub's place: no step copies the stub")
+            self.assertEqual(staged.count("/src/web/site/" + name), 1, name)
+        self.assertEqual([w for w in staged if w in ("/src/web/site", "/src/web/site/", "/src/web/site/.")], [], "the folder is not copied as a whole: its files are listed, so that a file added there is not served by accident")
+        self.assertEqual([w for w in staged if w.startswith("/src/web/site_hooks")], [], "the image serves the site's own file in the stub's place: no step copies the stub")
         self.assertLess(build.index('web/site_hooks.js" "${DIST_DIR}/"'), build.index('"${SCRIPT_DIR}/web/site"/* "${DIST_DIR}/"'), "the site's folder is copied after the stub: its file replaces it")
         self.assertIn('if [ -d "${SCRIPT_DIR}/web/site" ]; then', build)
         self.assertRegex(ci, r"ls -l [^\n]*\bsite_hooks\.js mapmaker_site\.js\b")
