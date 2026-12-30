@@ -358,6 +358,11 @@
         return false;
       }
       if (connected && activeWs) {
+        if (typeof activeWs.readyState === 'number' && activeWs.readyState !== 1) {
+          attempt = 0;
+          connect();
+          return true;
+        }
         if (onPing && !isHidden()) onPing(activeWs, t);
         return true;
       }

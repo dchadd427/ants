@@ -2584,7 +2584,7 @@ function createDevHub(hubOpts) {
     const bestPing = new Map();
     const serverPings = new Map();
     const guestEntries = [];
-    const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
+    const statePriority = { play: 2, wait: 2, watch: 1, look: 0 };
 
     const pending = Array.from(reconnecting.values(), entry => entry.info);
     for (const info of [...clients.values(), ...pending]) {

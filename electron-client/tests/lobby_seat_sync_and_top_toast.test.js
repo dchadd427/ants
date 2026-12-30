@@ -1071,3 +1071,52 @@ test('#519 Kicked rejection returns to the hub with a dedicated dismissible aler
   notice.dispatch('click');
   assert.equal(h.doc.body.children.length, 0);
 });
+
+test('Issue #740: bfcache pageshow clears solo activeMatchMeta, restarts polling, reconnects stopped WS, and sends look presence', () => {
+  const h = makeLobbyHarness({ connected: false });
+  const events = [];
+  let presenceCalls = 0;
+  Object.assign(h.sandbox, {
+    sendHubPresence: (force) => {
+      presenceCalls += 1;
+      events.push(['presence', Boolean(force), h.state.activeMatchMeta, h.state.gameLaunchKind]);
+    },
+    wakeOnlineConnections: (reason, opts) => events.push(['wake', reason, Boolean(opts && opts.force), Boolean(opts && opts.reconnectIfStopped)]),
+    startHubPolling: () => events.push(['startHubPolling']),
+    refreshRejoinMatchOffer: (force) => events.push(['rejoin', Boolean(force)]),
+  });
+
+  // 1. Returning from online-solo launch via bfcache clears activeMatchMeta + gameLaunchKind, resends presence, reconnects WS, and restarts polling
+  h.state.activeView = 'lobby';
+  h.state.activeMatchMeta = { pub: false, solo: true, map: 'TREASURE.LVL', slot: 0, n: null };
+  h.state.gameLaunchKind = 'local';
+  h.state.lastSelfOpaquePlayResyncSig = 'solo|TREASURE.LVL';
+  h.out.restoreWebLobbyAfterPlay({ persisted: true });
+
+  assert.equal(h.state.activeView, 'hub');
+  assert.equal(h.state.activeMatchMeta, null);
+  assert.equal(h.state.gameLaunchKind, '');
+  assert.equal(h.state.lastSelfOpaquePlayResyncSig, '');
+  assert.equal(presenceCalls, 1);
+  assert.deepEqual(events, [
+    ['presence', true, null, ''],
+    ['wake', 'pageshow', true, true],
+    ['startHubPolling'],
+    ['rejoin', true],
+  ]);
+
+  // 2. Persisted bfcache pageshow still resends presence, wakes WS, and restarts polling even when activeMatchMeta was already null
+  events.length = 0;
+  h.out.restoreWebLobbyAfterPlay({ persisted: true });
+  assert.deepEqual(events, [
+    ['presence', true, null, ''],
+    ['wake', 'pageshow', true, true],
+    ['startHubPolling'],
+    ['rejoin', true],
+  ]);
+
+  // 3. Non-persisted initial pageshow with clean idle state remains a no-op
+  events.length = 0;
+  h.out.restoreWebLobbyAfterPlay({ persisted: false });
+  assert.deepEqual(events, []);
+});

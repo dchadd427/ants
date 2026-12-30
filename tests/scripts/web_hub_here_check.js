@@ -438,6 +438,34 @@ function rig(o) {
         slowBoot.welcome();
         same('slow WASM/TLS connect does not pollute here frame with inflated handshake ping', slowBoot.here(), [{ t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }]);
         slowBoot.ctl.stop();
+
+        // Issue #740: pagehide on solo/room flushes look immediately (even inside MS.tell or with a throttled look pending), without duplicating or firing on bye
+        const soloExit = rig({ args: ARGS_SOLO() });
+        soloExit.welcome();
+        soloExit.clock.advance(500);
+        soloExit.win.listeners.pagehide.forEach((fn) => fn());
+        same('solo pagehide immediately flushes look before closing socket', soloExit.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }, { t: 'here', at: 'look' }]);
+        check('solo pagehide closes socket after flushing look', soloExit.last().closed && soloExit.ctl.state().stopped);
+
+        const throttledExit = rig({ args: ARGS_SOLO() });
+        throttledExit.welcome();
+        throttledExit.clock.advance(500);
+        throttledExit.win.antsHubHereLook();
+        same('throttled look waits for MS.tell while page stays open', throttledExit.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
+        throttledExit.win.listeners.pagehide.forEach((fn) => fn());
+        same('pagehide flushes pending throttled look immediately before close', throttledExit.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }, { t: 'here', at: 'look' }]);
+
+        const alreadyLook = rig({ args: ARGS_SOLO() });
+        alreadyLook.welcome();
+        alreadyLook.clock.advance(Here.MS.tell);
+        alreadyLook.win.antsHubHereLook();
+        alreadyLook.win.listeners.pagehide.forEach((fn) => fn());
+        same('pagehide after look already sent does not emit duplicate look', alreadyLook.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }, { t: 'here', at: 'look' }]);
+
+        const byeNoLook = rig({ args: ARGS_SOLO() });
+        byeNoLook.welcome();
+        byeNoLook.last().hear(JSON.stringify({ t: 'bye', why: 'kicked', guest: false, seconds: 30 }));
+        same('server bye closes without emitting a trailing look frame', byeNoLook.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
     }
 
     // ---- 6. the source ------------------------------------------------------------------------------------------------------------------------------------------------------------------------

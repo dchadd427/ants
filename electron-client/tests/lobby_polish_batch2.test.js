@@ -496,6 +496,38 @@ test('#113: resolvePlayerPresence shows Lobby/Slot # and reconciles stuck Playin
   const soloMatch = resolve({ rowId: 7, name: 'Frank', at: 'play', solo: true, map: 'TREASURE.LVL' });
   assert.equal(soloMatch.dotCls, 'play');
   assert.equal(soloMatch.detail, 'Playing Solo \u00b7 Treasure');
+
+  // 6. Issue #740: idle self row stuck on solo:true (or priv:true) triggers bounded onSelfStalePlay() once per episode without touching peers
+  let soloResyncCount = 0;
+  const selfSolo1 = resolve(
+    { rowId: 1, name: 'Alice', at: 'play', solo: true, map: 'TREASURE.LVL' },
+    { isSelfRow: true, onSelfStalePlay: () => { soloResyncCount += 1; } }
+  );
+  assert.equal(soloResyncCount, 1, 'idle self stuck on Playing Solo must trigger resync to overwrite stale socket presence');
+  assert.equal(selfSolo1.detail, 'Playing Solo \u00b7 Treasure');
+  // Repeated renders of the same signature do not loop/spam while another device may genuinely own the solo match
+  resolve(
+    { rowId: 1, name: 'Alice', at: 'play', solo: true, map: 'TREASURE.LVL' },
+    { isSelfRow: true, onSelfStalePlay: () => { soloResyncCount += 1; } }
+  );
+  assert.equal(soloResyncCount, 1, 'same stale solo signature must not spam resync in a loop');
+  // Returning to look clears the dedupe signature so a future stale solo episode heals again
+  resolve({ rowId: 1, name: 'Alice', at: 'look' }, { isSelfRow: true });
+  resolve(
+    { rowId: 1, name: 'Alice', at: 'play', solo: true, map: 'TREASURE.LVL' },
+    { isSelfRow: true, onSelfStalePlay: () => { soloResyncCount += 1; } }
+  );
+  assert.equal(soloResyncCount, 2, 'subsequent stale solo episode after returning to look triggers resync again');
+
+  // While this client IS actively running a solo match, self solo row must NOT trigger resync
+  resolve({ rowId: 1, name: 'Alice', at: 'look' }, { isSelfRow: true });
+  state.gameRunning = true;
+  resolve(
+    { rowId: 1, name: 'Alice', at: 'play', solo: true, map: 'TREASURE.LVL' },
+    { isSelfRow: true, onSelfStalePlay: () => { soloResyncCount += 1; } }
+  );
+  assert.equal(soloResyncCount, 2, 'active local match must not trigger stale solo resync');
+  state.gameRunning = false;
 });
 
 test('#113: web/hub_here.js emits slot for public room-N matches and omits for private/look', () => {

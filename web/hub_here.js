@@ -1,4 +1,4 @@
-// Game page hub presence socket (ES5).
+// Hub presence socket (ES5).
 (function (root, factory) {
     var api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
@@ -97,10 +97,10 @@
         var timers = { retry: 0, connect: 0, stable: 0, tell: 0, lobbies: 0, watch: 0, idle: 0 };
 
         function stopTimer(name) { if (timers[name]) { drop(timers[name]); timers[name] = 0; } }
-        function guard(fn) { return function () { try { return fn.apply(this, arguments); } catch (e) { return undefined; } }; }
+        function guard(fn) { return function () { try { return fn.apply(this, arguments); } catch (e) { return; } }; }
         function copy(from, to, keys) { keys.forEach(function (k) { if (from[k] !== undefined) to[k] = from[k]; }); }
         function close() { var s = sock; sock = null; welcomed = false; if (s) { s.onmessage = s.onclose = s.onerror = null; try { s.close(); } catch (e) {} } }
-        function stop() { stopped = true; ['retry', 'connect', 'stable', 'tell', 'lobbies', 'watch', 'idle'].forEach(stopTimer); close(); }
+        function stop() { if (!stopped && welcomed && sock && sentSig) { var ls = JSON.stringify(frameOf({}, 'look', pingMs)); if (ls !== sentSig) { over = 'look'; sentSig = ls; try { sock.send(ls); } catch (e) {} } } stopped = true; for (var k in timers) stopTimer(k); close(); }
         function flush() {
             stopTimer('tell');
             if (stopped || !sock || !welcomed || (!details && over !== 'look')) return;
@@ -120,6 +120,7 @@
             var m;
             try { m = JSON.parse(data); } catch (e) { return; }
             if (!m || typeof m !== 'object') return;
+            if (m.t === 'bye') welcomed = false;
             if (m.t === 'bye') {
                 stop();
                 if (m.why === 'kicked' && m.guest === false && whole(m.seconds, 1, 60)) {
@@ -179,30 +180,22 @@
         function probeRunning() {
             try {
                 if (typeof env.matchRunning === 'function') return env.matchRunning();
-                if (!win.isReadyToPlay || !win.Module || typeof win.Module._ants_match_running !== 'function') return -1;
-                return win.Module._ants_match_running();
-            } catch (e) {
-                return sawRunning ? 0 : -1;
-            }
+                return win.isReadyToPlay && win.Module && typeof win.Module._ants_match_running === 'function' ? win.Module._ants_match_running() : -1;
+            } catch (e) { return sawRunning ? 0 : -1; }
         }
         function watch() {
             timers.watch = 0;
             if (stopped) return;
-            if (over === false && win && win.__antsMatchOver === true) {
-                overNow();
-            } else {
+            if (over === false && win && win.__antsMatchOver === true) overNow();
+            else {
                 var r = probeRunning();
                 if (r === 1) {
                     sawRunning = true; readyAt = -1;
                     if (over === 'look' && !overCalled && !rematchEnded) { over = false; flush(); }
                 } else if (r === 0) {
                     if (readyAt < 0) readyAt = now();
-                    if (mode.kind === 'solo') {
-                        if (sawRunning || now() - readyAt >= MS.watch) lookNow();
-                    } else if (over === false) {
-                        if (sawRunning) lookNow();
-                        else if (now() - readyAt >= (seatKnown ? MS.startGrace : MS.joinGrace)) lookNow();
-                    }
+                    if (mode.kind === 'solo') { if (sawRunning || now() - readyAt >= MS.watch) lookNow(); }
+                    else if (over === false && (sawRunning || now() - readyAt >= (seatKnown ? MS.startGrace : MS.joinGrace))) lookNow();
                 }
             }
             timers.watch = later(guard(watch), MS.watch);
@@ -215,18 +208,11 @@
                 fetcher.call(win, LOBBIES, { credentials: 'omit', cache: 'no-store' }).then(function (r) { return r && r.ok ? r.json() : null; }).then(guard(function (data) { known(listed(data, mode.code)); }), guard(function () { known({ pub: false }); }));
             } catch (e) { known({ pub: false }); }
         }
-        if (mode.kind === 'room') {                                      // the match over: the results screen holds a seat in the room's lobby
+        if (mode.kind === 'room') {                                      // the match over
             var previous = win.antsMatchOver;
-            win.antsMatchOver = function () {
-                try { if (typeof previous === 'function') return previous.apply(this, arguments); } finally { guard(overNow)(); }
-                return undefined;
-            };
+            win.antsMatchOver = function () { try { if (typeof previous === 'function') return previous.apply(this, arguments); } finally { guard(overNow)(); } };
             var prevSeat = win.antsSeatKnown;
-            win.antsSeatKnown = function () {
-                seatKnown = true;
-                if (typeof prevSeat === 'function') return prevSeat.apply(this, arguments);
-                return undefined;
-            };
+            win.antsSeatKnown = function () { seatKnown = true; if (typeof prevSeat === 'function') return prevSeat.apply(this, arguments); };
             win.antsHubHereRematch = guard(rematchNow);
         }
         win.antsHubHereLook = guard(lookNow);
