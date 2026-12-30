@@ -726,10 +726,14 @@ void Application::run_replay(float dt) {
     float speed = replay_speed_;
     if (potg_active_) {
         const double turn = static_cast<double>(turn_of(sim_)) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-        speed = potg_speed(turn, watched_report_.play);
+        const AutoCamera::Point drama_center = potg_cam_focus_valid_
+            ? potg_cam_focus_
+            : potg_focus(watched_report_.play, turn);
+        const bool live_drama = potg_world_has_drama(sim_.get_world_state(), drama_center);
+        speed = potg_speed(turn, watched_report_.play, live_drama);
         potg_overlay_.loading = false;
         potg_overlay_.playback_speed = speed;
-        potg_overlay_.slow_motion = speed < 0.95f;
+        potg_overlay_.slow_motion = speed < 0.90f;
         potg_overlay_.fast_forward = speed >= 1.5f;
     }
     // World rendering and camera tracking share this scaled fraction of a tick.
@@ -1025,12 +1029,12 @@ bool Application::should_auto_play_potg(const MatchReport& report) const noexcep
 Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint32_t total) noexcept {
     constexpr uint32_t second = MatchReport::kTurnsPerSecond;
     // Start 2.5s before the opening beat so brisk pre-roll shows ants approaching/setting up
-    // before easing to 1.0x for the final hits of the first beat.
+    // before easing into cinematic slow-mo on the decisive hits of the first beat.
     constexpr uint32_t pre_roll_turns = 50u;
-    // Hold 1.2s (24 turns at 1.0x) of natural resolution after the final beat before scorecard.
-    constexpr uint32_t outro_turns = 24u;
-    // Accommodate full 30s multi-beat RTS plays plus pre-roll and outro without premature clipping.
-    constexpr uint32_t max_clip_turns = 35u * second;
+    // Hold 18 turns (~1.20s wall at 0.75x, ~1.35s on dramatic 0.5x->1.0x release) after the final beat.
+    constexpr uint32_t outro_turns = 18u;
+    // Accommodate full 120s multi-beat RTS montages plus pre-roll and outro without premature clipping.
+    constexpr uint32_t max_clip_turns = 125u * second;
     const uint32_t raw_start = play.turn > pre_roll_turns ? (play.turn - pre_roll_turns) : 0u;
     const uint32_t start = std::min(raw_start, total);
     const uint32_t limit = start + std::min(total - start, max_clip_turns);
@@ -1038,18 +1042,46 @@ Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint
     return {start, last + std::min(limit - last, outro_turns)};
 }
 
-float Application::potg_speed(double turn, const MatchReport::Play& play) noexcept {
-    // Cinema time-remapping (speed-ramping):
-    //   - Fast-forward briskly through pre-roll approach (2.5x) and travel/quiet gaps between beats (2.8x-4.2x)
-    //     so multi-beat RTS plays spanning up to 30s pack into a punchy ~6-10 wall-clock second highlight.
-    //   - Drop smoothly (cubic Hermite ease) to crisp 1.0x normal speed for the final ~2 hits and impact
-    //     around every beat in play.focus ([-20, +6] turns = [-1.0s, +0.3s]), then hold 1.0x through the
-    //     short outro after the final beat.
-    constexpr double kBeatSpeed = 1.0;
+bool Application::potg_world_has_drama(const sim::WorldState& world, AutoCamera::Point focus) noexcept {
+    // Detect airborne knockback flights, bomb blasts, and water drownings right inside the zoomed frame
+    // so live physics impacts smoothly trigger 0.5x slow-motion.
+    constexpr double kDramaRadiusPx = 10.0 * 32.0;
+    for (const sim::AntSnapshot& ant : world.ants) {
+        if (ant.frozen) continue;
+        const bool physics_drama =
+            ant.state == sim::UnitState::Knockback ||
+            ant.state == sim::UnitState::Drowning ||
+            ant.state == sim::UnitState::Burn ||
+            ant.action == sim::AntUnit::kActionBlast ||
+            ant.action == sim::AntUnit::kActionBlown ||
+            ant.action == sim::AntUnit::kActionDrown ||
+            ant.is_drowning;
+        if (!physics_drama) continue;
+        if (std::hypot(static_cast<double>(ant.px) - focus.x, static_cast<double>(ant.py) - focus.y) <= kDramaRadiusPx) {
+            return true;
+        }
+    }
+    return false;
+}
+
+float Application::potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama) noexcept {
+    // Dynamic cinema time-remapping with impact slow-motion:
+    //   - Fast-forward dynamically across travel/quiet gaps (3.0x on short gaps up to 6.0x-12.0x across
+    //     longer 15-30s bridges) so even 60-120s winning montages play in ~7-12 wall-clock seconds.
+    //   - Drop smoothly (cubic Hermite ease) to crisp 0.75x slight slow-mo on standard kill/steal beats,
+    //     and dramatic 0.50x slow-mo on explosive physics beats (bomb blasts, knockback/drowning flights,
+    //     hill KOs, wipes, or climax peaks).
+    constexpr double kStandardBeatSpeed = 0.75;
+    constexpr double kDramaticBeatSpeed = 0.50;
     constexpr double kPreRollSpeed = 2.5;
-    constexpr double kBeatPreTurns = 20.0;
-    constexpr double kBeatPostTurns = 6.0;
-    constexpr double kRampTurns = 8.0;
+    constexpr double kMinFastSpeed = 3.0;
+    constexpr double kMaxFastSpeed = 12.0;
+    constexpr double kBeatPreTurns = 18.0;    // 0.9s before beat (decisive final hits)
+    constexpr double kBeatPostTurns = 6.0;    // 0.3s after beat (blast / knockback flight)
+    constexpr double kRampTurns = 8.0;        // 0.4s smooth cubic Hermite ease
+    constexpr double kTargetWallSec = 9.8;
+    constexpr double kPreRollWallSec = 0.75;
+    constexpr double kOutroTurns = 18.0;
 
     const auto& events = play.focus;
     const double first_beat = events.empty()
@@ -1058,12 +1090,23 @@ float Application::potg_speed(double turn, const MatchReport::Play& play) noexce
     const double last_beat = events.empty()
         ? static_cast<double>(play.peak_turn)
         : static_cast<double>(events.back().turn);
+    const bool last_dramatic = !events.empty() && events.back().dramatic;
 
+    // Cinematic outro after the final beat (~1.20s at 0.75x, or 0.50x dramatic hold easing cleanly to 1.0x in ~1.35s).
     if (turn >= last_beat) {
-        return static_cast<float>(kBeatSpeed);
+        if (last_dramatic || live_physics_drama) {
+            const double after = turn - last_beat;
+            if (after <= 6.0) return static_cast<float>(kDramaticBeatSpeed);
+            const double u = std::clamp((after - 6.0) / 8.0, 0.0, 1.0);
+            const double ease = u * u * (3.0 - 2.0 * u);
+            return static_cast<float>(kDramaticBeatSpeed + (1.0 - kDramaticBeatSpeed) * ease);
+        }
+        return static_cast<float>(kStandardBeatSpeed);
     }
 
+    // Distance to nearest beat window [beat - kBeatPreTurns, beat + kBeatPostTurns] and its slow-mo target.
     double dist = 0.0;
+    bool near_dramatic = false;
     if (events.empty()) {
         dist = std::max(0.0, (first_beat - kBeatPreTurns) - turn);
     } else {
@@ -1075,23 +1118,67 @@ float Application::potg_speed(double turn, const MatchReport::Play& play) noexce
         const double post_d = (next != events.begin())
             ? std::max(0.0, turn - (static_cast<double>((next - 1)->turn) + kBeatPostTurns))
             : 1.0e9;
-        dist = std::min(pre_d, post_d);
+        if (pre_d <= post_d) {
+            dist = pre_d;
+            near_dramatic = (next != events.end() && next->dramatic);
+        } else {
+            dist = post_d;
+            near_dramatic = (next != events.begin() && (next - 1)->dramatic);
+        }
+        // If overlapping two beats where either is dramatic, keep dramatic 0.5x cleanly without a dip.
+        if (dist <= 0.0) {
+            if (next != events.end() && pre_d <= 0.0 && next->dramatic) near_dramatic = true;
+            if (next != events.begin() && post_d <= 0.0 && (next - 1)->dramatic) near_dramatic = true;
+        }
     }
 
+    const double beat_speed = (near_dramatic || live_physics_drama) ? kDramaticBeatSpeed : kStandardBeatSpeed;
     if (dist <= 0.0) {
-        return static_cast<float>(kBeatSpeed);
+        return static_cast<float>(beat_speed);
     }
 
-    const double recorded_span = play.end_turn > play.turn
-        ? static_cast<double>(play.end_turn - play.turn)
-        : 0.0;
-    const double span_sec = std::max(recorded_span, std::max(0.0, last_beat - first_beat))
-        / static_cast<double>(MatchReport::kTurnsPerSecond);
-    const double fast_speed = std::clamp(2.8 + span_sec * 0.05, 2.8, 4.2);
+    // Live mid-air knockback / bomb / drowning physics near camera smoothly pulls even gap speed down to 0.5x.
+    if (live_physics_drama) {
+        return static_cast<float>(kDramaticBeatSpeed);
+    }
+
+    // Measure merged beat wall-clock time vs non-beat gap turns so total wall time stays tight (~7-12s).
+    const double tps = static_cast<double>(MatchReport::kTurnsPerSecond);
+    double beat_wall_sec = (kBeatPreTurns + kBeatPostTurns) / (tps * kStandardBeatSpeed);
+    double gap_turns = 0.0;
+    if (events.size() > 1u) {
+        beat_wall_sec = 0.0;
+        double cur_start = static_cast<double>(events.front().turn) - kBeatPreTurns;
+        double cur_end = static_cast<double>(events.front().turn) + kBeatPostTurns;
+        bool cur_dramatic = events.front().dramatic;
+        for (size_t i = 1u; i < events.size(); ++i) {
+            const double s = static_cast<double>(events[i].turn) - kBeatPreTurns;
+            const double e = static_cast<double>(events[i].turn) + kBeatPostTurns;
+            if (s <= cur_end) {
+                cur_end = std::max(cur_end, e);
+                cur_dramatic = cur_dramatic || events[i].dramatic;
+            } else {
+                const double seg_spd = cur_dramatic ? kDramaticBeatSpeed : kStandardBeatSpeed;
+                beat_wall_sec += (cur_end - cur_start) / (tps * seg_spd);
+                gap_turns += (s - cur_end);
+                cur_start = s;
+                cur_end = e;
+                cur_dramatic = events[i].dramatic;
+            }
+        }
+        const double tail_spd = cur_dramatic ? kDramaticBeatSpeed : kStandardBeatSpeed;
+        beat_wall_sec += (cur_end - cur_start) / (tps * tail_spd);
+    }
+
+    const double outro_extra_sec = (kOutroTurns - kBeatPostTurns) / (tps * kStandardBeatSpeed);
+    const double fixed_wall_sec = kPreRollWallSec + beat_wall_sec + outro_extra_sec;
+    const double gap_wall_budget = std::clamp(kTargetWallSec - fixed_wall_sec, 1.8, 5.0);
+    const double raw_fast = gap_turns > 0.0 ? ((gap_turns / tps) / gap_wall_budget) : kMinFastSpeed;
+    const double fast_speed = std::clamp(raw_fast, kMinFastSpeed, kMaxFastSpeed);
     const double cruise_speed = (turn < first_beat - kBeatPreTurns) ? kPreRollSpeed : fast_speed;
     const double u = std::clamp(dist / kRampTurns, 0.0, 1.0);
     const double ease = u * u * (3.0 - 2.0 * u);
-    return static_cast<float>(kBeatSpeed + (cruise_speed - kBeatSpeed) * ease);
+    return static_cast<float>(beat_speed + (cruise_speed - beat_speed) * ease);
 }
 
 // Interpolate smoothly along the winning seat's chronological local beats across multi-beat RTS chains,
@@ -1262,7 +1349,7 @@ AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, Auto
                                                  float dt, float playback_speed) noexcept {
     const double dt_s = std::clamp(static_cast<double>(dt), 0.0, 0.1);
     if (dt_s <= 0.0) return current;
-    const double spd = std::clamp(static_cast<double>(playback_speed), 1.0, 4.5);
+    const double spd = std::clamp(static_cast<double>(playback_speed), 1.0, 12.0);
     const double dx = target.x - current.x;
     const double dy = target.y - current.y;
     const double dist = std::hypot(dx, dy);

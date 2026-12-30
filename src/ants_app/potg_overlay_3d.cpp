@@ -268,7 +268,15 @@ void render_potg_overlay_3d(IRenderer& r, const PotgOverlayState& state, const P
     std::string left_label = state.player_name;
     ColorRGBA left_color = kTextSecondary;
     if (state.slow_motion) {
-        left_label = "SLOW-MO";
+        if (state.playback_speed <= 0.60f) {
+            left_label = "SLOW-MO 0.5x";
+            left_color = kGold;
+        } else if (state.playback_speed < 0.90f) {
+            left_label = "SLOW-MO 0.75x";
+            left_color = kTextPrimary;
+        } else {
+            left_label = "SLOW-MO";
+        }
     } else if (state.fast_forward) {
         char speed_buf[24];
         const float shown_speed = state.playback_speed >= 1.5f ? state.playback_speed : 3.0f;

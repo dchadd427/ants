@@ -970,7 +970,8 @@ int main(int argc, char* argv[]) {
                     base_cam, smooth_focus, banner_lay.banner.bottom(), lvl.width(), lvl.height(), true);
                 ov.progress = 0.78f;
                 ov.fast_forward = false;
-                ov.playback_speed = 1.0f;
+                ov.slow_motion = true;
+                ov.playback_speed = 0.50f;
                 ov.anim_time_sec = 2.4f;
 
                 renderer.begin_frame();
@@ -1138,9 +1139,13 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(rec.has_substr("7:00"));
         ASSERT_FALSE(rec.has_substr("SLOW-MO"));
         st.slow_motion = true;
+        st.playback_speed = 0.75f;
         ui3d::render_potg_overlay_3d(rec, st, lay);
-        ASSERT_TRUE(rec.has_substr("SLOW-MO"));
-        ASSERT_TRUE(rec.has_substr("Azure"));
+        ASSERT_TRUE(rec.has_substr("SLOW-MO 0.75x"));
+        rec.clear();
+        st.playback_speed = 0.50f;
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_TRUE(rec.has_substr("SLOW-MO 0.5x"));
         ASSERT_TRUE(rec.has_substr("Skip"));
 
         // Fast-forward speed-ramp indicator renders cleanly
