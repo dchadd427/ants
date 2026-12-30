@@ -326,6 +326,12 @@ class ThePagesOwnCode(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
+    def test_mobile_pointer_lock_guard_and_touch_tools_rail(self):
+        tools_check = os.path.join(REPO, "tests", "scripts", "web_mobile_touch_tools_check.js")
+        done = subprocess.run([shutil.which("node"), tools_check, VIEWPORT], capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("0 failures", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

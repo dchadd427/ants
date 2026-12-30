@@ -300,7 +300,9 @@ window.addEventListener('scroll', function () {
 }, { passive: true });
 
 var antsTouchKeys = null;
+var antsTouchTools = null;
 function relayout(force) {
+    if (typeof antsTouchTools !== 'undefined' && antsTouchTools) antsTouchTools.refresh(true);
     if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
     if (antsTouchKeys) antsTouchKeys.refresh(true);
     var strip = document.getElementById('rematch');
@@ -664,9 +666,22 @@ var antsLock = {
 })();
 // ANTS_LOCK_END
 
+var lastTouchAt = 0;
+function noteTouchInput() { lastTouchAt = Date.now(); window.antsFinger = true; if (isLocked()) releaseLock(); }
+function touchBlocksLock() {
+    if (window.antsFinger || (lastTouchAt && Date.now() - lastTouchAt < 1000)) return true;
+    return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+}
+window.addEventListener('touchstart', function () { noteTouchInput(); }, { capture: true, passive: true });
+window.addEventListener('pointerdown', function (e) {
+    if (e && e.pointerType === 'touch') noteTouchInput();
+    else if (e && e.pointerType === 'mouse' && (!lastTouchAt || Date.now() - lastTouchAt > 800)) window.antsFinger = false;
+}, { capture: true, passive: true });
+
 function requestLock(startAt) {
     var request = canvas && (canvas.requestPointerLock || canvas.webkitRequestPointerLock || canvas.mozRequestPointerLock);
     if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger || isOverlayModalOpen()) return false;
+    if (touchBlocksLock()) return false;
     if (typeof window !== 'undefined' && window && typeof window.antsReplayCameraLocked === 'function' && window.antsReplayCameraLocked()) return false;
     lockStartAt = startAt || null;
     try {
@@ -744,7 +759,7 @@ function onPointerLockChange(e) {
     lastLockChangeEvent = e;
     if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
     if (isLocked()) {
-        if (isOverlayModalOpen()) { releaseLock(); return; }
+        if (isOverlayModalOpen() || touchBlocksLock()) { releaseLock(); return; }
         lockHeldOnce = true;
         lockRefused = false;
         quietAfterRelease = null;
@@ -882,7 +897,7 @@ window.addEventListener('wheel', forwardLockedWheelEvent, { capture: true, passi
 
 if (canvas) {
     canvas.addEventListener('mousedown', function (e) {
-        if (!e.isTrusted || handingOver || isLocked() || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen()) return;
+        if (!e.isTrusted || handingOver || isLocked() || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen() || touchBlocksLock()) return;
         var inMatch = false;
         try {
             inMatch = isReadyToPlay && typeof Module !== 'undefined' && !!Module._ants_match_running && Module._ants_match_running() === 1;
@@ -1239,4 +1254,93 @@ if (window.AntsTouchKeys && !ANTS_REPLAY_MODE) {
         menu: function (what) { try { return Module._ants_menu_get ? Module._ants_menu_get(what) : -1; } catch (err) { return -1; } },
         isFullscreen: isFullscreen, relayout: function () { relayout(false); }, store: function () { return window.localStorage; }
     });
+}
+
+// Side-docked Touch Tools rail (Box Select + Paint) placed outside the canvas so the game fits cleanly between controls
+if (!ANTS_REPLAY_MODE && stageElement && canvas && typeof document.createElement === 'function') {
+    antsTouchTools = (function () {
+        var LOCK_MS = 400, rail = document.createElement('div'), btns = {};
+        var state = { tool: 0, locked: false, canPaint: false, left: false, hosted: false, mode: '' };
+        rail.id = 'touch-tools'; rail.className = 'tk tk-tools tk-gone';
+        rail.setAttribute('role', 'group'); rail.setAttribute('aria-label', 'Touch tools');
+        rail.hidden = true; rail.style.display = 'none';
+        function probe() { try { return Module._ants_touch_tool_probe ? Module._ants_touch_tool_probe() : -1; } catch (e) { return -1; } }
+        function setTool(t, locked) { try { return Module._ants_touch_tool_set ? Module._ants_touch_tool_set(t, locked ? 1 : 0) : -1; } catch (e) { return -1; } }
+        function mkBtn(id, toolNum, line1, line2, label) {
+            var b = document.createElement('button'), timer = 0, lockFired = false;
+            b.type = 'button'; b.className = 'btn tk-btn tt-btn tt-' + id;
+            b.setAttribute('data-tool', id); b.setAttribute('aria-label', label);
+            b.setAttribute('aria-pressed', 'false'); b.setAttribute('data-state', 'off');
+            b.innerHTML = '<span class="tt-lbl">' + line1 + (line2 ? ' <br>' + line2 : '') + '</span><span class="tt-tag" aria-hidden="true"></span>';
+            function clr() { if (timer) { clearTimeout(timer); timer = 0; } }
+            b.addEventListener('pointerdown', function () {
+                lockFired = false; clr();
+                if (b.getAttribute('aria-disabled') === 'true') return;
+                timer = setTimeout(function () { timer = 0; lockFired = true; applyMask(setTool(toolNum, true)); }, LOCK_MS);
+            });
+            ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { b.addEventListener(n, clr); });
+            b.addEventListener('click', function () {
+                try { b.blur(); } catch (e) {}
+                if (lockFired) { lockFired = false; return; }
+                if (b.getAttribute('aria-disabled') === 'true') return;
+                applyMask(setTool(state.tool === toolNum ? 0 : toolNum, false));
+            });
+            btns[id] = { el: b, tag: b.querySelector ? b.querySelector('.tt-tag') : null, num: toolNum, clr: clr };
+            return b;
+        }
+        rail.appendChild(mkBtn('paint', 2, 'Paint', '', 'Paint special'));
+        rail.appendChild(mkBtn('box', 1, 'Box', 'Select', 'Box select'));
+        btns.paint.el.hidden = true;
+        ['mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout', 'dblclick'].forEach(function (n) { rail.addEventListener(n, function (e) { e.stopPropagation(); }); });
+        rail.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+        stageElement.appendChild(rail);
+        function applyMask(mask) {
+            if (typeof mask !== 'number' || mask < 0) return;
+            state.tool = mask & 3; state.locked = !!(mask & 4); state.canPaint = !!(mask & 8); state.left = !!(mask & 16);
+            syncButtons(false);
+        }
+        function syncButtons(disabled) {
+            btns.paint.el.hidden = !state.canPaint;
+            ['box', 'paint'].forEach(function (k) {
+                var item = btns[k], on = !disabled && state.tool === item.num, st = on ? (state.locked ? 'locked' : 'once') : 'off';
+                item.el.setAttribute('aria-pressed', on ? 'true' : 'false'); item.el.setAttribute('data-state', st);
+                item.el.setAttribute('aria-disabled', disabled ? 'true' : 'false'); item.el.classList.toggle('tk-dim', disabled);
+                if (item.tag) item.tag.textContent = st === 'locked' ? 'LOCK' : st === 'once' ? 'ONCE' : '';
+            });
+        }
+        function refresh(quiet) {
+            var isTouch = !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+            var padOn = !!(window.antsVirtualPad && window.antsVirtualPad.get()), keysOn = !antsTouchKeys || antsTouchKeys.get(), running = false;
+            try { running = isReadyToPlay && !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (e) {}
+            var hasExport = typeof Module !== 'undefined' && typeof Module._ants_touch_tool_probe === 'function';
+            var room = isTouch && keysOn && !padOn && running && hasExport && (!antsTouchKeys || antsTouchKeys.room());
+            var mask = room ? probe() : -1;
+            var countdown = room && mask < 0 && (function () { try { return Module._ants_probe && Module._ants_probe(60) >= 0; } catch (e) { return false; } })();
+            var visible = room && mask >= 0 && !document.getElementById('game-menu') && !(document.activeElement && document.activeElement.id === 'chat-keys');
+            if (mask >= 0) { state.tool = mask & 3; state.locked = !!(mask & 4); state.canPaint = !!(mask & 8); state.left = !!(mask & 16); }
+            else { state.tool = 0; state.locked = false; state.canPaint = false; }
+            state.hosted = !!(room && (visible || countdown));
+            rail.hidden = !room; rail.style.display = room ? '' : 'none';
+            rail.classList.toggle('tk-gone', !(visible || countdown)); rail.classList.toggle('tk-disabled', countdown);
+            if (visible || countdown) syncButtons(countdown);
+            var up = room && window.innerHeight > window.innerWidth, side = room && !up, full = room && isFullscreen();
+            stageElement.classList.toggle('tt-on', room); stageElement.classList.toggle('tt-side', side);
+            stageElement.classList.toggle('tt-up', up); stageElement.classList.toggle('tt-full', full);
+            stageElement.classList.toggle('tt-left', side && state.left);
+            var rowH = up ? (rail.offsetHeight || 52) : 0;
+            if (room) { stageElement.style.setProperty('--tt-rail', '72px'); stageElement.style.setProperty('--tt-row', rowH + 'px'); }
+            var nextMode = room ? (up ? 'up' : 'side') + (full ? 'f' : 'p') + (side && state.left ? 'l' : 'r') + ':' + rowH : '';
+            var changed = nextMode !== state.mode; state.mode = nextMode;
+            if (changed && !quiet) relayout(false);
+            return visible;
+        }
+        function clearTimers() { btns.box.clr(); btns.paint.clr(); }
+        window.addEventListener('blur', clearTimers);
+        document.addEventListener('visibilitychange', function () { if (document.hidden) clearTimers(); });
+        window.addEventListener('touchend', function () { if (state.hosted) setTimeout(function () { refresh(false); }, 60); }, { capture: true, passive: true });
+        window.addEventListener('touchcancel', function () { clearTimers(); if (state.hosted) setTimeout(function () { refresh(false); }, 60); }, { capture: true, passive: true });
+        setInterval(function () { refresh(false); }, 250);
+        return { rail: rail, refresh: refresh, hosted: function () { return state.hosted; } };
+    })();
+    window.antsTouchToolsHosted = function () { return !!(antsTouchTools && antsTouchTools.hosted()); };
 }
