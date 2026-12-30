@@ -1,9 +1,23 @@
 """Outbound account mail. Capture is injectable only, never selected by deployment settings."""
 import html
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from urllib.parse import urlsplit
+
+_DOMAIN = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+)
+
+
+def _msgid_domain(sender):
+    addr = parseaddr(_header(sender or ""))[1]
+    _, sep, domain = addr.rpartition("@")
+    if sep and _DOMAIN.fullmatch(domain):
+        return domain
+    return None
 
 
 def mask_email(address):
@@ -97,6 +111,8 @@ def build_account_email(purpose, url, *, linking=False):
 def build_message(sender, recipient, subject, body, html=None) -> EmailMessage:
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = map(_header, (sender, recipient, subject))
+    msg["Date"] = formatdate(usegmt=True)
+    msg["Message-ID"] = make_msgid(domain=_msgid_domain(sender))
     msg.set_content(body, subtype="plain", charset="utf-8")
     if html is not None:
         msg.add_alternative(html, subtype="html", charset="utf-8")

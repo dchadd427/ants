@@ -6,6 +6,7 @@ import secrets
 import time
 import unittest
 from email import message_from_bytes, policy
+from email.utils import parsedate_to_datetime
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -13,7 +14,7 @@ if __package__:
     from . import test_hub_login as flow
 else:
     import test_hub_login as flow
-from hub import mailer
+from hub import mailer, text as textrules
 from hub.store import accounts as db
 
 
@@ -175,8 +176,8 @@ class Accounts(flow.LoginTest):
         self.assertEqual(len(self.rows("email_accounts")), 1)
 
     def test_management_requires_login_and_same_origin(self):
-        for action in ("unlink-email", "unlink-discord", "delete-account"):
-            self.assert_error(self.post(action, confirm="DELETE"), 401, "login")
+        for action in ("unlink-email", "unlink-discord", "delete-account", "check-username", "set-username"):
+            self.assert_error(self.post(action, confirm="DELETE", username="ValidName"), 401, "login")
             self.assertEqual(self.v.call("POST", "/hub/auth/" + action, site="cross-site").status, 403)
 
     def test_email_first_unlink_either_method(self):
@@ -339,11 +340,13 @@ class Accounts(flow.LoginTest):
         self.assertIn('viewBox="0 0 24 24"', button)
         self.assertIn("Continue with Discord", button)
         for element in ("tab-register", "toggle-password", "pw-strength", "account-panel", "unlink-email",
-                        "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account"):
+                        "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account",
+                        "username-form", "username", "username-status", "save-username", "skip-username"):
             self.assertIn(f'id="{element}"', body)
         self.assertIn('role="tablist"', body)
         self.assertIn('role="status" aria-live="polite"', body)
         self.assertIn("Permanently Delete Account", body)
+        self.assertNotIn("if (!popup) return;", body)
         self.assertNotRegex(body, r"(?i)\son\w+\s*=")
         self.assertEqual(body.count("<script"), 1)
         nonce = re.search(r'<script nonce="([a-f0-9]{32})">', body)[1]
@@ -360,8 +363,124 @@ class Accounts(flow.LoginTest):
         self.verify()
         info = self.v.call("GET", "/hub/auth/methods").json()
         self.assertEqual(info["methods"], {"email": True, "discord": False})
-        self.assertEqual(info["account"], {"name": self.rows("profiles")[0][1], "emailHint": "p***@example.invalid"})
+        self.assertEqual(info["account"], {
+            "name": self.rows("profiles")[0][1],
+            "emailHint": "p***@example.invalid",
+            "needsUsername": True,
+        })
         self.assertNotIn("player@example.invalid", str(info))
+
+    def test_email_only_account_authenticates_ws_me_and_post_verify_username(self):
+        token = self.register()
+        verified = self.post("verify-email", token=token)
+        self.assertEqual(verified.status, 200)
+        vbody = verified.json()
+        self.assertTrue(vbody["ok"])
+        self.assertTrue(vbody["needsUsername"])
+        generated = self.rows("profiles")[0][1]
+        self.assertRegex(generated, r"^ant[0-9a-f]{10}$")
+        self.assertTrue(textrules.valid_name(generated))
+
+        # /hub/me and real WebSocket handshake must both authenticate (never Guest) with zero Discord link.
+        me = self.v.call("GET", "/hub/me").json()
+        self.assertIsNotNone(me["you"])
+        self.assertEqual(me["you"]["name"], generated)
+        self.assertEqual(self.rows("discord_links"), [])
+
+        ws_client = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_client.close)
+        self.assertTrue(ws_client.ok)
+        welcome = ws_client.recv_json()
+        self.assertEqual(welcome["t"], "welcome")
+        self.assertIsNotNone(welcome["you"])
+        self.assertEqual(welcome["you"]["name"], generated)
+
+        # Post-verify live username checks & validation rules (reserved, short, valid).
+        self.assertFalse(self.post("check-username", username="admin").json()["ok"])
+        self.assertEqual(self.post("check-username", username="admin").json()["why"], "reserved")
+        self.assertEqual(self.post("check-username", username="ab").json()["why"], "short")
+        ok_check = self.post("check-username", username="ColonyKing").json()
+        self.assertEqual(ok_check, {"ok": True, "why": "", "username": "ColonyKing"})
+
+        # Save chosen username -> updates WS live, /hub/me, play_name, and /hub/auth/methods.
+        saved = self.post("set-username", username="ColonyKing")
+        self.assertEqual(saved.status, 200)
+        self.assertEqual(saved.json(), {"ok": True, "username": "ColonyKing", "shown": "ColonyKing"})
+        pushed = None
+        for _ in range(12):
+            frame = ws_client.recv_json()
+            if frame.get("t") == "you":
+                pushed = frame
+                break
+        self.assertIsNotNone(pushed)
+        self.assertEqual(pushed["you"]["name"], "ColonyKing")
+        self.assertEqual(pushed["you"]["nick"], "ColonyKing")
+        me_after = self.v.call("GET", "/hub/me").json()
+        self.assertEqual(me_after["you"]["name"], "ColonyKing")
+        self.assertEqual(me_after["play"]["name"], "ColonyKing")
+        methods_after = self.v.call("GET", "/hub/auth/methods").json()
+        self.assertEqual(methods_after["account"]["name"], "ColonyKing")
+        self.assertFalse(methods_after["account"]["needsUsername"])
+        # Underlying profile.username remains valid lowercase for hub moderation & believable().
+        self.assertEqual(self.rows("profiles")[0][1], generated)
+
+        # Second account cannot take the same name or a lookalike.
+        second = self.visitor()
+        second_fields = dict(email="second@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", second, **second_fields).status, 200)
+        self.assertEqual(self.post("verify-email", second, token=self.token()).status, 200)
+        self.assert_error(self.post("set-username", second, username="colonyking"), 400, "taken")
+        self.assert_error(self.post("set-username", second, username="C0lonyKing"), 400, "lookalike")
+
+        # Existing Discord account linking email does not prompt for a username.
+        discord_v = self.member()
+        third_fields = dict(email="third@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("link-email", discord_v, **third_fields).status, 200)
+        link_verify = self.post("verify-email", discord_v, token=self.token())
+        self.assertEqual(link_verify.status, 200)
+        self.assertFalse(link_verify.json()["needsUsername"])
+
+    def test_legacy_uppercase_ant_profile_authenticates_and_normalizes(self):
+        account = self.verify()
+        legacy = "Ant0123456789"
+        self.rig.call(self.rig.store.db.execute, "UPDATE profiles SET username=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.execute, "UPDATE sessions SET name=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.commit)
+
+        me = self.v.call("GET", "/hub/me").json()
+        self.assertIsNotNone(me["you"])
+        self.assertEqual(me["you"]["name"], "ant0123456789")
+        self.assertEqual(self.rows("profiles")[0][1], "ant0123456789")
+
+        ws_client = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_client.close)
+        self.assertTrue(ws_client.ok)
+        welcome = ws_client.recv_json()
+        self.assertIsNotNone(welcome["you"])
+        self.assertEqual(welcome["you"]["name"], "ant0123456789")
+
+        # Even if the profile row is missing, a legacy uppercase Ant<10hex> session still passes believable().
+        self.rig.call(self.rig.store.db.execute, "DELETE FROM profiles WHERE account=?", (account,))
+        self.rig.call(self.rig.store.db.execute, "UPDATE sessions SET name=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.commit)
+        ws_no_profile = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_no_profile.close)
+        self.assertTrue(ws_no_profile.ok)
+        welcome2 = ws_no_profile.recv_json()
+        self.assertIsNotNone(welcome2["you"])
+        self.assertEqual(welcome2["you"]["name"], "ant0123456789")
 
 
 class Transports(unittest.TestCase):
@@ -376,6 +495,9 @@ class Transports(unittest.TestCase):
                 msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", title, text, html=markup)
                 decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
                 self.assertEqual(decoded["Subject"], subject)
+                self.assertIsNotNone(decoded["Date"])
+                self.assertIsNotNone(parsedate_to_datetime(decoded["Date"]))
+                self.assertRegex(decoded["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
                 self.assertEqual(decoded.get_content_type(), "multipart/alternative")
                 parts = list(decoded.iter_parts())
                 self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
@@ -418,6 +540,8 @@ class Transports(unittest.TestCase):
                 self.assertTrue(transport.send("player@example.invalid", subject, text, html=markup))
                 msg = client.send_message.call_args.args[0]
                 self.assertEqual(msg.get_content_type(), "multipart/alternative")
+                self.assertIsNotNone(parsedate_to_datetime(msg["Date"]))
+                self.assertRegex(msg["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
                 self.assertEqual(msg.get_body(("html",)).get_content().strip(), markup)
                 self.assertEqual(msg.get_body(("plain",)).get_content().strip(), text)
 

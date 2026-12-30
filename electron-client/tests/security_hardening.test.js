@@ -1063,6 +1063,18 @@ test('auth_popup_done.js notifies BroadcastChannel and localStorage, auto-closes
   assert.equal(closeCalls, 2, 'clicking #close-btn must call window.close()');
 });
 
+test('app.js installWebAuthBroadcastListener syncs auth-done, storage, and auth-out across tabs', () => {
+  const src = readClient('renderer/app.js');
+  const start = src.indexOf('function installWebAuthBroadcastListener()');
+  assert.ok(start >= 0, 'installWebAuthBroadcastListener must exist in app.js');
+  const slice = src.slice(start, start + 2600);
+  assert.ok(slice.includes("t === 'auth-done'"), 'must handle BroadcastChannel auth-done');
+  assert.ok(slice.includes("t === 'auth-out'"), 'must handle BroadcastChannel auth-out');
+  assert.ok(slice.includes('probeInitialHubAuth()'), 'must probe /hub/me when auth-done fires while unauthenticated');
+  assert.ok(slice.includes('connectGlobalChat()'), 'must reconnect global chat on auth change');
+  assert.ok(slice.includes("ev.key === 'ants_hub_auth_ts'"), 'must listen for localStorage ants_hub_auth_ts');
+});
+
 test('security_guards: parseCodesignHasDeveloperId detects Developer ID and rejects ad-hoc/unsigned', () => {
   const validDevId = [
     'Executable=/Applications/Ants & Uncles.app/Contents/MacOS/Ants & Uncles',
