@@ -95,16 +95,21 @@ def _recolor_green_ant(img: Image.Image, team: str) -> Image.Image:
 
 
 def generate_pwa_icons(icon_src: Image.Image) -> None:
-    """Keep the star tips inside Android's 80% safe circle on an opaque canvas."""
+    """Save full-bleed icons as transparent RGBA and maskable icons on opaque #070b10."""
+    rgba_src = icon_src.convert("RGBA")
     for size in (192, 512):
-        for prefix, scale in (("icon", 1), ("icon-maskable", 0.77)):
-            path = WEB_DIR / f"{prefix}-{size}.png"
-            library_guard.require_writable(str(path))
-            side = round(size * scale / 2) * 2
-            offset = (size - side) // 2
-            canvas = Image.new("RGBA", (size, size), "#070b10")
-            canvas.alpha_composite(icon_src.resize((side, side), Image.Resampling.LANCZOS), (offset, offset))
-            canvas.convert("RGB").save(path, optimize=True)
+        any_path = WEB_DIR / f"icon-{size}.png"
+        library_guard.require_writable(str(any_path))
+        any_img = rgba_src if rgba_src.size == (size, size) else rgba_src.resize((size, size), Image.Resampling.LANCZOS)
+        any_img.save(any_path, optimize=True)
+
+        mask_path = WEB_DIR / f"icon-maskable-{size}.png"
+        library_guard.require_writable(str(mask_path))
+        side = round(size * 0.77 / 2) * 2
+        offset = (size - side) // 2
+        canvas = Image.new("RGBA", (size, size), "#070b10")
+        canvas.alpha_composite(rgba_src.resize((side, side), Image.Resampling.LANCZOS), (offset, offset))
+        canvas.convert("RGB").save(mask_path, optimize=True)
 
 
 def generate_logo_and_icons() -> Dict[str, str]:
