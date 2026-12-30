@@ -4977,11 +4977,13 @@
   function configureChallenge(event) {
     const l = state.lobby;
     if (l.roomTitle !== challengeTitle || !l.connected || !l.isLeader || l.starting) return;
-    const { format, map } = event.target.dataset;
+    const target = event?.target?.closest?.('button[data-format], button[data-map]') || event?.target;
+    const { format, map } = target?.dataset || {};
     if (format) {
       const plan = getTeamsApi().challengePlan(format, l.seats);
       if (!plan) return showToast('Your teammate must leave before switching to solo play.', true);
       Object.assign(l, plan);
+      l.teamsExpanded = l.seatTeams !== 0;
     } else if (challengeMaps().includes(map)) {
       l.selectedMapName = map;
     } else return;
@@ -4990,26 +4992,127 @@
     sendHubPresence();
   }
 
+  function challengeStatusText(l, fmt, ready) {
+    if (ready) return fmt === '1v2' ? 'Opponent Elo 1350' : 'Opponent Elo 1200';
+    if (!l.connected) return 'Connect online to play a rated challenge';
+    if (!state.wsAuthenticated) return 'Sign in to play a rated challenge';
+    if (!challengeMaps().includes(l.selectedMapName)) return 'Select TREASURE or ISLANDS';
+    if (l.seats.some(s => s.role === 'human' && /\(Guest\)$/.test(s.name))) return 'All human seats must be signed in';
+    if (fmt === '2v2' && l.seats.some(s => s.role === 'open')) return 'Invite a signed-in teammate';
+    return 'Pair humans vs Hard bots (1v1, 2v2 Co-op, or 1v2)';
+  }
+
   function renderChallenge() {
     const l = state.lobby;
     const rated = l.roomTitle === challengeTitle;
-    const controls = $('challengeOptions');
+    const isLeader = !l.connected || l.isLeader;
     const ready = rated && challengeReady();
-    $('ratedBadge')?.classList.toggle('hidden', !ready);
-    controls.classList.toggle('hidden', !rated || !l.isLeader);
-    if (!rated || !l.isLeader) return;
     const fmt = getTeamsApi().challengeFormat(l.seats, l.seatTeams);
+    const hintText = challengeStatusText(l, fmt, ready);
+    const bar = $('challengeRoomBar');
+    const toggleBtn = $('btnToggleRatedChallenge');
+    const toggleSub = $('challengeToggleSub');
+    const controls = $('challengeOptions');
+    $('ratedBadge')?.classList.toggle('hidden', !ready);
+    if (bar) {
+      bar.classList.toggle('hidden', !rated && !isLeader);
+      bar.classList.toggle('is-rated', rated);
+    }
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-checked', String(rated));
+      toggleBtn.disabled = !isLeader || Boolean(l.starting);
+    }
+    if (toggleSub) {
+      toggleSub.textContent = rated
+        ? (isLeader
+          ? (ready ? `On \u00b7 ${fmt === '2v2' ? '2v2 Co-op' : fmt} \u00b7 Any custom seats & colors allowed` : `On \u00b7 ${hintText}`)
+          : `Active \u00b7 ${hintText}`)
+        : 'Off \u00b7 Enable for rated Hard CommanderBot standings';
+    }
+    if (!controls) return;
+    controls.classList.toggle('hidden', !rated || !isLeader);
+    if (!rated || !isLeader) return;
     controls.querySelectorAll('button').forEach(btn => {
       const { format, map } = btn.dataset;
       btn.disabled = !l.connected || l.starting || Boolean(map && !challengeMaps().includes(map));
       btn.setAttribute('aria-pressed', String(map ? map === l.selectedMapName : format === fmt));
     });
-    $('challengeHint').classList.toggle('is-ready', Boolean(ready));
-    $('challengeHint').textContent = ready ? (fmt === '1v2' ? 'Opponent Elo 1350' : 'Opponent Elo 1200')
-      : fmt === '2v2' ? 'Invite a signed-in teammate' : 'Select a rated format and map';
+    const hint = $('challengeHint');
+    if (hint) {
+      hint.classList.toggle('is-ready', Boolean(ready));
+      hint.textContent = hintText;
+    }
+  }
+
+  async function toggleRatedChallenge(nextRated) {
+    const l = state.lobby;
+    const isLeader = !l.connected || l.isLeader;
+    if (!isLeader || l.starting) return false;
+    const enable = typeof nextRated === 'boolean' ? nextRated : l.roomTitle !== challengeTitle;
+    if (!enable) {
+      if (l.roomTitle !== challengeTitle) return true;
+      const prev = l.previousRoomTitle && l.previousRoomTitle !== challengeTitle ? l.previousRoomTitle : '';
+      l.roomTitle = prev;
+      l.previousRoomTitle = '';
+      pushLobbyPlan({ title: l.roomTitle });
+      renderLobbyView();
+      sendHubPresence();
+      if (typeof syncActiveRoomBar === 'function') syncActiveRoomBar();
+      return true;
+    }
+    if (!state.wsAuthenticated) {
+      const signedIn = typeof handleDiscordLogin === 'function' ? await handleDiscordLogin() : false;
+      if (!signedIn) return false;
+    }
+    const identity = await refreshPlayIdentity();
+    if (!identity.pass || Date.now() - identity.fetchedAt > 90000) {
+      showToast('A verified game name is required. Check your profile and connection.', true);
+      return false;
+    }
+    const maps = challengeMaps();
+    if (!maps.length) {
+      showToast('Waiting for challenge maps. Try again shortly.', true);
+      return false;
+    }
+    const extraHumans = l.seats.filter(s => s.role === 'human').length;
+    if (extraHumans > 1) {
+      showToast('Rated Bot Challenge supports 1 or 2 human players (1v1, 1v2, or 2v2 Co-op).', true);
+      return false;
+    }
+    const teamsApi = getTeamsApi();
+    if (!teamsApi.challengeFormat(l.seats, l.seatTeams)) {
+      const plan = teamsApi.challengePlan(extraHumans === 1 ? '2v2' : '1v1', l.seats);
+      if (!plan) {
+        showToast('Could not configure rated teams for the current seats.', true);
+        return false;
+      }
+      Object.assign(l, plan);
+      l.teamsExpanded = l.seatTeams !== 0;
+    }
+    if (l.roomTitle && l.roomTitle !== challengeTitle) l.previousRoomTitle = l.roomTitle;
+    l.roomTitle = challengeTitle;
+    if (!maps.includes(l.selectedMapName)) l.selectedMapName = maps[0];
+    l.fog = false;
+    l.exploredStart = false;
+    l.gameMode = 'highest-score';
+    pushLobbyPlan({
+      title: l.roomTitle,
+      map: l.selectedMapName,
+      fog: false,
+      exploredStart: false,
+      gameMode: l.gameMode,
+      seatTeams: l.seatTeams,
+    });
+    renderLobbyView();
+    sendHubPresence();
+    if (typeof syncActiveRoomBar === 'function') syncActiveRoomBar();
+    return true;
   }
 
   async function challengeBot() {
+    if (state.activeView === 'lobby' && (!state.lobby.connected || state.lobby.isLeader)) {
+      return toggleRatedChallenge(true);
+    }
     if (!state.wsAuthenticated) {
       const signedIn = await handleDiscordLogin();
       if (!signedIn) return;
@@ -5020,7 +5123,7 @@
     }
     const maps = challengeMaps();
     if (!maps.length) return showToast('Waiting for challenge maps. Try again shortly.', true);
-    openUnifiedLobby({ visibility: 'invite', title: challengeTitle, bot_challenge: true, map: maps[0] });
+    openUnifiedLobby({ visibility: 'public', title: challengeTitle, bot_challenge: true, map: maps[0] });
   }
 
   async function showSlayers() {
@@ -5068,6 +5171,7 @@
     async function signIn() {
       // The login flow owns its own UI. Give it the top layer until it returns.
       const ticket = ++request;
+      const originView = typeof state !== 'undefined' ? state?.activeView : '';
       dialog.close?.();
       let failed = false;
       try {
@@ -5081,7 +5185,7 @@
       } catch (_) {
         failed = true;
       }
-      if (ticket !== request || (typeof state !== 'undefined' && state?.activeView && state.activeView !== 'hub')) return;
+      if (ticket !== request || (originView && typeof state !== 'undefined' && state?.activeView && state.activeView !== originView)) return;
       dialog.showModal?.();
       if (failed) {
         body.replaceChildren(slayerNotice('Sign-in unavailable', 'Please try signing in again.',
@@ -5403,6 +5507,7 @@
     state.lobby.slotNumber = slot;
     state.lobby.roomCode = code;
     state.lobby.roomTitle = isJoining ? '' : sanitizeRoomTitleSafe(options.title || '');
+    state.lobby.previousRoomTitle = '';
     state.lobby.joinMode = isJoining;
     state.lobby.seatTeams = 0;
     state.lobby.teamsExpanded = false;
@@ -5413,6 +5518,7 @@
       state.lobby.fog = false;
       state.lobby.exploredStart = false;
       Object.assign(state.lobby, getTeamsApi().challengePlan('1v1', state.lobby.seats));
+      state.lobby.teamsExpanded = state.lobby.seatTeams !== 0;
     }
     state.lobby.customColors = ['', '', '', ''];
     state.lobby.countdown = normalizeLobbyCountdown(Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10);
@@ -5834,6 +5940,7 @@
     state.lobby.seatTeams = nextPacked;
     if (nextPacked !== 0) state.lobby.teamsExpanded = true;
     pushLobbyPlan({ seatTeams: nextPacked });
+    if (typeof renderChallenge === 'function') renderChallenge();
     renderSeatCards();
     renderCustomTeamsBar();
     updateLaunchSummary();
@@ -5863,6 +5970,7 @@
       pushLobbyPlan({ seatTeams: 0 });
     }
     if (nextState.changed || prevSeatTeams !== state.lobby.seatTeams) {
+      if (typeof renderChallenge === 'function') renderChallenge();
       renderSeatCards();
       renderCustomTeamsBar();
       updateLaunchSummary();
@@ -7679,6 +7787,7 @@
   }
 
   function updateLaunchSummary() {
+    if (typeof renderChallenge === 'function') renderChallenge();
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
     const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
@@ -10468,8 +10577,9 @@
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
     $('challengeOptions')?.addEventListener('click', configureChallenge);
-    $('btnChallenge')?.addEventListener('click', challengeBot);
+    $('btnToggleRatedChallenge')?.addEventListener('click', () => toggleRatedChallenge());
     $('btnSlayers')?.addEventListener('click', showSlayers);
+    $('btnRoomSlayers')?.addEventListener('click', showSlayers);
     $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {
@@ -10621,6 +10731,7 @@
         if (clean === state.lobby.roomTitle) return;
         state.lobby.roomTitle = clean;
         pushLobbyPlan({ title: clean });
+        if (typeof renderChallenge === 'function') renderChallenge();
         syncActiveRoomBar();
       };
       lobbyTitleInput.addEventListener('input', () => {

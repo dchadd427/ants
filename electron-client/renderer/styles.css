@@ -925,7 +925,7 @@ button.ping-bars:focus-visible {
 
 /* ==================== VIEW 1: MAIN HUB LOBBIES (LIST & COMPACT TILES) ==================== */
 /* Rated Bot Challenge */
-.challenge-actions, #challengeOptions, #slayers {
+.challenge-room-bar, #challengeOptions, #slayers, .history-head-actions {
   --challenge-gold: color-mix(in srgb, var(--gold) 42%, #ffca66);
   --challenge-edge: color-mix(in srgb, var(--border-gold) 48%, #eeb95961);
   --challenge-cedar: color-mix(in srgb, var(--clay) 35%, #c45b25);
@@ -942,18 +942,45 @@ button.ping-bars:focus-visible {
   --challenge-backdrop: rgb(3 6 10 / 72%);
   --challenge-white: #fff;
 }
-.challenge-actions, #challengeOptions {
-  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-  padding: 9px 12px; border-radius: 11px; border: 1px solid var(--challenge-edge);
-  background: var(--challenge-sheen); box-shadow: inset 0 1px var(--challenge-tint);
+.challenge-room-bar {
+  display: flex; flex: none; flex-direction: column; gap: 8px;
+  padding: 7px 11px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--glass-card); transition: border-color 140ms, background 140ms, box-shadow 140ms;
 }
-.challenge-intro, .challenge-buttons, #slayerActions, .slayer-match-actions {
+.challenge-room-bar.is-rated {
+  border-color: var(--challenge-edge); background: var(--challenge-sheen);
+  box-shadow: inset 0 1px var(--challenge-tint);
+}
+.challenge-room-toggle-wrap, .history-head-actions, #slayerActions, .slayer-match-actions {
   display: flex; align-items: center; gap: 8px;
 }
-.challenge-intro { flex: 1 1 310px; min-width: 0; gap: 11px; }
-.challenge-intro h2 { color: var(--challenge-gold); font-size: 14px; letter-spacing: 0.01em; }
-.challenge-intro p, .slayer-header p {
-  color: var(--text-dim); font-size: 11px; line-height: 1.45; margin-top: 2px; text-wrap: pretty;
+.challenge-room-toggle-wrap { flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; }
+.challenge-switch-btn {
+  display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 280px;
+  padding: 2px 4px 2px 0; border-radius: 8px; text-align: left; color: var(--text);
+}
+.challenge-switch-btn:disabled { opacity: 0.78; cursor: default; }
+.challenge-switch-copy { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.challenge-switch-title { font-size: 13px; font-weight: 800; color: var(--text); letter-spacing: 0.01em; }
+.challenge-room-bar.is-rated .challenge-switch-title { color: var(--challenge-gold); }
+.challenge-switch-sub, .slayer-header p {
+  color: var(--text-dim); font-size: 11px; line-height: 1.4; text-wrap: pretty;
+}
+.challenge-switch-track {
+  position: relative; flex: none; width: 38px; height: 22px; border-radius: 999px;
+  margin-inline-start: 4px; background: var(--input-bg); border: 1px solid var(--border-strong);
+  transition: background 140ms, border-color 140ms;
+}
+.challenge-switch-thumb {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--text-dim); transition: transform 140ms, background 140ms;
+}
+.challenge-switch-btn[aria-checked="true"] .challenge-switch-track {
+  background: color-mix(in srgb, var(--challenge-green) 80%, #0a3c24);
+  border-color: color-mix(in srgb, var(--challenge-green), var(--challenge-win));
+}
+.challenge-switch-btn[aria-checked="true"] .challenge-switch-thumb {
+  transform: translateX(16px); background: var(--challenge-white);
 }
 .challenge-crest {
   display: grid; place-items: center; flex: none; width: 36px; height: 36px;
@@ -961,22 +988,27 @@ button.ping-bars:focus-visible {
   background: linear-gradient(145deg, var(--challenge-tint), transparent), var(--card-surface);
   box-shadow: inset 0 0 12px var(--challenge-tint);
 }
+.challenge-crest-sm { width: 30px; height: 30px; border-radius: 8px; }
 .challenge-crest svg { width: 72%; height: 72%; }
-.challenge-buttons, #slayerActions, #challengeHint { margin-inline-start: auto; }
-.challenge-actions .btn-sm, #slayers .btn-sm {
+#slayerActions, #challengeHint { margin-inline-start: auto; }
+.challenge-lb-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--challenge-gold); border-color: var(--challenge-edge); background: var(--challenge-tint);
+}
+#slayers .btn-sm {
   height: 32px; padding-inline: 12px; border-radius: 7px;
   font-size: 12px; text-transform: none; letter-spacing: 0.01em;
 }
-:is(.challenge-actions, #slayers) .btn-emerald {
+#slayers .btn-emerald {
   background: linear-gradient(color-mix(in srgb, var(--challenge-green) 90%, var(--emerald-hi)),
     color-mix(in srgb, var(--challenge-green) 78%, #052a1d));
   color: var(--challenge-white); border-color: color-mix(in srgb, var(--challenge-green), var(--challenge-win));
   box-shadow: 0 2px 10px color-mix(in srgb, var(--challenge-green) 18%, transparent);
 }
-:is(.challenge-actions, #slayers) .btn-gold-outline {
+#slayers .btn-gold-outline {
   color: var(--challenge-gold); border-color: var(--challenge-edge); background: var(--challenge-tint);
 }
-:is(.challenge-actions, #challengeOptions, #slayers) button:focus-visible {
+:is(.challenge-room-bar, #challengeOptions, #slayers, .history-head-actions) button:focus-visible {
   outline: 2px solid var(--challenge-gold); outline-offset: 2px;
 }
 .challenge-segments {
@@ -995,9 +1027,12 @@ button.ping-bars:focus-visible {
 }
 .challenge-maps, .challenge-maps button { border-radius: 999px; }
 .challenge-maps button { font-size: 10px; letter-spacing: 0.035em; }
-#challengeOptions { padding: 7px 10px; }
+#challengeOptions {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  padding-top: 7px; border-top: 1px solid var(--challenge-edge);
+}
 #challengeHint {
-  display: inline-flex; gap: 7px; align-items: center; padding: 6px 10px; border-radius: 999px;
+  display: inline-flex; gap: 7px; align-items: center; padding: 5px 10px; border-radius: 999px;
   background: var(--challenge-tint); color: var(--challenge-gold); font-size: 11px; font-weight: 700;
 }
 #challengeHint::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -1180,7 +1215,7 @@ button.ping-bars:focus-visible {
   background: color-mix(in srgb, var(--challenge-green) 15%, transparent);
 }
 
-:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.challenge-actions, #challengeOptions, #slayers) {
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.challenge-room-bar, #challengeOptions, #slayers, .history-head-actions) {
   --challenge-gold: color-mix(in srgb, var(--lt-accent-text) 30%, #824410);
   --challenge-edge: color-mix(in srgb, var(--border-gold) 40%, #99531269);
   --challenge-win: color-mix(in srgb, var(--lt-emerald-text) 50%, #07562d);
@@ -1202,7 +1237,7 @@ button.ping-bars:focus-visible {
   .slayer-filters, #slayerResults { padding: 10px 12px; }
   .slayer-filters { gap: 7px; }
   .challenge-segments button { padding-inline: 8px; min-height: 32px; }
-  #slayers .btn-sm, .challenge-actions .btn-sm { min-height: 35px; padding-inline: 10px; }
+  #slayers .btn-sm, .challenge-room-bar .btn-sm { min-height: 35px; padding-inline: 10px; }
   .slayer-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .slayer-columns { display: none; }
   .slayer-row {
@@ -1222,9 +1257,9 @@ button.ping-bars:focus-visible {
   .slayer-match-actions button:first-child { flex-grow: 2; }
 }
 @media (max-width: 540px) {
-  .challenge-actions, #challengeOptions { padding: 9px; gap: 8px; }
-  .challenge-buttons, .challenge-segments { width: 100%; }
-  .challenge-buttons button { flex: auto; }
+  .challenge-room-bar { padding: 8px 9px; gap: 7px; }
+  .challenge-segments { width: 100%; }
+  .challenge-lb-btn { margin-inline-start: auto; }
   #challengeHint { margin-inline: auto; }
   .challenge-segments button { padding-inline: 5px; }
   .slayer-header { padding: 9px 10px; gap: 4px 5px; }

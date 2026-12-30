@@ -14,17 +14,19 @@ function room() {
     seats: ['you', 'open', 'open', 'open'].map(role => ({ role })) };
   const state = { lobby, wsAuthenticated: true,
     maps: ['SMALL.LVL', 'ISLANDS.LVL', 'TREASURE.LVL'].map(file => ({ file })) };
+  const opened = [];
   const context = { state, getTeamsApi: () => teams, Date,
     refreshPlayIdentity: async () => ({ pass: true, fetchedAt: Date.now() }),
-    openUnifiedLobby: opts => { lobby.selectedMapName = opts.map; },
+    openUnifiedLobby: opts => { opened.push(opts); lobby.selectedMapName = opts.map; lobby.visibility = opts.visibility; },
     pushLobbyPlan: () => {}, renderLobbyView: () => {}, sendHubPresence: () => {}, showToast: () => {} };
   vm.runInNewContext(app.slice(app.indexOf('  const challengeTitle'), app.indexOf('  async function showSlayers')), context);
-  return { lobby, context, click: dataset => context.configureChallenge({ target: { dataset } }) };
+  return { lobby, context, opened, click: dataset => context.configureChallenge({ target: { dataset } }) };
 }
 
-test('Rated launch prioritizes TREASURE, accepts ISLANDS and ignores all other maps', async () => {
-  const { lobby, context, click } = room();
+test('Rated launch prioritizes TREASURE, defaults to Public visibility, accepts ISLANDS and ignores all other maps', async () => {
+  const { lobby, context, opened, click } = room();
   await context.challengeBot();
+  assert.equal(opened[0].visibility, 'public');
   assert.equal(lobby.selectedMapName, 'TREASURE.LVL');
   click({ map: 'ISLANDS.LVL' });
   click({ map: 'SMALL.LVL' });
@@ -178,7 +180,7 @@ function board({ players = [], bots = [], brackets, items = [], user = '', fetch
     assert.equal(button.getAttribute('aria-pressed'), 'true');
     assert.equal(filters.filter(b => b.dataset[key] && b.getAttribute('aria-pressed') === 'true').length, 1);
   };
-  return { dialog, body, actions, refresh, events, requests, show: ctx.showSlayers,
+  return { dialog, body, actions, refresh, events, requests, state, show: ctx.showSlayers,
     format: value => filter('slayerFormat', value), map: value => filter('slayerMap', value) };
 }
 
@@ -398,11 +400,112 @@ test('Closing and reopening ignores stale standings even when the first request 
   assert.match(b.body.textContent, /Recent matches unavailable/);
 });
 
-test('Challenge surfaces use safe DOM operations, SVG icons, scoped filters and centered responsive styles', () => {
-  const markup = html.slice(html.indexOf('<div class="challenge-actions">'), html.indexOf('<section id="allRoomsSection"'))
-    + html.slice(html.indexOf('<div id="challengeOptions"'), html.indexOf('<div class="split-2 lobby-grid">'));
+test('Flexible challengeFormat allows arbitrary valid human-vs-Hard-bot seat and color layouts while blocking invalid teams', () => {
+  const seat = role => ({ role });
+  const t2Pair = (a, b) => teams.setSeatTeam(teams.setSeatTeam(0, a, 2), b, 2);
+
+  // 1v1 in arbitrary seats (Blue vs Black, Red vs Green)
+  assert.equal(teams.challengeFormat([seat('empty'), seat('empty'), seat('you'), seat('bot-hard')], 0), '1v1');
+  assert.equal(teams.challengeFormat([seat('bot-hard'), seat('you'), seat('empty'), seat('empty')], 0), '1v1');
+  assert.equal(teams.challengeFormat([seat('bot-hard'), seat('you'), seat('empty'), seat('empty')], teams.packSinglePair(0, 1)), '');
+  assert.equal(teams.challengeFormat([seat('you'), seat('bot-medium'), seat('empty'), seat('empty')], 0), '');
+  assert.equal(teams.challengeFormat([seat('you'), seat('bot-hard'), seat('open'), seat('empty')], 0), '');
+
+  // 1v2 in arbitrary seats (e.g. Red human vs Green + Black bots on Team 1 or Team 2)
+  const redVsGreenBlack = [seat('bot-hard'), seat('you'), seat('empty'), seat('bot-hard')];
+  assert.equal(teams.challengeFormat(redVsGreenBlack, teams.packSinglePair(0, 3)), '1v2');
+  assert.equal(teams.challengeFormat(redVsGreenBlack, t2Pair(0, 3)), '1v2');
+  assert.equal(teams.challengeFormat(redVsGreenBlack, 0), '', '1v2 FFA must be rejected');
+  assert.equal(teams.challengeFormat(redVsGreenBlack, teams.packSinglePair(0, 1)), '', 'human teamed with bot must be rejected');
+  assert.equal(teams.challengeFormat(redVsGreenBlack, teams.packTrio(0, 1, 3)), '', 'trio must be rejected');
+
+  // 2v2 Co-op in arbitrary seats (Red + Blue humans vs Green + Black bots, either team slot, open partner allowed)
+  const redBlueCoop = [seat('bot-hard'), seat('you'), seat('human'), seat('bot-hard')];
+  assert.equal(teams.challengeFormat(redBlueCoop, teams.packPair2v2(1, 2)), '2v2');
+  assert.equal(teams.challengeFormat(redBlueCoop, teams.packPair2v2(0, 3)), '2v2');
+  assert.equal(teams.challengeFormat([seat('bot-hard'), seat('you'), seat('open'), seat('bot-hard')], teams.packPair2v2(1, 2)), '2v2');
+  assert.equal(teams.challengeFormat(redBlueCoop, 0), '', '2v2 FFA must be rejected');
+  assert.equal(teams.challengeFormat(redBlueCoop, teams.packPair2v2(0, 1)), '', 'mixed human+bot teams must be rejected');
+});
+
+test('In-room Rated Bot Challenge toggle applies defaults, keeps Public visibility, preserves custom sides, and restores title on off', async () => {
+  const { lobby, context, opened } = room();
+  lobby.roomTitle = 'Friday Casual';
+  lobby.visibility = 'public';
+  lobby.selectedMapName = 'SMALL.LVL';
+  lobby.fog = true;
+  lobby.exploredStart = true;
+  lobby.gameMode = '187';
+  lobby.seatTeams = 0;
+
+  assert.equal(await context.toggleRatedChallenge(true), true);
+  assert.equal(lobby.roomTitle, 'Rated Bot Challenge');
+  assert.equal(lobby.visibility, 'public');
+  assert.equal(lobby.selectedMapName, 'TREASURE.LVL');
+  assert.equal(lobby.fog, false);
+  assert.equal(lobby.exploredStart, false);
+  assert.equal(lobby.gameMode, 'highest-score');
+  assert.equal(teams.challengeFormat(lobby.seats, lobby.seatTeams), '1v1');
+  assert.equal(context.challengeReady(), true);
+
+  // Turning off restores the original room title without wiping visibility or seats
+  assert.equal(await context.toggleRatedChallenge(false), true);
+  assert.equal(lobby.roomTitle, 'Friday Casual');
+  assert.equal(lobby.visibility, 'public');
+
+  // Custom valid 1v2 setup (Red vs Green + Black on ISLANDS) is preserved when toggled back on
+  lobby.selectedMapName = 'ISLANDS.LVL';
+  lobby.seats = [{ role: 'bot-hard' }, { role: 'you' }, { role: 'empty' }, { role: 'bot-hard' }];
+  lobby.seatTeams = teams.packSinglePair(0, 3);
+  assert.equal(await context.toggleRatedChallenge(true), true);
+  assert.equal(lobby.selectedMapName, 'ISLANDS.LVL');
+  assert.equal(teams.challengeFormat(lobby.seats, lobby.seatTeams), '1v2');
+  assert.equal(context.challengeReady(), true);
+
+  // Calling challengeBot while already host inside the lobby toggles in-place without opening a second room
+  context.state.activeView = 'lobby';
+  lobby.roomTitle = '';
+  await context.challengeBot();
+  assert.equal(opened.length, 0);
+  assert.equal(lobby.roomTitle, 'Rated Bot Challenge');
+
+  // Signed-out in-room toggle opens login directly without a corner toast
+  const events = [];
+  context.showToast = () => events.push('toast');
+  context.state.wsAuthenticated = false;
+  lobby.roomTitle = '';
+  context.handleDiscordLogin = async () => { events.push('login'); return false; };
+  assert.equal(await context.toggleRatedChallenge(true), false);
+  assert.deepEqual(events, ['login']);
+  assert.equal(lobby.roomTitle, '');
+
+  // Rooms with 3+ humans refuse Rated Bot Challenge cleanly without clobbering seats
+  context.state.wsAuthenticated = true;
+  lobby.seats = [{ role: 'you' }, { role: 'human', name: 'P2' }, { role: 'human', name: 'P3' }, { role: 'open' }];
+  assert.equal(await context.toggleRatedChallenge(true), false);
+  assert.equal(lobby.roomTitle, '');
+  assert.equal(events.at(-1), 'toast');
+
+  // Leaderboard sign-in launched from Match History reopens cleanly in Match History
+  const histBoard = board({ brackets: { '1v1|all': [player('[ANT] Viper')] } });
+  histBoard.state.activeView = 'history';
+  await histBoard.show();
+  await action(histBoard.actions, 'signin').click();
+  assert.equal(histBoard.dialog.open, true);
+  assert.equal(action(histBoard.body, 'signin'), undefined);
+});
+
+test('Challenge surfaces live cleanly in-room and in Match History without Lobbies front-page clutter', () => {
+  const hubMarkup = html.slice(html.indexOf('<main id="viewHub"'), html.indexOf('<!-- ==================== VIEW 2: UNIFIED GAME LOBBY'));
+  assert.doesNotMatch(hubMarkup, /challenge-actions|btnChallenge|btnSlayers|<dialog id="slayers"/);
+  const lobbyMarkup = html.slice(html.indexOf('<div id="challengeRoomBar"'), html.indexOf('<div class="split-2 lobby-grid">'));
+  const historyHead = html.slice(html.indexOf('<div id="historyListHeader"'), html.indexOf('<div id="historyFilterControls"'));
+  assert.match(lobbyMarkup, /id="btnToggleRatedChallenge"[^>]*role="switch"/);
+  assert.match(lobbyMarkup, /id="btnRoomSlayers"[^>]*aria-controls="slayers"/);
+  assert.match(historyHead, /id="btnSlayers"[^>]*aria-controls="slayers"/);
+  const markup = lobbyMarkup + historyHead + slayerHtml;
   const styles = read('styles.css');
-  const css = styles.slice(styles.indexOf('.challenge-actions,'), styles.indexOf('.hub-toolbar {'));
+  const css = styles.slice(styles.indexOf('.challenge-room-bar,'), styles.indexOf('.hub-toolbar {'));
   const script = app.slice(app.indexOf('  const challengeTitle'), app.indexOf('  function openUnifiedLobby'));
   assert.doesNotMatch(script + markup + css, /(?:inner|outer)HTML|insertAdjacent(?:HTML)|document\s*\.\s*write|\p{Extended_Pictographic}/u);
   assert.doesNotMatch(slayerScript, /showToast/);
