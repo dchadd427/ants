@@ -260,25 +260,72 @@ std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
     return out;
 }
 
+namespace {
+constexpr TileCoord cardinal[] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
+
+bool bomber_ground(const Grid& grid, TileCoord t) {
+    if (!grid.in_bounds(t)) return false;
+    const auto& cell = grid.get_cell(t);
+    return cell.is_passable() && !grid.is_solid_object(t) && !cell.has_bomb() &&
+           !cell.has_reserved() && !cell.has_fire();
+}
+uint32_t field_key(const Grid& grid, TileCoord t) {
+    return static_cast<uint32_t>(t.y) * grid.width() + static_cast<uint32_t>(t.x);
+}
+
+// A walkable hole is not an exit. Flood only unpainted ground, stopping as
+// soon as the route leads beyond the field and away from the proposed step.
+template <typename Painted>
+bool reaches_outside(const Grid& grid, TileCoord start, BombFieldBounds bounds, const Painted& painted) {
+    if (!bomber_ground(grid, start) || painted.count(field_key(grid, start))) return false;
+    std::unordered_set<uint32_t> seen{field_key(grid, start)};
+    std::vector<TileCoord> path{start};
+    for (size_t i = 0; i < path.size(); ++i) {
+        const auto t = path[i];
+        for (auto d : cardinal) {
+            const TileCoord n{t.x + d.x, t.y + d.y};
+            if (!bomber_ground(grid, n)) continue;
+            const auto k = field_key(grid, n);
+            if (painted.count(k) || !seen.insert(k).second) continue;
+            if (n.x < bounds.lo.x || n.x > bounds.hi.x || n.y < bounds.lo.y || n.y > bounds.hi.y) return true;
+            path.push_back(n);
+        }
+    }
+    return false;
+}
+} // namespace
+
+void BombFieldBounds::include(const std::vector<TileCoord>& tiles) {
+    for (const auto t : tiles) {
+        if (lo.x < 0) lo = hi = t;
+        lo.x = std::min(lo.x, t.x);
+        lo.y = std::min(lo.y, t.y);
+        hi.x = std::max(hi.x, t.x);
+        hi.y = std::max(hi.y, t.y);
+    }
+}
+
+bool BombFieldBounds::has_exit(const Grid& grid, TileCoord start, const std::vector<TileCoord>& pending) const {
+    std::unordered_set<uint32_t> painted;
+    for (auto t : pending) painted.insert(field_key(grid, t));
+    return reaches_outside(grid, start, *this, painted);
+}
+
 void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles, TileCoord origin) {
     const bool bridge = kind == GroupSpecialKind::SwimmerBuild;
     if ((!bridge && kind != GroupSpecialKind::BomberPlant) || tiles.size() < 2u) return;
 
     // A full box with a clear retreat row can be swept in one continuous snake.
     // Sorting it by distance to *all* edges would split the sweep into rings.
+    BombFieldBounds bounds;
     if (!bridge) {
-        TileCoord lo = tiles.front(), hi = lo;
-        for (const auto t : tiles) {
-            lo.x = std::min(lo.x, t.x);
-            lo.y = std::min(lo.y, t.y);
-            hi.x = std::max(hi.x, t.x);
-            hi.y = std::max(hi.y, t.y);
-        }
+        bounds.include(tiles);
+        const auto lo = bounds.lo;
+        const auto hi = bounds.hi;
         auto open_row = [&](int y) {
             for (int x = lo.x; x <= hi.x; ++x) {
                 const TileCoord t{x, y};
-                if (!grid.in_bounds(t) || !grid.get_cell(t).is_passable() || grid.is_solid_object(t) ||
-                    grid.get_cell(t).has_bomb() || grid.get_cell(t).has_fire() || grid.get_cell(t).has_reserved()) return false;
+                if (!bomber_ground(grid, t)) return false;
             }
             return true;
         };
@@ -299,13 +346,68 @@ void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<Ti
     }
 
     // Only cross painted edges. A diagonal across a wall corner is not an exit.
-    constexpr TileCoord offsets[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    auto key = [&](TileCoord t) { return static_cast<uint32_t>(t.y) * grid.width() + static_cast<uint32_t>(t.x); };
+    auto key = [&](TileCoord t) { return field_key(grid, t); };
     std::unordered_map<uint32_t, int> depth;
     for (TileCoord t : tiles) depth.emplace(key(t), -1);
     std::vector<TileCoord> frontier;
+    if (!bridge) {
+        // Mark each component once, choosing a single exterior root in deterministic
+        // stroke/neighbor order on ties. Never choose a hole inside the paint.
+        std::vector<TileCoord> ordered;
+        ordered.reserve(tiles.size());
+        for (const auto seed : tiles) {
+            if (depth.at(key(seed)) != -1) continue;
+            depth.at(key(seed)) = 0;
+            frontier = {seed};
+            TileCoord root = seed;
+            int64_t best = std::numeric_limits<int64_t>::max();
+            for (size_t i = 0; i < frontier.size(); ++i) {
+                const auto t = frontier[i];
+                for (auto d : cardinal) {
+                    const TileCoord n{t.x + d.x, t.y + d.y};
+                    if (!grid.in_bounds(n)) continue;
+                    auto it = depth.find(key(n));
+                    if (it != depth.end()) {
+                        if (it->second == -1) {
+                            it->second = 0;
+                            frontier.push_back(n);
+                        }
+                        continue;
+                    }
+                    const int64_t dx = n.x - origin.x;
+                    const int64_t dy = n.y - origin.y;
+                    const auto distance = dx * dx + dy * dy;
+                    if (distance < best && reaches_outside(grid, n, bounds, depth)) {
+                        best = distance;
+                        root = n;
+                    }
+                }
+            }
+            if (best == std::numeric_limits<int64_t>::max()) {
+                // Sealed component: keep every target, without inventing an exit.
+                ordered.insert(ordered.end(), frontier.begin(), frontier.end());
+                continue;
+            }
+            // Reverse discovery leaves each tile's parent unplanted until after it.
+            frontier = {root};
+            for (size_t i = 0; i < frontier.size(); ++i) {
+                const auto t = frontier[i];
+                for (auto d : cardinal) {
+                    const TileCoord n{t.x + d.x, t.y + d.y};
+                    if (!grid.in_bounds(n)) continue;
+                    auto it = depth.find(key(n));
+                    if (it == depth.end() || it->second != 0) continue;
+                    it->second = 1;
+                    frontier.push_back(n);
+                }
+            }
+            ordered.insert(ordered.end(), frontier.rbegin(), frontier.rend() - 1);
+        }
+        tiles.swap(ordered);
+        return;
+    }
     for (TileCoord t : tiles) {
-        for (TileCoord d : offsets) {
+        for (TileCoord d : cardinal) {
             const TileCoord n{t.x + d.x, t.y + d.y};
             if (!grid.in_bounds(n) || depth.count(key(n))) continue;
             const auto& cell = grid.get_cell(n);
@@ -318,7 +420,7 @@ void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<Ti
     }
     for (size_t i = 0; i < frontier.size(); ++i) {
         const TileCoord t = frontier[i];
-        for (TileCoord d : offsets) {
+        for (TileCoord d : cardinal) {
             const TileCoord n{t.x + d.x, t.y + d.y};
             if (!grid.in_bounds(n)) continue;
             auto it = depth.find(key(n));
@@ -332,7 +434,7 @@ void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<Ti
         const int lhs = depth.at(key(a));
         const int rhs = depth.at(key(b));
         if (lhs < 0 || rhs < 0) return lhs > rhs;
-        return bridge ? lhs < rhs : lhs > rhs;
+        return lhs < rhs;
     });
 }
 

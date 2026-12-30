@@ -529,7 +529,7 @@ int main(int argc, char* argv[]) {
 
     TEST_CASE("Ctrl-right-click erases one pending tile or redirects a walking Bomber") {
         HudFixture f;
-        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {18, 16});
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 16});
         f.sim.tick();
         f.hud.set_selected_ant_ids({id});
         f.right_drag_tiles({{18, 20}, {20, 20}});
@@ -566,7 +566,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(f.sim.has_bomb_at({19, 20}));
     } TEST_END();
 
-    TEST_CASE("2.9 Bomber plants the middle first when both corridor ends are exits") {
+    TEST_CASE("2.9 Bomber retreats toward the nearer end when both corridor ends are exits") {
         HudFixture f;
         for (int y = 19; y <= 21; ++y) {
             f.sim.set_terrain(19, y, TERRAIN_OBSTACLE);
@@ -577,24 +577,26 @@ int main(int argc, char* argv[]) {
         f.hud.set_selected_ant_ids({id});
         f.right_drag_tiles({{20, 19}, {20, 21}});
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        ASSERT_EQ(f.sink.commands.front().tile_y, 20);
+        ASSERT_EQ(f.sink.commands.front().tile_y, 19);
         ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
-                  (std::vector<TileCoord>{{20, 19}, {20, 21}}));
+                  (std::vector<TileCoord>{{20, 20}, {20, 21}}));
 
         RecordingRenderer rec;
         ants::assets::AssetArchive empty_assets;
         f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
         ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
-        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
-        ASSERT_FALSE(f.highlighted(rec, {20, 19}));
+        ASSERT_TRUE(f.highlighted(rec, {20, 19}));
+        ASSERT_FALSE(f.highlighted(rec, {20, 20}));
 
         f.step_ticks(200, [&] { return f.sim.get_unit(id).state == UnitState::PlantingBomb; });
         ASSERT_EQ(f.sim.get_unit(id).state, UnitState::PlantingBomb);
         rec.clear_records();
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_FALSE(f.highlighted(rec, {20, 19}));
+        // The casting Bomber occupies the next target, so no other tile is promoted.
         ASSERT_FALSE(f.highlighted(rec, {20, 20}));
-        ASSERT_TRUE(f.highlighted(rec, {20, 19}));
+        ASSERT_FALSE(f.highlighted(rec, {20, 21}));
     } TEST_END();
 
     TEST_CASE("2.10 Swimmer completes a water box without losing occupied tiles") {
@@ -646,6 +648,69 @@ int main(int argc, char* argv[]) {
         const auto& squad = f.hud.special_queue().jobs().front().squad;
         ASSERT_EQ(squad.size(), 1u);
         ASSERT_EQ(squad.front().ant_id, second);
+    } TEST_END();
+
+    TEST_CASE("Bomber avoids a walkable pocket when stepping off a painted tile") {
+        HudFixture f;
+        for (auto t : {TileCoord{19, 19}, TileCoord{21, 19}, TileCoord{19, 20}, TileCoord{21, 20}, TileCoord{19, 21},
+                       TileCoord{21, 21}, TileCoord{20, 22}}) {
+            f.sim.set_terrain(t.x, t.y, TERRAIN_OBSTACLE);
+        }
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 20});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 20}, {20, 18}});
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands.front().type, CommandType::GroupMove);
+        ASSERT_EQ(f.sink.commands.front().tile_y, 19);
+    } TEST_END();
+
+    TEST_CASE("Bomber clears a 5x5 box clipped by a western hill and southern water and escapes") {
+        for (bool muddy_center : {false, true}) {
+            HudFixture f;
+            f.sim.set_anthill(0, {15, 19});
+            auto mud = [&](uint32_t x, uint32_t y) {
+                auto& cell = f.sim.grid_mut().get_cell_mut(x, y);
+                cell.is_mud = true;
+                cell.surface_type = SurfaceType::Mud;
+            };
+            for (int x = 19; x <= 22; ++x) f.sim.set_terrain(x, 22, TERRAIN_WATER);
+            f.sim.set_terrain(22, 21, TERRAIN_WATER);
+            // Mud is walkable but cannot hold a bomb. All eight neighbors can
+            // be planted, leaving a false exit right in the center.
+            if (muddy_center) mud(20, 20);
+            std::vector<TileCoord> targets;
+            for (auto t : rasterize_tile_rect({18, 18}, {22, 22})) {
+                if (is_group_special_tile_valid(f.sim, 0, GroupSpecialKind::BomberPlant, t)) targets.push_back(t);
+            }
+            ASSERT_EQ(targets.size(), muddy_center ? 15u : 16u);
+            const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 20});
+            f.sim.tick();
+            f.hud.set_selected_ant_ids({id});
+            f.right_drag_tiles({{18, 18}, {22, 22}}, KMOD_LSHIFT);
+            f.step_ticks(3000, [&] { return !f.hud.has_active_special_queue(); });
+            ASSERT_FALSE(f.hud.has_active_special_queue());
+            for (auto t : targets) ASSERT_TRUE(f.sim.has_bomb_at(t));
+
+            const auto& ant = f.sim.get_unit(id);
+            ASSERT_GT(ant.hp, 0u);
+            const auto& grid = f.sim.grid();
+            std::vector<TileCoord> reachable{{ant.pixel_x / 32, ant.pixel_y / 32}};
+            bool escaped = false;
+            for (size_t i = 0; i < reachable.size() && !escaped; ++i) {
+                const auto t = reachable[i];
+                for (auto d : {TileCoord{1, 0}, TileCoord{-1, 0}, TileCoord{0, 1}, TileCoord{0, -1}}) {
+                    const TileCoord n{t.x + d.x, t.y + d.y};
+                    if (!grid.in_bounds(n) || std::find(reachable.begin(), reachable.end(), n) != reachable.end()) continue;
+                    const auto& cell = grid.get_cell(n);
+                    if (!cell.is_passable() || grid.is_solid_object(n) || cell.has_bomb() ||
+                        cell.has_fire() || cell.has_reserved()) continue;
+                    reachable.push_back(n);
+                    if (n.x < 18 || n.x > 22 || n.y < 18 || n.y > 22) escaped = true;
+                }
+            }
+            ASSERT_TRUE(escaped);
+        }
     } TEST_END();
 
     TEST_CASE("2.12 Open bomb box backs out one row at a time without perimeter laps") {

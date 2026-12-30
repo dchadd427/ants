@@ -301,6 +301,15 @@ int main() {
         ASSERT_FALSE(sim.has_fire_at(TileCoord{24, 20}));
     } TEST_END();
 
+    TEST_CASE("Bomber peels disconnected L strokes independently toward the squad") {
+        SimulationEngine sim;
+        make_world(sim);
+        std::vector<TileCoord> tiles{{20, 20}, {26, 20}, {20, 21}, {26, 21}, {21, 20}, {25, 20}};
+        order_special_tiles(sim.grid(), GroupSpecialKind::BomberPlant, tiles, {23, 20});
+        ASSERT_EQ(tiles, (std::vector<TileCoord>{{20, 21}, {20, 20}, {21, 20},
+                                                 {26, 21}, {26, 20}, {25, 20}}));
+    } TEST_END();
+
     TEST_CASE("3.2 Multi-Bomber deepest-first area planting, cooperative defuse, and lockstep determinism") {
         SimulationEngine sim_a;
         SimulationEngine sim_b;
@@ -315,8 +324,9 @@ int main() {
                 s.set_terrain(i, 23, TERRAIN_OBSTACLE);
                 s.set_terrain(23, i, TERRAIN_OBSTACLE);
             }
-            ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 20}));
+            // Lead from the center so the single retreat exit is (19,21).
             ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 21}));
+            ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 20}));
             ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 22}));
             s.tick();
             return ids;
