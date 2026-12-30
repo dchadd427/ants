@@ -710,8 +710,9 @@ void Application::run_replay(float dt) {
                 potg_overlay_.loading = false;
                 potg_overlay_.load_progress = 1.0f;
                 potg_overlay_.anim_time_sec = 0.0f;
-                potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(),
-                                                  static_cast<double>(turn_of(sim_)));
+                const double start_turn = static_cast<double>(turn_of(sim_));
+                const float start_speed = potg_speed(start_turn, watched_report_.play);
+                potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(), start_turn, start_speed);
                 potg_cam_focus_valid_ = true;
             }
             if (!replay_live_ && turn_of(sim_) >= file.total_turns) replay_ends();
@@ -747,7 +748,7 @@ void Application::run_replay(float dt) {
     if (potg_active_) {
         const uint32_t cur = turn_of(sim_);
         const double cur_turn = static_cast<double>(cur) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-        const AutoCamera::Point desired = potg_live_focus(watched_report_.play, sim_.get_world_state(), cur_turn);
+        const AutoCamera::Point desired = potg_live_focus(watched_report_.play, sim_.get_world_state(), cur_turn, speed);
         if (!potg_cam_focus_valid_) {
             potg_cam_focus_ = desired;
             potg_cam_focus_valid_ = true;
@@ -1233,7 +1234,8 @@ AutoCamera::Point Application::potg_focus(const MatchReport::Play& play, double 
 
 AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
                                                const sim::WorldState& world,
-                                               double turn) noexcept {
+                                               double turn,
+                                               float playback_speed) noexcept {
     const AutoCamera::Point anchor = potg_focus(play, turn);
     if (world.ants.empty()) return anchor;
 
@@ -1314,7 +1316,7 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
     if (sum_w <= 0.0) return in_beat_impact ? beat_pt : anchor;
 
     // Frame nearby enemies actively fighting or taking damage within 4 tiles of the hero ant
-    // so both combatants remain centered inside the 2.8x close-up.
+    // so both combatants remain centered inside the 2.2x close-up.
     double combat_x = sum_x;
     double combat_y = sum_y;
     double combat_w = sum_w;
@@ -1342,23 +1344,35 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
     if (in_beat_impact) {
         return {live_pt.x * 0.60 + beat_pt.x * 0.40, live_pt.y * 0.60 + beat_pt.y * 0.40};
     }
-    return {live_pt.x * 0.82 + anchor.x * 0.18, live_pt.y * 0.82 + anchor.y * 0.18};
+    // During sped-up travel bridges (> 1.5x), lean smoothly toward the cubic Hermite beat path
+    // so rapid ant state/action switches at 3x-12x do not whip the camera target back and forth.
+    const double ff_u = std::clamp((static_cast<double>(playback_speed) - 1.5) / 3.5, 0.0, 1.0);
+    const double live_w = 0.75 - 0.50 * ff_u;  // 0.75 at <= 1.5x -> 0.25 at >= 5.0x
+    const double anchor_w = 1.0 - live_w;
+    return {live_pt.x * live_w + anchor.x * anchor_w, live_pt.y * live_w + anchor.y * anchor_w};
 }
 
 AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, AutoCamera::Point target,
                                                  float dt, float playback_speed) noexcept {
     const double dt_s = std::clamp(static_cast<double>(dt), 0.0, 0.1);
     if (dt_s <= 0.0) return current;
-    const double spd = std::clamp(static_cast<double>(playback_speed), 1.0, 12.0);
+    const double spd = std::clamp(static_cast<double>(playback_speed), 0.5, 12.0);
+    // Stabilize sped-up segments (> 1.5x): widen the spatial deadzone and reduce exponential
+    // stiffness and velocity cap so fast-forward ant motion never multiplies camera jitter.
+    const double ff_u = std::clamp((spd - 1.5) / 4.5, 0.0, 1.0);
+    const double deadzone = 36.0 + 44.0 * ff_u;  // 1.125 tiles at <= 1.5x -> 2.50 tiles at >= 6x
+
     const double dx = target.x - current.x;
     const double dy = target.y - current.y;
     const double dist = std::hypot(dx, dy);
-    if (dist < 1e-4) return target;
+    if (dist <= deadzone || dist < 1e-4) return current;
 
-    const double stiffness = 6.5 * (0.75 + 0.25 * spd);
+    // Move only on the excess outside the deadzone for C0-continuous velocity with zero boundary pop.
+    const double excess = dist - deadzone;
+    const double stiffness = 3.2 - 1.5 * ff_u;       // 3.2 s^-1 at <= 1.5x -> 1.7 s^-1 at >= 6x
     const double alpha = 1.0 - std::exp(-dt_s * stiffness);
-    const double max_step = (380.0 * (0.60 + 0.40 * spd)) * dt_s;
-    const double step = std::min(dist * alpha, max_step);
+    const double max_speed = 240.0 - 60.0 * ff_u;    // 240 px/s at <= 1.5x -> 180 px/s at >= 6x
+    const double step = std::min(excess * alpha, max_speed * dt_s);
     const double frac = step / dist;
     return {current.x + dx * frac, current.y + dy * frac};
 }
@@ -1435,8 +1449,9 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
         potg_overlay_.load_progress = 1.0f;
         auto_camera_.reset();
         focus_watched_tile();
-        potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(),
-                                          static_cast<double>(turn_of(sim_)));
+        const double start_turn = static_cast<double>(turn_of(sim_));
+        const float start_speed = potg_speed(start_turn, watched_report_.play);
+        potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(), start_turn, start_speed);
         potg_cam_focus_valid_ = true;
     }
     sync_replay_dock_hud();

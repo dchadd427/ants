@@ -413,6 +413,7 @@ public:
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
     struct PotgClip { uint32_t start, end; };
+    static constexpr float kPotgZoom = 2.2f;
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
     static float potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama = false) noexcept;
     static bool potg_world_has_drama(const sim::WorldState& world, AutoCamera::Point focus) noexcept;
@@ -420,7 +421,7 @@ public:
                                       uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
     static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
     static AutoCamera::Point potg_live_focus(const MatchReport::Play& play, const sim::WorldState& world,
-                                             double turn) noexcept;
+                                             double turn, float playback_speed = 1.0f) noexcept;
     static AutoCamera::Point potg_smooth_focus(AutoCamera::Point current, AutoCamera::Point target,
                                                float dt, float playback_speed) noexcept;
     bool potg_active() const noexcept { return potg_active_; }

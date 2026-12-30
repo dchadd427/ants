@@ -536,7 +536,7 @@ void Application::take_camera() {
 ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                         uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
     // Use a fixed projection for this world pass, independent of the viewer's tactical zoom.
-    camera.zoom = can_zoom ? 2.8f : zoom::kNormal;
+    camera.zoom = can_zoom ? kPotgZoom : zoom::kNormal;
     camera.overscroll_px = 0;  // Keep the 3D meadow outside the clear view.
     // Clamp within the clear area, then extend the projection behind the title.
     // This keeps even the northernmost row of tiles below the banner.
