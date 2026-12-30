@@ -267,7 +267,7 @@ test('Recent matches filter both dimensions, cap at six, and close before openin
   const items = [...Array.from({ length: 7 }, (_, i) => match(String(i))), match('other', '2v2'), item];
   const b = board({ items });
   await b.show();
-  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', result: 'decided', limit: 24, offset: 0 }]);
+  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', limit: 24, offset: 0 }]);
   assert.equal(byClass(b.body, 'slayer-match').length, 6);
   assert.match(first(b.body, 'slayer-match').textContent, /Human Win1v1TreasureHighest Score4m ago .*3:05/);
   await b.format('2v2');
@@ -410,7 +410,7 @@ test('Six-match pages follow raw offsets, preserve scroll and reuse buffered mat
   assert.equal(action(b.body, 'next-page').disabled, true);
   assert.equal(b.body.scrollTop, 345);
   assert.deepEqual(b.requests.slice(1), [0, 6, 12].map(offset =>
-    ({ who: 'challenge', result: 'decided', limit: 24, offset })));
+    ({ who: 'challenge', limit: 24, offset })));
   b.body.scrollTop = 215;
   await prevPage(b);
   assert.equal(b.body.scrollTop, 215);
@@ -821,6 +821,46 @@ test('#780 clicking inactive Black swatch in 1v2 enables Red vs Green + Black an
   assert.match(html, /id="btnChallenge"[^>]*>Challenge the Bots<\/button>/);
   assert.doesNotMatch(html + app, /Challenge the Bot(?!s)/);
   assert.match(html, /<h2>Rated Bot Challenge<\/h2>/);
+});
+
+test('#780 leaderboard renders 187 mode badge and human forfeit losses while filtering non-forfeit cuts', async () => {
+  const decided187 = { ...match('win-187', '1v1', treasure, true), mode: '187', result: 'decided' };
+  const forfeit187 = {
+    ...match('quit-187', '1v1', treasure, false),
+    mode: '187',
+    result: 'cut',
+    quitter: 0,
+    turns: 700,
+    seconds: 35,
+    seats: [
+      { seat: 0, name: 'Ace', bot: '', left: true, score: 3, winner: false },
+      { seat: 1, name: 'Bot (Hard)', bot: 'Hard', left: false, score: 6, winner: true },
+    ],
+  };
+  const earlyCut = { ...forfeit187, id: 'early-cut', turns: 100, seconds: 5 };
+  const crashCut = {
+    ...forfeit187,
+    id: 'crash-cut',
+    quitter: null,
+    seats: [
+      { seat: 0, name: 'Ace', bot: '', left: false, score: 3, winner: false },
+      { seat: 1, name: 'Bot (Hard)', bot: 'Hard', left: false, score: 6, winner: true },
+    ],
+  };
+  const drawMatch = { ...match('draw-187', '1v1', treasure, false), mode: '187', result: 'draw' };
+
+  const b = board({
+    bots: [bot('1v1', treasure, 3, 2, '187')],
+    items: [decided187, forfeit187, earlyCut, crashCut, drawMatch],
+  });
+  await b.show();
+  assert.equal(first(b.body, 'slayer-mode-187').textContent, '187');
+  const rows = byClass(b.body, 'slayer-match');
+  assert.equal(rows.length, 2, 'only decided 187 and valid human forfeit appear in Recent Rated Matches');
+  assert.equal(first(rows[0], 'slayer-mode-187').textContent, '187');
+  assert.equal(first(rows[0], 'slayer-forfeit'), undefined);
+  assert.equal(first(rows[1], 'slayer-mode-187').textContent, '187');
+  assert.equal(first(rows[1], 'slayer-forfeit').textContent, 'Forfeit');
 });
 
 test('In-room Rated Bot Challenge toggle applies defaults, keeps Public visibility, preserves custom sides, and restores title on off', async () => {

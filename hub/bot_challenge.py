@@ -83,14 +83,35 @@ def _challenge_format_and_valid(seats, rows, won):
     return None
 
 
+FORFEIT_MIN_TURNS = 200
+FORFEIT_MIN_SECONDS = 10
+
+
+def _is_human_forfeit(match, humans, won):
+    if match.get("result") != "cut" or won is not False:
+        return False
+    turns = match.get("turns")
+    seconds = match.get("seconds")
+    if isinstance(turns, int) and not isinstance(turns, bool) and turns < FORFEIT_MIN_TURNS:
+        return False
+    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds < FORFEIT_MIN_SECONDS:
+        return False
+    quitter = match.get("quitter")
+    human_seats = {s.get("seat") for s in humans if s.get("seat") is not None}
+    return (quitter is not None and quitter in human_seats) or any(s.get("left") is True for s in humans)
+
+
 def record(store, match):
-    if match.get("bot_challenge") is not True or match.get("result") != "decided":
+    if match.get("bot_challenge") is not True:
         return False
     if match.get("map") not in ("TREASURE.LVL", "ISLANDS.LVL") or match.get("bot_tier") != "Hard":
         return False
     seats = match.get("seats", [])
     humans = [s for s in seats if not s.get("bot")]
     won = match.get("human_won")
+    result = match.get("result")
+    if result != "decided" and not _is_human_forfeit(match, humans, won):
+        return False
     fmt = _challenge_format_and_valid(seats, match.get("rows", []), won)
     if fmt not in OPPONENTS or match.get("format") != fmt:
         return False
@@ -207,7 +228,7 @@ async def collect(spec, since):
     offset = 0
     matches = []
     while True:
-        path = "/history?bot_challenge=1&result=decided&limit=100&offset=%d" % offset
+        path = "/history?bot_challenge=1&limit=100&offset=%d" % offset
         answer = await fetch_json(spec.host, spec.replay_port, path, 512 * 1024)
         if not answer or answer[0] != 200:
             return []

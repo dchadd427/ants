@@ -5338,12 +5338,23 @@
 
     async function fetchRecentPage(offset) {
       try {
-        const res = await platform.fetchMatchHistory({ who: 'challenge', result: 'decided', limit: MATCH_BATCH_SIZE, offset });
+        const res = await platform.fetchMatchHistory({ who: 'challenge', limit: MATCH_BATCH_SIZE, offset });
         if (res?.ok && Array.isArray(res.items)) return res;
       } catch (_) {
         // Older hubs can serve standings without match history.
       }
       return null;
+    }
+
+    function isRatedChallengeRecent(item) {
+      if (!item?.bot_challenge || item.bot_tier !== 'Hard' || typeof item.human_won !== 'boolean') return false;
+      if (!item.result || item.result === 'decided') return true;
+      if (item.result !== 'cut' || item.human_won !== false) return false;
+      if (typeof item.turns === 'number' && item.turns < 200) return false;
+      if (typeof item.seconds === 'number' && item.seconds < 10) return false;
+      const seats = Array.isArray(item.seats) ? item.seats : [];
+      const humans = seats.filter(s => s && !s.bot);
+      return humans.some(s => s.left === true || (Number.isInteger(item.quitter) && s.seat === item.quitter));
     }
 
     function appendRecentPage(res) {
@@ -5356,7 +5367,7 @@
         if (key && recentIds.has(key)) continue;
         duplicateBatch = false;
         if (key) recentIds.add(key);
-        if (item?.bot_challenge && item.bot_tier === 'Hard' && typeof item.human_won === 'boolean') recent.push(item);
+        if (isRatedChallengeRecent(item)) recent.push(item);
       }
       recentHasMore = !duplicateBatch && recentServerCount !== null && recentOffset < recentServerCount;
     }
@@ -5492,7 +5503,7 @@
     for (const b of bots) {
       const row = el('div', 'slayer-breakdown');
       row.append(el('span', 'badge mode', b.format), el('strong', '', formatMapLabel(b.map)),
-        el('span', 'slayer-chip', b.mode === '187' ? '187' : 'Highest Score'),
+        el('span', b.mode === '187' ? 'slayer-chip slayer-mode-187' : 'slayer-chip', b.mode === '187' ? '187' : 'Highest Score'),
         el('span', 'slayer-bot-record', b.wins + 'W \u2013 ' + b.losses + 'L'),
         slayerRate(b.wins, b.wins + b.losses, true));
       card.appendChild(row);
@@ -5601,8 +5612,11 @@
       : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     info.append(el('span', 'slayer-outcome ' + (item.human_won ? 'human' : 'bot'), item.human_won ? 'Human Win' : 'Bot Win'),
       el('span', 'badge mode', item.format), el('strong', '', formatMapLabel(item.map)),
-      el('span', 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'),
-      el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
+      el('span', item.mode === '187' ? 'slayer-chip slayer-mode-187' : 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'));
+    if (item.result === 'cut' && item.human_won === false) {
+      info.appendChild(el('span', 'slayer-chip slayer-forfeit', 'Forfeit'));
+    }
+    info.appendChild(el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
     const scores = el('div', 'slayer-scores');
     const sides = slayerMatchSides(item);
     for (const [index, side] of sides.entries()) {

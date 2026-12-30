@@ -219,6 +219,24 @@ int main() {
         ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
     } TEST_END();
 
+    TEST_CASE("Rated 187 human quit emits bot_challenge cut forfeit with human_won false") {
+        Fake f;
+        f.roster = 3;
+        f.mode = 1;
+        f.names[0] = "Alice";
+        f.names[1] = "Bot (Hard)";
+        f.seat(0, 5, 5).seat(1, 2, 2);
+        f.over = false;
+        f.quitter = 0;
+        const auto quit_rec = record_of(f, true, "TREASURE.LVL");
+        ASSERT_TRUE(quit_rec.bot_challenge && quit_rec.mode == "187" && quit_rec.format == "1v1");
+        ASSERT_EQ(std::string(quit_rec.result()), std::string("cut"));
+        ASSERT_EQ(quit_rec.quitter, 0);
+        const auto item = history_record_to_json(quit_rec, false);
+        ASSERT_TRUE(item.get("bot_challenge").as_bool_or(false));
+        ASSERT_FALSE(item.get("human_won").as_bool_or(true));
+    } TEST_END();
+
     TEST_CASE("Rated duels need opt-in, a human, and a rated bot") {
         Fake f;
         f.seat(0, 400, 0).seat(1, 500, 0);
