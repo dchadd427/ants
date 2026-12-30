@@ -214,10 +214,10 @@ class Store(StoreBase):
     def _account_tables(self):
         return {row[0] for row in self.db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
-            "('email_accounts','email_tokens','discord_links','discord_unlinked')")}
+            "('email_accounts','email_tokens','discord_links','discord_unlinked','account_merge_tokens')")}
 
     def has_accounts(self):
-        return len(self._account_tables()) == 4
+        return len(self._account_tables()) == 5
 
     def ensure_accounts(self):
         """Only hubs offering sign-in need the additive credential tables."""
@@ -232,6 +232,10 @@ class Store(StoreBase):
                 CREATE TABLE IF NOT EXISTS discord_links (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE);
                 CREATE TABLE IF NOT EXISTS discord_unlinked (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS discord_unlinked_account ON discord_unlinked (account);
+                CREATE TABLE IF NOT EXISTS account_merge_tokens (digest TEXT PRIMARY KEY, target_account TEXT NOT NULL, source_account TEXT NOT NULL, email TEXT NOT NULL, expires INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS merge_tokens_target ON account_merge_tokens (target_account);
+                CREATE INDEX IF NOT EXISTS merge_tokens_source ON account_merge_tokens (source_account);
+                CREATE INDEX IF NOT EXISTS merge_tokens_expiry ON account_merge_tokens (expires);
                 COMMIT;""")
 
     def close(self):
@@ -507,6 +511,8 @@ class Store(StoreBase):
                 self.db.execute("DELETE FROM discord_links WHERE account = ? OR discord_id = ?", (account, account))
             if "discord_unlinked" in tables:
                 self.db.execute("DELETE FROM discord_unlinked WHERE account = ? OR discord_id = ?", (account, account))
+            if "account_merge_tokens" in tables:
+                self.db.execute("DELETE FROM account_merge_tokens WHERE target_account = ? OR source_account = ?", (account, account))
             self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)

@@ -176,8 +176,10 @@ class Accounts(flow.LoginTest):
         self.assertEqual(len(self.rows("email_accounts")), 1)
 
     def test_management_requires_login_and_same_origin(self):
-        for action in ("unlink-email", "unlink-discord", "delete-account", "check-username", "set-username"):
-            self.assert_error(self.post(action, confirm="DELETE", username="ValidName"), 401, "login")
+        for action in ("unlink-email", "unlink-discord", "delete-account", "check-username",
+                       "set-username", "merge-preview", "confirm-merge"):
+            self.assert_error(self.post(action, confirm="DELETE", username="ValidName", token=secrets.token_hex(32)),
+                              401, "login")
             self.assertEqual(self.v.call("POST", "/hub/auth/" + action, site="cross-site").status, 403)
 
     def test_email_first_unlink_either_method(self):
@@ -341,7 +343,10 @@ class Accounts(flow.LoginTest):
         self.assertIn("Continue with Discord", button)
         for element in ("tab-register", "toggle-password", "pw-strength", "account-panel", "unlink-email",
                         "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account",
-                        "username-form", "username", "username-status", "save-username", "skip-username"):
+                        "username-form", "username", "username-status", "save-username", "skip-username",
+                        "merge-panel", "merge-signin-gate", "merge-discord-signin", "merge-recheck",
+                        "merge-form", "merge-cards", "merge-profile-choice", "merge-keep-target",
+                        "merge-keep-source", "confirm-merge", "cancel-merge"):
             self.assertIn(f'id="{element}"', body)
         self.assertIn('role="tablist"', body)
         self.assertIn('role="status" aria-live="polite"', body)
@@ -484,12 +489,16 @@ class Accounts(flow.LoginTest):
         self.assertEqual(welcome2["you"]["name"], "ant0123456789")
 
     def test_link_email_conflict_sends_notice_without_enumeration(self):
-        # Verified account A owns player@example.invalid.
+        # Verified account A owns player@example.invalid AND already has Discord #1 linked.
         account_a = self.verify()
+        self.link_discord()
         self.assertEqual(len(self.box), 1)
         self.assertFalse(self.rows("email_tokens"))
 
-        # Discord-only user tries to link the already-verified email.
+        # Separate Discord-only user (Discord #2) tries to link the already-verified email
+        # belonging to an account with a different Discord ID -> conflict notice, NO merge token.
+        other_discord = flow.fd.snowflake(801)
+        self.fake.user = (other_discord, "other.player")
         discord_v = self.member()
         conflict_fields = dict(email=" PLAYER@Example.invalid ", password=secrets.token_hex(10))
         conflict_resp = self.post("link-email", discord_v, **conflict_fields)
@@ -503,22 +512,25 @@ class Accounts(flow.LoginTest):
         self.assertEqual(recipient, "player@example.invalid")
         self.assertEqual(subject, "Your Ants & Uncles email is already linked to another account")
         self.assertIn("Someone tried to link this email to another Ants & Uncles account.", text)
-        self.assertIn("sign in with your email and link Discord from Manage Account", text)
+        self.assertIn("Two different Discord accounts cannot be merged automatically.", text)
         self.assertIn("If you didn't request this, you can safely ignore this email.", text)
         self.assertNotIn("#verify=", text)
+        self.assertNotIn("#merge=", text)
         self.assertNotIn("#verify=", markup)
+        self.assertNotIn("#merge=", markup)
         self.assertNotIn("verify-email", markup)
         self.assertIn("#090e15", markup)
         self.assertIn("#121a26", markup)
         self.assertIn("#f0bc56", markup)
         self.assertIn("ACCOUNT NOTICE", markup)
         self.assertNotRegex(markup, r"(?i)<(script|svg|img|style|link)\b")
-        # Zero token minted and email_accounts still belongs solely to account A.
+        # Zero verify/merge token minted and email_accounts still belongs solely to account A.
         self.assertFalse(self.rows("email_tokens"))
+        self.assertFalse(self.rows("account_merge_tokens"))
         self.assertEqual(self.rows("email_accounts")[0][0], account_a)
         self.assertEqual(len(self.rows("email_accounts")), 1)
 
-        # Unverified pending email owned by another account must NOT trigger a conflict notice.
+        # Unverified pending email owned by another account must NOT trigger a conflict or merge notice.
         pending_v = self.visitor()
         pending_fields = dict(email="pending@example.invalid", password=secrets.token_hex(10))
         self.assertEqual(self.post("register", pending_v, **pending_fields).status, 200)
@@ -526,9 +538,10 @@ class Accounts(flow.LoginTest):
         self.assertEqual(self.post("link-email", discord_v, **pending_fields).json(), {"ok": True})
         time.sleep(.05)
         self.assertEqual(len(self.box), 3)
+        self.assertFalse(self.rows("account_merge_tokens"))
 
         # Verified account B registers a second verified email, then account A (which already has an email)
-        # calls link-email with B's email -> generic 200, NO conflict notice sent.
+        # calls link-email with B's email -> generic 200, NO conflict or merge email sent.
         b_v = self.visitor()
         b_fields = dict(email="other@example.invalid", password=secrets.token_hex(10))
         self.assertEqual(self.post("register", b_v, **b_fields).status, 200)
@@ -537,6 +550,7 @@ class Accounts(flow.LoginTest):
         self.assertEqual(self.post("link-email", self.v, **b_fields).json(), {"ok": True})
         time.sleep(.05)
         self.assertEqual(len(self.box), 4)
+        self.assertFalse(self.rows("account_merge_tokens"))
 
         # Normal link-email with an unused email still returns the identical 200 body and sends a verify token.
         unused_fields = dict(email="fresh@example.invalid", password=secrets.token_hex(10))
@@ -546,6 +560,158 @@ class Accounts(flow.LoginTest):
         self.assertEqual(self.box[-1][0], "fresh@example.invalid")
         self.assertEqual(self.box[-1][1], "Confirm your linked email for Ants & Uncles")
         self.assertEqual(self.post("verify-email", discord_v, token=self.token()).status, 200)
+
+    def test_verified_account_merge_flow_and_profile_choice(self):
+        # 1. Standalone Email-only account B sets a custom username, settings, and chat line, with active WS.
+        account_b = self.verify()
+        self.assertEqual(self.post("set-username", username="ColonyQueen").status, 200)
+        self.rig.call(self.rig.store.save_user_settings, account_b, '{"theme":"obsidian"}')
+        self.rig.call(self.rig.store.add_line, account_b, "ColonyQueen", "hello from email account", False)
+        ws_b = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_b.close)
+        self.assertTrue(ws_b.ok)
+        self.assertEqual(ws_b.recv_json()["t"], "welcome")
+
+        # 2. Discord-only account A submits Account B's email in Manage Account -> Link Email.
+        discord_v = self.member()
+        account_a = self.user[0]
+        merge_req = self.post("link-email", discord_v, email=" PLAYER@Example.invalid ", password=secrets.token_hex(10))
+        self.assertEqual((merge_req.status, merge_req.json()), (200, {"ok": True}))
+        for _ in range(100):
+            if len(self.box) == 2:
+                break
+            time.sleep(.01)
+        self.assertEqual(len(self.box), 2)
+        recipient, subject, text, markup = self.box[-1]
+        self.assertEqual(recipient, "player@example.invalid")
+        self.assertEqual(subject, "Confirm merging your Ants & Uncles accounts")
+        self.assertIn("ACCOUNT MERGE", markup)
+        self.assertIn("#merge=", text)
+        merge_token = self.token()
+        self.assertEqual(len(self.rows("account_merge_tokens")), 1)
+        self.assertNotIn(merge_token, str(self.rows("account_merge_tokens")))
+
+        # 3. Wrong signed-in session (Account B or another visitor) is rejected with 403 wrong_account.
+        self.assert_error(self.post("merge-preview", self.v, token=merge_token), 403, "wrong_account")
+        self.assert_error(self.post("confirm-merge", self.v, token=merge_token, keep="source"), 403, "wrong_account")
+        self.assert_error(self.post("merge-preview", discord_v, token="bad"), 400, "token")
+
+        # 4. Requesting Discord session A previews both accounts cleanly.
+        preview = self.post("merge-preview", discord_v, token=merge_token)
+        self.assertEqual(preview.status, 200)
+        pbody = preview.json()
+        self.assertTrue(pbody["ok"])
+        self.assertTrue(pbody["chooseProfile"])
+        self.assertEqual(pbody["source"]["name"], "ColonyQueen")
+        self.assertEqual(pbody["source"]["emailHint"], "p***@example.invalid")
+        self.assertNotIn("player@example.invalid", str(pbody))
+        self.assertGreater(pbody["expiresIn"], 0)
+
+        # 5. Confirm merge keeping Account B's chosen username ("ColonyQueen").
+        merged = self.post("confirm-merge", discord_v, token=merge_token, keep="source")
+        self.assertEqual(merged.status, 200)
+        self.assertEqual(merged.json(), {
+            "ok": True,
+            "methods": {"email": True, "discord": True},
+            "account": {"name": "ColonyQueen", "emailHint": "p***@example.invalid"},
+        })
+
+        # 6. Single-use token is consumed; Account B's sessions & email row are gone; data moved to Account A.
+        self.assert_error(self.post("merge-preview", discord_v, token=merge_token), 400, "token")
+        self.assert_error(self.post("confirm-merge", discord_v, token=merge_token), 400, "token")
+        self.assertFalse(self.rows("account_merge_tokens"))
+        self.assertEqual(self.rows("email_accounts")[0][0], account_a)
+        self.assertEqual(len(self.rows("email_accounts")), 1)
+        self.assertIsNone(self.v.call("GET", "/hub/auth/methods").json()["account"])
+        self.assertEqual(self.rig.call(self.rig.store.user_settings, account_a)[0], '{"theme":"obsidian"}')
+        self.assertEqual({r[2] for r in self.rows("lines")}, {account_a})
+        me_a = discord_v.call("GET", "/hub/me").json()
+        self.assertEqual(me_a["you"]["name"], "ColonyQueen")
+
+        # 7. BOTH Email login and Discord login now sign into the unified Account A.
+        email_login = self.visitor()
+        self.assertEqual(self.post("login", email_login, **self.fields).status, 200)
+        self.assertEqual(email_login.call("GET", "/hub/me").json()["you"]["name"], "ColonyQueen")
+        self.member()
+        self.assertEqual({r[1] for r in self.rows("sessions")}, {account_a})
+
+    def test_verified_account_merge_keep_target_and_expiry(self):
+        # Accidental duplicate email account with default generated ant<10hex> name.
+        self.verify()
+        discord_v = self.member()
+        account_a = self.user[0]
+        self.assertEqual(self.post("link-email", discord_v, **self.fields).status, 200)
+        for _ in range(100):
+            if len(self.box) == 2:
+                break
+            time.sleep(.01)
+        merge_token = self.token()
+        preview = self.post("merge-preview", discord_v, token=merge_token).json()
+        self.assertFalse(preview["chooseProfile"])
+
+        # Expired merge token is rejected cleanly.
+        self.rig.call(self.rig.store.db.execute, "UPDATE account_merge_tokens SET expires=0")
+        self.rig.call(self.rig.store.db.commit)
+        self.assert_error(self.post("merge-preview", discord_v, token=merge_token), 400, "token")
+        self.assert_error(self.post("confirm-merge", discord_v, token=merge_token), 400, "token")
+
+        # Re-requesting issues a fresh token and confirm keep="target" keeps Discord's profile.
+        self.assertEqual(self.post("link-email", discord_v, **self.fields).status, 200)
+        for _ in range(100):
+            if len(self.box) == 3:
+                break
+            time.sleep(.01)
+        fresh_token = self.token()
+        res = self.post("confirm-merge", discord_v, token=fresh_token, keep="target")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(res.json()["methods"], {"email": True, "discord": True})
+        self.assertEqual(self.rows("email_accounts")[0][0], account_a)
+        self.assertEqual(self.rig.call(self.rig.store.profile, account_a).username, self.user[1])
+
+    def test_verified_account_merge_blocks_banned_and_muted_accounts(self):
+        account_b = self.verify()
+        discord_v = self.member()
+        account_a = self.user[0]
+        store = self.rig.store
+
+        # Banned source blocks merge issuance silently (generic 200, zero token, zero email).
+        self.rig.call(store.ban, account_b, "moderator")
+        resp = self.post("link-email", discord_v, **self.fields)
+        self.assertEqual((resp.status, resp.json()), (200, {"ok": True}))
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 1)
+        self.assertFalse(self.rows("account_merge_tokens"))
+        self.rig.call(store.unban, account_b)
+
+        # Actively muted target blocks merge issuance silently too.
+        self.rig.call(store.mute, account_a, 300, "moderator")
+        resp2 = self.post("link-email", discord_v, **self.fields)
+        self.assertEqual((resp2.status, resp2.json()), (200, {"ok": True}))
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 1)
+        self.assertFalse(self.rows("account_merge_tokens"))
+        self.rig.call(store.mute, account_a, 0, "moderator")
+
+        # Token issued while clean, then source becomes muted/banned before confirmation -> 403 restricted.
+        self.assertEqual(self.post("link-email", discord_v, **self.fields).status, 200)
+        for _ in range(100):
+            if len(self.box) == 2:
+                break
+            time.sleep(.01)
+        merge_token = self.token()
+        self.rig.call(store.mute, account_b, 300, "moderator")
+        self.assert_error(self.post("merge-preview", discord_v, token=merge_token), 403, "restricted")
+        self.assert_error(self.post("confirm-merge", discord_v, token=merge_token), 403, "restricted")
+        self.rig.call(store.mute, account_b, 0, "moderator")
+        self.rig.call(store.ban, account_a, "moderator")
+        self.assert_error(self.post("merge-preview", discord_v, token=merge_token), 403, "restricted")
+        self.assert_error(self.post("confirm-merge", discord_v, token=merge_token), 403, "restricted")
+        # Credentials remain untouched.
+        self.assertEqual(self.rows("email_accounts")[0][0], account_b)
 
 
 class Transports(unittest.TestCase):
@@ -594,18 +760,45 @@ class Transports(unittest.TestCase):
         self.assertEqual([p.get_content_charset() for p in parts], ["utf-8", "utf-8"])
         plain, rich = (p.get_content() for p in parts)
         self.assertIn("Someone tried to link this email to another Ants & Uncles account.", plain)
-        self.assertIn("sign in with your email and link Discord from Manage Account", plain)
+        self.assertIn("Two different Discord accounts cannot be merged automatically.", plain)
         self.assertIn("If you didn't request this, you can safely ignore this email.", plain)
         self.assertIn("ACCOUNT NOTICE", rich)
         self.assertIn('role="presentation"', rich)
         self.assertIn("play.example.invalid", rich)
         self.assertNotIn("#verify=", plain)
+        self.assertNotIn("#merge=", plain)
         self.assertNotIn("#verify=", rich)
+        self.assertNotIn("#merge=", rich)
         self.assertNotIn("#reset=", rich)
         self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
         for bad in ("javascript:alert(1)", "https://", "http://a\nb"):
             with self.assertRaises(ValueError):
                 mailer.build_link_conflict_email(bad)
+
+    def test_merge_email_is_multipart_with_headers_and_escaped(self):
+        url = "https://play.example.invalid/hub/auth/account#merge=" + secrets.token_hex(32) + "<script>\"'&"
+        subject, text, markup = mailer.build_merge_email(url)
+        self.assertEqual(subject, "Confirm merging your Ants & Uncles accounts")
+        msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", subject, text, html=markup)
+        decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
+        self.assertEqual(decoded["Subject"], subject)
+        self.assertIsNotNone(decoded["Date"])
+        self.assertIsNotNone(parsedate_to_datetime(decoded["Date"]))
+        self.assertRegex(decoded["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
+        self.assertEqual(decoded.get_content_type(), "multipart/alternative")
+        parts = list(decoded.iter_parts())
+        self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
+        plain, rich = (p.get_content() for p in parts)
+        self.assertEqual(plain.splitlines()[1], url)
+        self.assertIn("30 minutes", plain)
+        self.assertIn("30 minutes", rich)
+        self.assertIn("ACCOUNT MERGE", rich)
+        self.assertIn('href="' + html.escape(url, quote=True) + '"', rich)
+        self.assertNotIn(url, rich)
+        self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+        for bad in ("javascript:alert(1)", "https://", "http://a\nb"):
+            with self.assertRaises(ValueError):
+                mailer.build_merge_email(bad)
 
     def test_reject_unsafe_links_and_clean_headers(self):
         for url in ("javascript:alert(1)", "data:text/html,bad", "//example.invalid", "https://", "http://a\nb"):
@@ -700,14 +893,15 @@ class Transports(unittest.TestCase):
         self.assertIsNone(db.consume(store, digest, "reset", "changed"))
         self.assertEqual(db.credentials(store, email), (account, "stored"))
 
-        # Linking an already-verified email from a separate Discord account reports email_conflict;
-        # linking from an account that already has an email reports self_exists.
+        # Linking an already-verified email-only account from a separate Discord-only account
+        # issues a merge token; linking from an account that already has an email reports self_exists.
         discord_acct = db.discord_account(store, flow.OLD)
         discord_sess = secrets.token_hex(32)
         store.add_session(discord_sess, discord_acct, "player", 300, 10, 100)
+        merge_digest = secrets.token_hex(32)
         self.assertEqual(
-            db.issue_status(store, "verify", email, "other", secrets.token_hex(32), discord_sess),
-            "email_conflict",
+            db.issue_status(store, "verify", email, "other", merge_digest, discord_sess),
+            "merge_issued",
         )
         own_sess = secrets.token_hex(32)
         store.add_session(own_sess, account, "owner", 300, 10, 100)
@@ -715,3 +909,68 @@ class Transports(unittest.TestCase):
             db.issue_status(store, "verify", "another@example.invalid", "other", secrets.token_hex(32), own_sess),
             "self_exists",
         )
+        # If the email account also links a different Discord account, merge is replaced by email_conflict.
+        self.assertEqual(db.discord_account(store, flow.fd.snowflake(802), own_sess), account)
+        self.assertEqual(
+            db.issue_status(store, "verify", email, "other", secrets.token_hex(32), discord_sess),
+            "email_conflict",
+        )
+
+    def test_mariadb_verified_account_merge_parity(self):
+        clock = [1000]
+        store = self.maria_store(clock)
+        email = "merge@example.invalid"
+        v_digest = secrets.token_hex(32)
+        self.assertTrue(db.issue(store, "verify", email, "stored_hash", v_digest, None))
+        source = db.consume(store, v_digest, "verify", None)
+        store.set_profile(source, "ant0123456789", "", 100)
+        self.assertIsNone(store.nick_put(source, "MergeQueen", "mergequeen", "mergequeen", 1000, "ANT", 2000))
+        store.save_user_settings(source, '{"sfx":true}')
+        store.add_line(source, "MergeQueen", "chat from source", False)
+        src_sess = secrets.token_hex(32)
+        store.add_session(src_sess, source, "ant0123456789", 600, 10, 100)
+        peer = db.discord_account(store, flow.fd.snowflake(803))
+        store.follow_add(store.ref(source), store.ref(peer), "friend")
+        store.ignore_add(store.ref(source), store.ref(peer), "friend")
+        store.active_match_set(source, "room-1", 0, "ab" * 16, "wss://play.example.invalid/ws", "TREASURE.LVL", 2000)
+
+        target = db.discord_account(store, flow.OLD)
+        store.set_profile(target, "discord_king", "DiscordKing", 100)
+        tgt_sess = secrets.token_hex(32)
+        store.add_session(tgt_sess, target, "discord_king", 600, 10, 100)
+        # Target already follows peer -> merge must deduplicate cleanly without duplicate key error.
+        store.follow_add(store.ref(target), store.ref(peer), "friend")
+
+        merge_digest = secrets.token_hex(32)
+        self.assertEqual(db.issue_status(store, "verify", email, "ignored", merge_digest, tgt_sess), "merge_issued")
+
+        # Wrong caller rejected, banned/muted rejected, legitimate caller previews & confirms atomically.
+        self.assertEqual(db.preview_merge(store, merge_digest, source)[0], "wrong_account")
+        store.ban(source, "moderator")
+        self.assertEqual(db.preview_merge(store, merge_digest, target)[0], "restricted")
+        self.assertEqual(db.confirm_merge(store, merge_digest, target, "source")[0], "restricted")
+        store.unban(source)
+
+        status, preview = db.preview_merge(store, merge_digest, target)
+        self.assertEqual(status, "ok")
+        self.assertEqual(preview["source_nick"], ("MergeQueen", "ANT"))
+
+        status, merged = db.confirm_merge(store, merge_digest, target, "source")
+        self.assertEqual(status, "ok")
+        self.assertEqual(merged["target"], target)
+        self.assertEqual(merged["source"], source)
+        self.assertEqual(db.methods(store, target), {"email": True, "discord": True})
+        self.assertEqual(db.credentials(store, email), (target, "stored_hash"))
+        self.assertEqual(store.nick_row(target).nick, "MergeQueen")
+        self.assertEqual(store.nick_row(target).tag, "ANT")
+        self.assertIsNone(store.nick_row(source))
+        self.assertEqual(store.user_settings(target)[0], '{"sfx":true}')
+        self.assertIsNone(store.user_settings(source))
+        self.assertFalse(store.has_login(source))
+        self.assertTrue(store.has_login(target))
+        self.assertIsNotNone(store.active_match_get(target))
+        self.assertIsNone(store.active_match_get(source))
+        self.assertEqual(store._fetchone("SELECT `account` FROM `lines`")[0], target)
+        self.assertIsNone(store._fetchone("SELECT 1 FROM `account_merge_tokens`"))
+        # Replay fails.
+        self.assertEqual(db.confirm_merge(store, merge_digest, target, "source")[0], "token")

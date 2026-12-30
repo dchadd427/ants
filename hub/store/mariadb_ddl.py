@@ -1,7 +1,7 @@
 """Single-source-of-truth InnoDB DDL and table metadata for all three MariaDB schemas.
 
 Covers:
-  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 34 tables)
+  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 35 tables)
   - `analytics` (`analytics.db`, schema v1: 5 tables)
   - `server`    (`ants.db`, schema v12: 17 active tables)
 
@@ -107,6 +107,24 @@ CREATE TABLE IF NOT EXISTS `discord_unlinked` (
     `discord_id` VARCHAR(20) PRIMARY KEY,
     `account` VARCHAR(20) NOT NULL,
     KEY `discord_unlinked_account` (`account`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="account_merge_tokens",
+        columns=('digest', 'target_account', 'source_account', 'email', 'expires'),
+        primary_key=('digest',),
+        int_columns=('expires',),
+        lazy=True,
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `account_merge_tokens` (
+    `digest` VARCHAR(64) PRIMARY KEY,
+    `target_account` VARCHAR(20) NOT NULL,
+    `source_account` VARCHAR(20) NOT NULL,
+    `email` VARCHAR(254) NOT NULL,
+    `expires` BIGINT NOT NULL,
+    KEY `merge_tokens_target` (`target_account`),
+    KEY `merge_tokens_source` (`source_account`),
+    KEY `merge_tokens_expiry` (`expires`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
     TableSpec(
