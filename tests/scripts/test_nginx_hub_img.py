@@ -236,7 +236,7 @@ class TheFilesRun(unittest.TestCase):
             self.assertEqual((r.status, r.body), (200, body), path)
             wanted = {"content-type": kind, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cross-origin-resource-policy": "same-origin",
                       "referrer-policy": "no-referrer", "cache-control": "private, no-cache", "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp",
-                      "strict-transport-security": "max-age=604800"}
+                      "strict-transport-security": "max-age=31536000"}
             for name, value in wanted.items():
                 self.assertEqual(names(r, name), [value], "%s %s" % (path, name))
             self.assertEqual(names(r, "set-cookie") + names(r, "access-control-allow-origin"), [])

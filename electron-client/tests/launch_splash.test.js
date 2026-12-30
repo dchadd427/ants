@@ -62,6 +62,7 @@ function createMockSplashWindowClass(createdList) {
       this.loadedFile = null;
       this.loadedOptions = null;
       this.webContents = new EventEmitter();
+      this.webContents.setWindowOpenHandler = (handler) => { this.openWindow = handler; };
       this.webContents.sent = [];
       this.webContents.isDestroyed = () => this._destroyed;
       this.webContents.setZoomFactor = (factor) => {
@@ -200,6 +201,15 @@ test('launch_splash controller: show, update, and hide-on-ready with smooth fade
   assert.equal(win.cfg.x, 2960);
   assert.equal(win.cfg.y, 565);
   assert.equal(win.cfg.webPreferences.sandbox, true);
+  assert.equal(win.cfg.webPreferences.webSecurity, true);
+  assert.equal(win.cfg.webPreferences.allowRunningInsecureContent, false);
+  assert.equal(win.cfg.webPreferences.webviewTag, false);
+  for (const name of ['will-navigate', 'will-redirect']) {
+    let prevented = false;
+    win.webContents.emit(name, { preventDefault() { prevented = true; } }, 'https://example.org');
+    assert.ok(prevented);
+  }
+  assert.deepEqual(win.openWindow({ url: 'https://example.org' }), { action: 'deny' });
   assert.equal(win.cfg.webPreferences.contextIsolation, true);
   assert.equal(win.cfg.webPreferences.nodeIntegration, false);
   assert.equal(win.cfg.webPreferences.zoomFactor, 1);

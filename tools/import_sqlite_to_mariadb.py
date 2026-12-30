@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Plesk-ready SQLite-to-MariaDB importer and verifier for Ants databases.
+"""SQLite-to-MariaDB importer and verifier for Ants databases.
 
 Imports any subset (or all three) of the SQLite databases into pre-created MariaDB schemas:
   - `server`    (`ants.db`, schema v12 -> `ANTS_DB_SERVER`, default `ants_server`)
   - `hub`       (`hub.db`, schema v4 -> `ANTS_DB_HUB`, default `ants_hub`)
   - `analytics` (`analytics.db`, schema v1 -> `ANTS_DB_ANALYTICS`, default `ants_analytics`)
 
-Credentials support per-schema least-privilege Plesk users (`ANTS_DB_USER_<SCHEMA>` and
+Credentials support per-schema least-privilege users on a managed MariaDB host (`ANTS_DB_USER_<SCHEMA>` and
 `ANTS_DB_PASSWORD_<SCHEMA>` or `ANTS_DB_PASS_<SCHEMA>`) falling back to shared `ANTS_DB_USER`
 and `ANTS_DB_PASSWORD`, or `--url` / `ANTS_MARIADB_URL` for local dev/testing.
 
 Safety guardrails:
   - Refuses any SQLite input path resolving inside this git checkout (exit code 2).
   - Opens SQLite snapshots strictly read-only (`file:<encoded>?mode=ro`, `uri=True`).
-  - Defaults to `--dry-run` (no MariaDB connection) and `--no-create-db` (Plesk-safe).
+  - Defaults to `--dry-run` (no MariaDB connection) and `--no-create-db` (safe for managed MariaDB hosts).
   - Never prints or logs database passwords, usernames, or remote hostnames.
 """
 import argparse
@@ -954,7 +954,7 @@ def _format_import_result(result: SchemaImportResult, config: MariaDbConfig) -> 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="import_sqlite_to_mariadb.py",
-        description="Validate, import, and verify Ants SQLite snapshots (ants.db, hub.db, analytics.db) into pre-created Plesk MariaDB databases. Defaults to --dry-run and --no-create-db.",
+        description="Validate, import, and verify Ants SQLite snapshots (ants.db, hub.db, analytics.db) into pre-created databases on a managed MariaDB host. Defaults to --dry-run and --no-create-db.",
     )
     inputs = parser.add_argument_group("SQLite snapshot inputs (must reside outside the git checkout)")
     inputs.add_argument("--server-db", metavar="PATH", help="path to game-server SQLite snapshot (schema v12)")
@@ -966,8 +966,8 @@ def _build_parser() -> argparse.ArgumentParser:
     targets.add_argument("--db-hub", metavar="NAME", help="target DB for hub schema (env ANTS_DB_HUB, default ants_hub)")
     targets.add_argument("--db-analytics", metavar="NAME", help="target DB for analytics schema (env ANTS_DB_ANALYTICS, default ants_analytics)")
     targets.add_argument("--url", metavar="URI", help="optional MariaDB URL override (or env ANTS_MARIADB_URL; default reads ANTS_DB_HOST + ANTS_DB_USER_<SCHEMA>/ANTS_DB_PASSWORD_<SCHEMA> or shared ANTS_DB_USER/ANTS_DB_PASSWORD)")
-    targets.add_argument("--create-db", dest="create_db", action="store_true", default=False, help="run CREATE DATABASE IF NOT EXISTS (local dev/test only; off by default for Plesk)")
-    targets.add_argument("--no-create-db", dest="create_db", action="store_false", help="assume databases are pre-created, e.g. in Plesk (default)")
+    targets.add_argument("--create-db", dest="create_db", action="store_true", default=False, help="run CREATE DATABASE IF NOT EXISTS (local dev/test only; off by default for managed MariaDB hosts)")
+    targets.add_argument("--no-create-db", dest="create_db", action="store_false", help="assume databases are pre-created, e.g. on a managed MariaDB host (default)")
 
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true", help="validate SQLite snapshots locally without connecting to MariaDB (default)")

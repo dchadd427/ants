@@ -508,7 +508,8 @@ class Hub:
                 if request.method == "POST":
                     if not self.cfg.origin or headers.get("origin") != self.cfg.origin:
                         raise http.HttpError(403, "origin")
-                    return writer.write(await self.admission.verify(headers, address))
+                    return writer.write(await self.admission.verify(
+                        headers, address, self.moderation_address(headers, writer)))
                 if request.method != "GET":
                     raise http.HttpError(405, "method")
                 site = self.admission.site

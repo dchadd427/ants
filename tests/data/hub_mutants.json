@@ -1078,8 +1078,8 @@
     {
       "id": "nginx_any_method",
       "file": "docker/nginx.conf",
-      "old": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n",
-      "new": "    location = /hub/ws {\n",
+      "old": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n",
+      "new": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub tests.scripts.test_hub_stack"
     },
     {
@@ -1540,15 +1540,15 @@
     {
       "id": "nginx_no_rate_limit",
       "file": "docker/nginx.conf",
-      "old": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=10 nodelay;\n        limit_req_status 503;\n",
-      "new": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n",
+      "old": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=10 nodelay;\n        limit_req_status 503;\n",
+      "new": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub tests.scripts.test_hub_stack"
     },
     {
       "id": "nginx_rate_limit_burst_100",
       "file": "docker/nginx.conf",
-      "old": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=10 nodelay;",
-      "new": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=100 nodelay;",
+      "old": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=10 nodelay;",
+      "new": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req burst=100 nodelay;",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub tests.scripts.test_hub_stack"
     },
     {
@@ -1561,8 +1561,8 @@
     {
       "id": "nginx_logs_every_handshake",
       "file": "docker/nginx.conf",
-      "old": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req",
-      "new": "    location = /hub/ws {\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        limit_req zone=ants_hub_req",
+      "old": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        access_log off;\n        limit_req zone=ants_hub_req",
+      "new": "    location = /hub/ws {\n        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        if ($is_args) { return 404; }\n        limit_req zone=ants_hub_req",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub tests.scripts.test_hub_stack"
     },
     {

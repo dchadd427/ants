@@ -58,7 +58,7 @@ class TheText(unittest.TestCase):
         headers = dict(re.findall(r'add_header ([A-Za-z-]+) "([^"]*)" always;', BLOCK))
         self.assertEqual(headers["Cache-Control"], "no-cache, must-revalidate")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-        self.assertEqual(headers["Strict-Transport-Security"], "max-age=604800")
+        self.assertEqual(headers["Strict-Transport-Security"], "max-age=31536000")
         self.assertEqual(headers["Cross-Origin-Opener-Policy"], "same-origin")
         self.assertEqual(headers["Cross-Origin-Embedder-Policy"], "require-corp")
         self.assertEqual(headers["Content-Security-Policy"], "default-src 'none'; sandbox")

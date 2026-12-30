@@ -50,6 +50,7 @@ class TheText(unittest.TestCase):
 
     def test_only_a_get_without_a_query_goes_through_and_the_checks_come_first(self):
         self.assertIn("if ($request_method != GET) { return 405; }", HUB)
+        self.assertIn("if ($ants_ws_origin_ok = 0) { return 403; }", HUB)
         self.assertIn("if ($is_args) { return 404; }", HUB)
         for check in ("$request_method", "$is_args", "limit_conn ", "limit_req "):
             self.assertLess(HUB.index(check), HUB.index("proxy_pass "), check)
@@ -267,6 +268,7 @@ class TheBlockRuns(unittest.TestCase):
         port = free_port()
         zones = "\n  ".join(
             re.findall(r"limit_(?:conn|req)_zone \$binary_remote_addr zone=ants_hub_(?:conn|req):[^;]+;", HEAD)
+            + ['map "$http_origin|$host" $ants_ws_origin_ok {%s}' % stats.block_of(HEAD, 'map "$http_origin|$host" $ants_ws_origin_ok ')]
             + ["map $http_cookie $ants_guest {%s}" % stats.block_of(HEAD, "map $http_cookie $ants_guest ")]
             + ["map $http_cookie $hub_cookie_session {%s}" % stats.block_of(HEAD, "map $http_cookie $hub_cookie_session ")]
             + ['map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization {%s}' % stats.block_of(HEAD, 'map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization ')]
@@ -341,9 +343,11 @@ class TheBlockRuns(unittest.TestCase):
         self.assertNotIn("secret-token", str(seen))
         self.assertNotIn("canary-other-cookie", str(seen))
 
-    def test_refusals_of_the_hub_reach_the_visitor(self):
+    def test_nginx_rejects_foreign_origins_before_proxying(self):
+        before = len(self.recorder.seen)
         c = self.connect(origin="https://evil.example")
         self.assertEqual(c.status.split()[1], "403")
+        self.assertEqual(len(self.recorder.seen), before)
 
     def test_only_a_get_without_a_query(self):
         for request, status in ((b"POST /hub/ws HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "405"), (b"GET /hub/ws?x=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "404"),

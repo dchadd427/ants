@@ -12,7 +12,7 @@ A second nginx has no server behind it, for the answers of the named locations (
     only; the cross-origin headers and nosniff are what they always were on every answer that had them.
   - THE ORIGIN OF A GAME CONNECTION: real handshakes at /ws with no Origin, the site's own (http, https, with a port, the host in capital letters, an address in brackets, a fully qualified name with its final dot) and every kind of other (another site, "null",
     the name with something added before or after it, a path, a user name, a second Origin, another scheme, a capital letter, two dots, a dot next to a port): 101 or 403, and the stand-in is asked only when the answer is 101. The chat hub's door
-    still passes the Origin on, for the hub to judge.
+    checks the Origin and passes it on for the hub to check again.
   - WHAT THE PAGE OF ANOTHER SITE MAY READ: a GET of /live, /stats and /history (also with ?limit=) from the Origin https://playants.org is answered with that Origin in Access-Control-Allow-Origin (once) and Vary: Origin, and
     keeps the headers it had; every other Origin (a look-alike, another scheme, www, a port, capital letters, null) and no Origin get no such header; no other address, no other method and no preflight does (every kind of
     address of the table is asked as that page asks), and nothing allows credentials or lists methods or headers.
@@ -54,8 +54,8 @@ DOCKERFILE = stats.read("Dockerfile")
 
 SITE = "beta.playants.org"
 SITE_ORIGIN = "https://" + SITE
-HSTS = "max-age=604800"
-HSTS_LINE = 'add_header Strict-Transport-Security "max-age=604800" always;'
+HSTS = "max-age=31536000"
+HSTS_LINE = 'add_header Strict-Transport-Security "max-age=31536000" always;'
 PERMISSIONS = ("camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), magnetometer=(), gyroscope=(), accelerometer=(), display-capture=(), interest-cohort=()")
 LOBBY_PERMISSIONS = PERMISSIONS.replace("microphone=()", "microphone=(self)")        # (the front page has the chat's voice button: the microphone for the page itself and for no frame of another site in it)
 ADMIN_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
@@ -151,7 +151,7 @@ class TheText(unittest.TestCase):
         self.assertIn("proxy_pass_request_headers off;", busy)
         self.assertEqual(sorted(re.findall(r"proxy_set_header (\S+) ", busy)), ["Connection", "Content-Length", "Host"])
         hub = stats.block_of(CONF, "location = /hub/ws ")
-        self.assertNotIn("ants_ws_origin_ok", hub)                                             # (the hub judges the Origin itself, exactly: its own door is as it was)
+        self.assertIn("if ($ants_ws_origin_ok = 0) { return 403; }", hub)
         self.assertIn("proxy_set_header Origin $http_origin;", hub)
 
     def test_the_origin_map_is_one_map_of_two_rules(self):
@@ -1010,12 +1010,15 @@ class TheFileRuns(unittest.TestCase):
         self.assertEqual(fetch(self.live.port, "/ws", headers=(("Origin", "null"),)).status, 403)
         self.assertEqual(fetch(self.live.port, "/ws", headers=(("Origin", "null"), ("Sec-Fetch-Site", "same-origin"))).status, 403)      # (a header of the visitor's does not make the Origin good)
 
-    def test_the_chat_hubs_door_still_passes_the_origin_on_for_the_hub_to_judge(self):
+    def test_hub_checks_origin_before_forwarding_it(self):
         before = len(self.stand.seen)
         status, _, _ = handshake(self.live.port, SITE, ["https://evil.example"], path="/hub/ws", extra=[("Sec-Fetch-Site", "same-origin")])
-        self.assertEqual(status, 101)                                # (the stand-in is not the hub: the hub says 403 itself, tests/scripts/test_hub_ws.py)
+        self.assertEqual(status, 403)
+        self.assertEqual(len(self.stand.seen), before)
+        status, _, _ = handshake(self.live.port, SITE, [SITE_ORIGIN], path="/hub/ws")
+        self.assertEqual(status, 101)
         (method, path, headers), = self.stand.seen[before:]
-        self.assertEqual(dict(headers)["origin"], "https://evil.example")
+        self.assertEqual(dict(headers)["origin"], SITE_ORIGIN)
 
     # ---- what the game server is given ------------------------------------------------------------------------------------------------------------------
     HOSTILE = (("Cookie", "a=b; __Host-ants_hub=" + "ab" * 16), ("Authorization", "Bearer canary-token"), ("X-Client-Address", "9.9.9.9"), ("X-Forwarded-For", "8.8.8.8"), ("X-Real-IP", "7.7.7.7"),

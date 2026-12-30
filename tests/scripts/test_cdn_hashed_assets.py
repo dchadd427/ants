@@ -473,7 +473,7 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
         self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', block)
         self.assertIn('add_header Cross-Origin-Embedder-Policy "require-corp" always;', block)
         self.assertIn('add_header X-Content-Type-Options "nosniff" always;', block)
-        self.assertIn('add_header Strict-Transport-Security "max-age=604800" always;', block)
+        self.assertIn('add_header Strict-Transport-Security "max-age=31536000" always;', block)
 
         # Verify nginx location precedence
         want = ("~", self.LOC_PATTERN)

@@ -220,7 +220,7 @@ class TheBlockRuns(unittest.TestCase):
         self.assertEqual((r.status, r.body), (200, BODY))
         wanted = {"content-type": "image/png", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cross-origin-resource-policy": "same-origin",
                   "cache-control": "private, max-age=86400, immutable", "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp",
-                  "strict-transport-security": "max-age=604800"}
+                  "strict-transport-security": "max-age=31536000"}
         for name, value in wanted.items():
             self.assertEqual(self.names(r, name), [value], name)
         self.assertEqual(self.names(r, "set-cookie") + self.names(r, "access-control-allow-origin"), [])

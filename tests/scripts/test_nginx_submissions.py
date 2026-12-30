@@ -756,7 +756,7 @@ class TheAdminDoor(unittest.TestCase):
         self.assertEqual(names(headers, "content-type"), ["application/json"])
         self.assertEqual(names(headers, "cache-control"), ["no-store"])
         self.assertEqual(names(headers, "x-content-type-options"), ["nosniff"])
-        self.assertEqual(names(headers, "strict-transport-security"), ["max-age=604800"])
+        self.assertEqual(names(headers, "strict-transport-security"), ["max-age=31536000"])
         self.assertEqual(names(headers, "set-cookie"), [])
 
     def test_the_gate_is_asked_once_for_each_request_and_is_shown_the_login_cookie_the_real_address_and_nothing_else(self):

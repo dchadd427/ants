@@ -335,8 +335,8 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertIn("same MariaDB database", err.getvalue())
 
         # Verify DB password/host never appear in output or error messages.
-        secret = "PleskS3cr3t!Pass77"
-        fake_host = "secret-plesk.internal"
+        secret = "ManagedS3cr3t!Pass77"
+        fake_host = "secret-managed.internal"
         srv = fake_mariadb.FakeMariaDbServer(precreated=())
         self.addCleanup(srv.close)
         out2, err2 = io.StringIO(), io.StringIO()
@@ -344,7 +344,7 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
             ["--hub-db", hub_path, "--apply"],
             env={
                 "ANTS_DB_HOST": fake_host,
-                "ANTS_DB_USER": "plesk_u",
+                "ANTS_DB_USER": "managed_u",
                 "ANTS_DB_PASSWORD": secret,
                 "ANTS_DB_TLS": "off",
             },
@@ -357,9 +357,9 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertNotIn(secret, combined)
         self.assertNotIn(fake_host, combined)
 
-        # Verify Plesk least-privilege per-schema DB users/passwords resolve independently.
+        # Verify least-privilege per-schema DB users/passwords resolve independently.
         per_schema_env = {
-            "ANTS_DB_HOST": "plesk.internal",
+            "ANTS_DB_HOST": "managed.internal",
             "ANTS_DB_USER_SERVER": "ants_server_user",
             "ANTS_DB_PASSWORD_SERVER": "srv_secret_1",
             "ANTS_DB_USER_HUB": "ants_hub_user",
@@ -373,21 +373,21 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertEqual((cfgs["analytics"].user, cfgs["analytics"].password), ("ants_analytics_user", "an_secret_3"))
 
         # Verify percent-encoded DB name in URL is unquoted identically to parse_mariadb_url.
-        resolved = importer.resolve_database_names(("hub",), url="mariadb://u:p@plesk.internal:3306/my%2Dhub")
+        resolved = importer.resolve_database_names(("hub",), url="mariadb://u:p@managed.internal:3306/my%2Dhub")
         self.assertEqual(resolved["hub"], "my-hub")
 
         # Verify main() redacts host, user, and password even if a raw DB error echoes them.
         srv2 = fake_mariadb.FakeMariaDbServer(precreated=())
         self.addCleanup(srv2.close)
         srv2.connect_errors.append(
-            fake_mariadb.OperationalError(2003, "denied plesk_u@secret-plesk.internal pw=" + secret)
+            fake_mariadb.OperationalError(2003, "denied managed_u@secret-managed.internal pw=" + secret)
         )
         out3, err3 = io.StringIO(), io.StringIO()
         rc3 = importer.main(
             ["--hub-db", hub_path, "--apply"],
             env={
                 "ANTS_DB_HOST": fake_host,
-                "ANTS_DB_USER_HUB": "plesk_u",
+                "ANTS_DB_USER_HUB": "managed_u",
                 "ANTS_DB_PASSWORD_HUB": secret,
                 "ANTS_DB_TLS": "off",
             },
@@ -399,11 +399,11 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         combined3 = out3.getvalue() + err3.getvalue()
         self.assertNotIn(secret, combined3)
         self.assertNotIn(fake_host, combined3)
-        self.assertNotIn("plesk_u", combined3)
+        self.assertNotIn("managed_u", combined3)
 
 
 class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
-    """End-to-end --apply, idempotency, Plesk --no-create-db, FK order, rowid->seq, and --verify checks."""
+    """End-to-end --apply, idempotency, --no-create-db on a managed MariaDB host, FK order, rowid->seq, and --verify checks."""
 
     def setUp(self):
         self.ext_dir = tempfile.TemporaryDirectory(prefix="ants_ext_apply_")
@@ -415,19 +415,19 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         _make_hub_sqlite(self.hub_db, materialize_lazy=True)
         _make_analytics_sqlite(self.an_db)
 
-    def _plesk_env(self):
+    def _managed_env(self):
         return {
             "ANTS_DB_HOST": "127.0.0.1",
-            "ANTS_DB_USER": "plesk_app",
+            "ANTS_DB_USER": "managed_app",
             "ANTS_DB_PASSWORD": "NotShownPassword99",
             "ANTS_DB_TLS": "off",
-            "ANTS_DB_SERVER": "plesk_srv",
-            "ANTS_DB_HUB": "plesk_hub",
-            "ANTS_DB_ANALYTICS": "plesk_an",
+            "ANTS_DB_SERVER": "managed_srv",
+            "ANTS_DB_HUB": "managed_hub",
+            "ANTS_DB_ANALYTICS": "managed_an",
         }
 
-    def test_plesk_apply_idempotent_rerun_fk_order_rowid_seq_and_no_create_db(self):
-        fake = fake_mariadb.FakeMariaDbServer(precreated=("plesk_srv", "plesk_hub", "plesk_an"))
+    def test_managed_apply_idempotent_rerun_fk_order_rowid_seq_and_no_create_db(self):
+        fake = fake_mariadb.FakeMariaDbServer(precreated=("managed_srv", "managed_hub", "managed_an"))
         self.addCleanup(fake.close)
 
         argv = [
@@ -436,11 +436,11 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         ]
         # First --apply (default --no-create-db, automatic --verify).
         out1, err1 = io.StringIO(), io.StringIO()
-        rc1 = importer.main(argv, env=self._plesk_env(), connect_fn=fake.connect, stdout=out1, stderr=err1)
+        rc1 = importer.main(argv, env=self._managed_env(), connect_fn=fake.connect, stdout=out1, stderr=err1)
         self.assertEqual(rc1, 0, err1.getvalue())
         self.assertNotIn("NotShownPassword99", out1.getvalue() + err1.getvalue())
 
-        # Plesk invariant: ZERO CREATE DATABASE statements emitted by default!
+        # A managed MariaDB host should receive no CREATE DATABASE statements by default.
         self.assertEqual(fake.sql_matching(r"CREATE\s+(?:DATABASE|SCHEMA)"), [])
 
         res1 = json.loads(out1.getvalue())
@@ -451,7 +451,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
 
         # Verify SQLite rowid gaps were preserved identically into `ignores.seq` and `follows.seq`.
         hub_sq = sqlite3.connect(self.hub_db)
-        hub_my = fake.raw_sqlite("plesk_hub")
+        hub_my = fake.raw_sqlite("managed_hub")
         try:
             for tbl in ("ignores", "follows"):
                 expected_rows = hub_sq.execute("SELECT ref, other, name, at, rowid FROM %s ORDER BY ref, other" % tbl).fetchall()
@@ -464,7 +464,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
             hub_my.close()
 
         # Verify AUTO_INCREMENT advanced beyond sqlite_sequence high-water mark (bot_schedules seq=20 -> next >= 21).
-        srv_cfg = mariadb_conn.config_from_env(self._plesk_env(), "server", required=True)
+        srv_cfg = mariadb_conn.config_from_env(self._managed_env(), "server", required=True)
         pool = mariadb_conn.ConnectionPool(srv_cfg, connect_fn=fake.connect)
         try:
             with pool.connection() as conn:
@@ -481,7 +481,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
 
         # Idempotent re-run: running --apply a second time succeeds with identical rows & zero duplicate errors.
         out2, err2 = io.StringIO(), io.StringIO()
-        rc2 = importer.main(argv, env=self._plesk_env(), connect_fn=fake.connect, stdout=out2, stderr=err2)
+        rc2 = importer.main(argv, env=self._managed_env(), connect_fn=fake.connect, stdout=out2, stderr=err2)
         self.assertEqual(rc2, 0, err2.getvalue())
         self.assertEqual(fake.sql_matching(r"CREATE\s+(?:DATABASE|SCHEMA)"), [])
         res2 = json.loads(out2.getvalue())
@@ -498,7 +498,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         rc = importer.main(
             ["--analytics-db", self.an_db, "--apply", "--create-db", "--no-verify", "--json"],
-            env=self._plesk_env(),
+            env=self._managed_env(),
             connect_fn=fake.connect,
             stdout=out,
             stderr=err,
@@ -517,23 +517,23 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         self.assertEqual(rc_bad, 2)
 
     def test_verify_detects_row_count_null_vs_empty_blob_and_autoincrement_mismatches(self):
-        fake = fake_mariadb.FakeMariaDbServer(precreated=("plesk_hub", "plesk_an"))
+        fake = fake_mariadb.FakeMariaDbServer(precreated=("managed_hub", "managed_an"))
         self.addCleanup(fake.close)
 
         # Apply both hub and analytics first; baseline --verify-only passes.
         base_argv = ["--hub-db", self.hub_db, "--analytics-db", self.an_db]
         self.assertEqual(
-            importer.main(base_argv + ["--apply"], env=self._plesk_env(), connect_fn=fake.connect, stdout=io.StringIO(), stderr=io.StringIO()),
+            importer.main(base_argv + ["--apply"], env=self._managed_env(), connect_fn=fake.connect, stdout=io.StringIO(), stderr=io.StringIO()),
             0,
         )
         self.assertEqual(
-            importer.main(base_argv + ["--verify-only"], env=self._plesk_env(), connect_fn=fake.connect, stdout=io.StringIO(), stderr=io.StringIO()),
+            importer.main(base_argv + ["--verify-only"], env=self._managed_env(), connect_fn=fake.connect, stdout=io.StringIO(), stderr=io.StringIO()),
             0,
         )
 
         # 1. Deliberate NULL vs empty-string mismatch (`lines.del_by`: NULL -> '').
-        hub_cfg = mariadb_conn.config_from_env(self._plesk_env(), "hub", required=True)
-        raw_hub = fake.raw_sqlite("plesk_hub")
+        hub_cfg = mariadb_conn.config_from_env(self._managed_env(), "hub", required=True)
+        raw_hub = fake.raw_sqlite("managed_hub")
         try:
             raw_hub.execute("UPDATE `lines` SET `del_by` = '' WHERE `id` = 1")
             v_null = importer.verify_schema("hub", self.hub_db, hub_cfg, connect_fn=fake.connect)
@@ -562,7 +562,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
             out_v, err_v = io.StringIO(), io.StringIO()
             rc_v = importer.main(
                 ["--hub-db", self.hub_db, "--verify-only"],
-                env=self._plesk_env(),
+                env=self._managed_env(),
                 connect_fn=fake.connect,
                 stdout=out_v,
                 stderr=err_v,
@@ -573,9 +573,9 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
             raw_hub.close()
 
         # 4. Deliberate AUTO_INCREMENT regression (both below MAX(id)+1 and below sqlite_sequence+1).
-        an_cfg = mariadb_conn.config_from_env(self._plesk_env(), "analytics", required=True)
-        srv_cfg = mariadb_conn.config_from_env(self._plesk_env(), "server", required=True)
-        fake.ensure_database("plesk_srv")
+        an_cfg = mariadb_conn.config_from_env(self._managed_env(), "analytics", required=True)
+        srv_cfg = mariadb_conn.config_from_env(self._managed_env(), "server", required=True)
+        fake.ensure_database("managed_srv")
         self.assertTrue(importer.import_schema("server", self.srv_db, srv_cfg, connect_fn=fake.connect).ok)
         orig_current_ai = fake_mariadb.FakeDatabase.current_autoinc
 
@@ -644,20 +644,20 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         self.assertEqual(by_tbl["sessions"]["synthesized_columns"], ["kind"])
 
         # 2. --apply imports with exact SQLite defaults ('web' and ''), auto-verifies, and is idempotent.
-        fake = fake_mariadb.FakeMariaDbServer(precreated=("plesk_hub",))
+        fake = fake_mariadb.FakeMariaDbServer(precreated=("managed_hub",))
         self.addCleanup(fake.close)
         for _ in range(2):
             out_ap, err_ap = io.StringIO(), io.StringIO()
             rc_ap = importer.main(
                 ["--hub-db", legacy_path, "--apply"],
-                env=self._plesk_env(),
+                env=self._managed_env(),
                 connect_fn=fake.connect,
                 stdout=out_ap,
                 stderr=err_ap,
             )
             self.assertEqual(rc_ap, 0, err_ap.getvalue())
 
-        raw = fake.raw_sqlite("plesk_hub")
+        raw = fake.raw_sqlite("managed_hub")
         try:
             self.assertEqual(raw.execute("SELECT `tag` FROM `lines` WHERE `id` = 1").fetchone()[0], "")
             self.assertEqual(raw.execute("SELECT `kind` FROM `sessions` WHERE `id` = 'sess1'").fetchone()[0], "web")
@@ -665,7 +665,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
             raw.execute("UPDATE `sessions` SET `kind` = 'desktop' WHERE `id` = 'sess1'")
             rc_tamper = importer.main(
                 ["--hub-db", legacy_path, "--verify-only"],
-                env=self._plesk_env(),
+                env=self._managed_env(),
                 connect_fn=fake.connect,
                 stdout=io.StringIO(),
                 stderr=io.StringIO(),
