@@ -1335,6 +1335,12 @@ int main(int argc, char* argv[]) {
                 auto border = snap;
                 border.fog_of_war_enabled = false;
                 border.ants.clear();
+                renderer.camera().set_zoom(3.0f, 480, 270, level.width, level.height);
+                renderer.camera().center_on(31 * 32, 4 * 32, level.width, level.height);
+                renderer.begin_frame();
+                renderer.render_world(border, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.request_screenshot(dump_dir + "/treasure_top.png");
+                renderer.end_frame();
                 // The north-east and south-west approaches have neighboring obstacles.
                 for (const auto& pos : std::array<std::array<int, 2>, 8>{{
                          {31, 2}, {33, 2}, {30, 3}, {34, 2}, {35, 4}, {31, 5}, {32, 5}, {34, 5}}}) {

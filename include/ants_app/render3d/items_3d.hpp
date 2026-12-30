@@ -25,6 +25,7 @@
 namespace ants::app::render3d {
 
 inline constexpr float kMinCanopyScale = 0.985f;
+void fit_whiz_sprite(BakedGltfCpu& asset, const ItemMetric& metric) noexcept;
 void fit_canopy_clearance(BakedGltfCpu& asset, float scale) noexcept;
 
 // InstanceData3D::flags (i_teamMeta.z). Keep in sync with kPbrInstancedFs.
@@ -60,7 +61,8 @@ ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
 ObjectFogEval evaluate_cell_fog(const ants::sim::WorldState& world, int32_t col, int32_t row) noexcept;
 
 // Sprite projection includes height. Realign passable-anchor StaticObjects whose oblique 2D sprite
-// projection shifted the drawing anchor off their solid base (e.g. Steak Whiz, Pizza In A Tube),
+// projection shifted the drawing anchor off their solid base (excluding overhanging nozzles on Steak Whiz
+// and Pizza In A Tube, which anchor directly to adjacent food sprites),
 // while preserving full natural pack scale for Food items, solid-anchored props, and partially-solid decals.
 void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
                   const std::array<float, 3>& lower, const std::array<float, 3>& size,
