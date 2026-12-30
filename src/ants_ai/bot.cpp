@@ -347,8 +347,7 @@ std::unique_ptr<Bot> make_bot(const BotSpec& spec) {
     if (!known_bot_kind(spec.kind)) return nullptr;
     if (spec.kind == "idle") return std::make_unique<IdleBot>();
     if (spec.kind == "worker") return std::make_unique<WorkerBot>();
-    if (spec.level == Level::Hard) return std::make_unique<CommanderBot>(spec.level);
-    return std::make_unique<StandardBot>(spec.level, spec.style);
+    return std::make_unique<CommanderBot>(spec.level);
 }
 
 }  // namespace ants::ai

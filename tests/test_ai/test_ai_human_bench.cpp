@@ -71,7 +71,7 @@ ArenaResult play_human_match(const std::string& map, uint32_t seed, bool swap_se
     spec.extra_kinds = {opponent};
     spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
         std::unique_ptr<Bot> bench = bench::make_bench_bot(b.kind, b.level);
-        return bench != nullptr ? std::move(bench) : make_bot(b);
+        return bench != nullptr ? std::move(bench) : std::make_unique<StandardBot>(b.level, b.style);
     };
     return play_match(spec);
 }

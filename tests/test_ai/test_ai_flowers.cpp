@@ -106,6 +106,10 @@ ArenaResult small_match(uint8_t bot_seats, uint32_t max_ticks) {
         }
         spec.bots.push_back(b);
     }
+    spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+        if (b.kind == "standard") return std::make_unique<StandardBot>(b.level, b.style);
+        return make_bot(b);
+    };
     return play_match(spec);
 }
 

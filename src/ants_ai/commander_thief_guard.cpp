@@ -136,21 +136,37 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         const auto owner = assignment(a.id);
         return owner != Role::Vault && owner != Role::Expedition && owner != Role::Ferry && owner != Role::Link;
     };
-    std::vector<std::pair<int32_t, const AntView*>> fighters, workers;
+    std::vector<std::pair<int32_t, const AntView*>> fighters, workers, specialists;
+    const int32_t thief_d_raid = thief->tile.chebyshev_dist(home.raid);
+    const int32_t my_bank = params.colony_hygiene ? v.individual_score() : v.score();
+    // Only mobilize non-VIP specialists/carriers on open maps (never pull ISLANDS Swimmers off hauling/banking).
+    const bool emergency_peel = params.peel_defense && !sealed && !connected && !island_token_map &&
+        !gate_closed && workers_ok && (my_bank >= 50 || loot);
     for (const auto& a : v.mine()) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
-        if (d > reach || !free_ant(a)) continue;
-        if (a.type == Type::Combat) {
-            if (a.hp >= 4) fighters.emplace_back(d, &a);
-        } else if (a.type == Type::Worker && a.hp >= 3 &&
-                   (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
-            // Only plain Workers: a kited Bomber, Fire Ant, Swimmer or Thief keeps its specialist job.
-            workers.emplace_back(d, &a);
+        if (d > reach) continue;
+        if (free_ant(a)) {
+            if (a.type == Type::Combat) {
+                if (a.hp >= 4) fighters.emplace_back(d, &a);
+            } else if (a.type == Type::Worker && a.hp >= 3 &&
+                       (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
+                // Plain Workers back up the Thief guard first (P22.8).
+                workers.emplace_back(d, &a);
+            } else if (emergency_peel && a.hp >= 4 && !sole_fire_vip(v, a) &&
+                       (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
+                specialists.emplace_back(d, &a);
+            }
+        } else if (emergency_peel && thief_d_raid <= 4 && (a.holding || a.carried_points) &&
+                   a.hp >= 4 && a.takes_orders() && !pilot(a.id) && a.id != reset_ant &&
+                   !v.has_pending_path(a.id) && a.tile.chebyshev_dist(home.raid) <= 5 &&
+                   !members[a.id].recovering && members[a.id].action != Action::Heal && !sole_fire_vip(v, a)) {
+            specialists.emplace_back(d + 4, &a);
         }
     }
     const auto near = [](const auto& x, const auto& y) { return x.first < y.first; };
     std::stable_sort(fighters.begin(), fighters.end(), near);
     std::stable_sort(workers.begin(), workers.end(), near);
+    std::stable_sort(specialists.begin(), specialists.end(), near);
     std::vector<const AntView*> squad;
     for (const auto& f : fighters)
         if (squad.size() < profile.max_ants_per_command) squad.push_back(f.second);
@@ -163,12 +179,21 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
             squad.push_back(w.second);
             ++pulled;
         }
+        // Phase 26.3: when 0 Combat Ants and 0 plain Workers are free while a Thief threatens an open bank,
+        // mobilize non-VIP specialists (and carriers right beside the raid tile) so the colony never watches passively.
+        if (fighters.empty() && workers.empty() && emergency_peel) {
+            for (const auto& sp : specialists) {
+                if (squad.size() >= profile.max_ants_per_command) break;
+                squad.push_back(sp.second);
+            }
+        }
     }
     if (squad.empty()) return false;
-    // Workers never walk into an escort that outweighs them.
+    // Workers never walk into an escort that outweighs them — except desperation doorstep peel at <=3 tiles from our raid tile.
     int32_t ours = 0;
     for (const auto* a : squad) ours += power(*a);
-    if (ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
+    const bool doorstep_desperation = emergency_peel && thief_d_raid <= 3;
+    if (!doorstep_desperation && ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
     // Every guard already striking this Thief keeps its order.
     if (std::all_of(squad.begin(), squad.end(), [&](const AntView* a) {
         return a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1;

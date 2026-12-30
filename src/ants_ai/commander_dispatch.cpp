@@ -189,6 +189,13 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
                 score += d <= 1 ? 100 : d <= 3 ? 50 : 1;
                 if (team_brawl.answering(a.id)) score += 200;
             }
+            if (brawling && params.smart_clicks && !focus.empty() && !c.ants.empty()) {
+                size_t ov = 0;
+                for (const uint32_t id : c.ants) {
+                    if (std::find(focus.begin(), focus.end(), id) != focus.end()) ++ov;
+                }
+                if (ov == c.ants.size() || ov >= 2u) score += 40;
+            }
             return score;
         };
         auto& offers = candidates.edit();
@@ -241,6 +248,18 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
             if (answer) reflex = response = true;
         } else {
             task.on_command(in.command, (&task == &doorway || filtered_walk) ? Fate::Filtered : Fate::Expired, v.tick());
+        }
+    }
+    return !out.intents().empty();
+}
+
+bool CommanderBot::State::dispatch_explore(const BotView& v, Orders& out) {
+    Orders candidates;
+    TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
+    explore.step(context);
+    for (const auto& in : candidates.intents()) {
+        if (!issue(v, out, in, &candidates)) {
+            explore.on_command(in.command, Fate::Filtered, v.tick());
         }
     }
     return !out.intents().empty();

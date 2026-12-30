@@ -304,7 +304,8 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         // (friendly damaged within 10 tiles by outnumbered/multiple attackers).
         bool damaged_home = false;
         if (!is_team) {
-            for (const auto& [aid, st] : struck) {
+            for (const auto& hit : struck) {
+                const uint32_t aid = hit.first;
                 const auto it = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
                 if (it == v.mine().end()) continue;
                 const int32_t dv = it->tile.chebyshev_dist(home.entrance);
@@ -312,7 +313,7 @@ void CommanderBot::State::watch_rush(const BotView& v) {
                 const bool multi_attack = enemy_strength(v, it->tile, 4) > power(*it);
                 if (!multi_attack && mass_home_foes.size() < 3u) continue;
                 damaged_home = true;
-                if (rushers.insert(st.enemy).second) {
+                if (rushers.insert(hit.second.enemy).second) {
                     ++stats.rushes;
                     next_plan = 0;
                 }

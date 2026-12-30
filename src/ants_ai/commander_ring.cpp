@@ -35,6 +35,7 @@
 namespace ants::ai {
 
 using commander_util::occupied;
+using commander_util::power;
 
 namespace {
 
@@ -99,7 +100,13 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
         const auto ring = hole_ring(map.hill(v.ally()));
         ally_wall = std::any_of(ring.begin(), ring.end(), [&](Tile t) { return v.grid().has_fire_at(t); });
     }
-    const bool ally_wanted = params.ring_thefts ? ally_thefts >= params.ring_thefts : ally_wall || ally_thefts > 0;
+    const bool ally_has_fire = ally_hill && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+        return o.team == v.ally() && o.type == Type::Fire && o.hp > 0;
+    });
+    const bool ally_urgent = params.colony_hygiene && ally_hill && ally_thefts >= 1 && !ally_has_fire &&
+        v.rows()[v.ally()].individual_score >= 50;
+    const bool ally_wanted = params.ring_thefts ? (ally_thefts >= params.ring_thefts || ally_urgent)
+                                                : (ally_wall || ally_thefts > 0);
     // The healthy Fire Ant's walk to a ring, -1 without one: allocate() keeps an incumbent Fire Ant, so it is asked first,
     // then the nearest.
     const auto walk_to = [&](Tile t) {
@@ -123,9 +130,13 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
         }));
     };
     // Our own ring: kept once maintain_wall latched, and only while every wall stands (repair() lights an open one).
+    // Respect Phase 25's ring_thefts (4) threshold; only refresh proactively early when holding >= 1000 pts with
+    // >= 2 thefts and an active enemy Thief closing within 10 tiles of our hole.
     const auto& home = map.hill(v.seat());
-    if (home_on && home.present && maintain_wall && thefts >= params.ring_thefts && !repairing && !locking &&
-        plan.goal != ColonyGoal::Breach) {
+    const bool rich_thief_threat = params.colony_hygiene && home.present && v.individual_score() >= 1000 && thefts >= 2 &&
+        any_enemy(v, [&](const AntView& e) { return e.type == Type::Thief && e.tile.chebyshev_dist(home.raid) <= 10; });
+    if (home_on && home.present && maintain_wall && (thefts >= params.ring_thefts || rich_thief_threat) &&
+        !repairing && !locking && plan.goal != ColonyGoal::Breach) {
         const auto ring = hole_ring(home);
         const int32_t d = walk_to(ring[1]);
         if (d >= 0 && std::none_of(ring.begin(), ring.end(), open) && due(ring, d, syncing && ring_side != RingSide::Ally)) {
@@ -212,7 +223,24 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
         if (occupied(v, t)) {
             // No order may name a tile an ant stands on: this Fire Ant stands on the open wall itself, so it steps
             // aside to the wall's outer side (else it waits on the tile for ever) and lights it at the next look.
-            if (t != a.tile) continue;
+            if (t != a.tile) {
+                if (params.peel_defense && a.hp >= 5 && a.tile.chebyshev_dist(t) <= 3) {
+                    const AntView* blocker = nullptr;
+                    for (const AntView* e : enemies(v)) {
+                        if (e->tile == t && threat_ok(v, *e, kSkipHats | kSkipMound)) {
+                            blocker = e;
+                            break;
+                        }
+                    }
+                    if (blocker && (blocker->type == Type::Thief || blocker->type == Type::Worker ||
+                                    power(a) + ally_strength(v, t, 2) >= enemy_strength(v, t, 2))) {
+                        Orders peel;
+                        peel.attack({a.id}, t, Priority::Urgent, true);
+                        if (issue(v, out, peel.intents().front())) return true;
+                    }
+                }
+                continue;
+            }
             const Tile stand = stand_for(t, false);
             if (stand.x < 0) continue;
             if (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand) return false;

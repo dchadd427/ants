@@ -205,6 +205,10 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
         [](const AntView& a) { return a.type == Type::Worker; });
     for (const auto& p : v.powerups()) {
         if (p.standing_ant || pickup_after[p.kind] > v.tick()) continue;
+        if (hat_camped(v, p.tile)) {
+            ++stats.camped_hats_skipped;
+            continue;
+        }
         const bool fighter = p.kind == Type::Combat || p.kind == Type::Bomber;
         if (!fighter && p.kind != Type::Fire && !(water && p.kind == Type::Swimmer)) continue;
         const auto count = std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
@@ -215,6 +219,9 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
             if (a.type != Type::Worker || a.holding || a.carried_points || v.has_pending_path(a.id) ||
                 members[a.id].action != Action::Harvest || assignment(a.id) != Role::Economy) continue;
             const int d = a.tile.chebyshev_dist(p.tile);
+            if (params.peel_defense && v.tick() < home_invasion_until && d > 4 &&
+                v.map()->hill(v.seat()).present && a.tile.chebyshev_dist(v.map()->hill(v.seat()).entrance) <= 14) continue;
+            if (trapped_in_fire_cage(v, a) && EngineWalks(v).click(a, p.tile) == EngineWalks::Walk::None) continue;
             const bool passing = a.state == sim::UnitState::Walking && d <= 1;
             const bool preferred = (style == CommanderStyle::Raider && p.kind == Type::Combat) ||
                                    (style == CommanderStyle::Siege && p.kind == Type::Bomber);

@@ -136,6 +136,9 @@ void run_trace_tests() {
         for (uint8_t s = 0; s < 4; ++s) {
             spec.bots.push_back(BotSpec{s, "standard", Level::Hard, Style::Random});
         }
+        spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+            return std::make_unique<StandardBot>(b.level, b.style);
+        };
         const ArenaResult res = play_match(spec);
         ASSERT_TRUE(res.error.empty());
 

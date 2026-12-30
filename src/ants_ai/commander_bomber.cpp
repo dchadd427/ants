@@ -188,8 +188,7 @@ bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
     for (const auto& p : v.powerups()) {
         if (p.kind != Type::Bomber || p.standing_ant || p.standing_team != 255 || p.tile.chebyshev_dist(home.entrance) > far)
             continue;
-        // Phase 22.1: an enemy Combat Ant camping the hat farms the 4-HP Worker we send. Skip it unless our own
-        // fighters (and the ally's) beside the hat match the campers.
+        // Phase 22.1 / 26.3: skip hats camped by an enemy fighter (or outnumbered/shoreline trap via hat_camped).
         const bool camper = enemy_near(v, p.tile, 2, kFighters);
         if (camper) {
             int32_t guard = ally_strength(v, p.tile, 2);
@@ -199,6 +198,9 @@ bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
                 ++stats.camped_hats_skipped;
                 continue;
             }
+        } else if (hat_camped(v, p.tile)) {
+            ++stats.camped_hats_skipped;
+            continue;
         }
         for (const auto& a : v.mine()) {
             const auto& m = members[a.id];

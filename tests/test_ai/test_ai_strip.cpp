@@ -167,6 +167,9 @@ void run_strip_tests() {
                 b.level = Level::Hard;
                 spec.bots.push_back(b);
             }
+            spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(b.level, b.style);
+            };
             const ArenaResult r = play_match(spec);
             ASSERT_TRUE(r.error.empty());
             for (const ArenaSeatResult& seat : r.seats) strikes += seat.fight_batch.strip_strikes;

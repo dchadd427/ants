@@ -2,7 +2,11 @@
 
 #include <algorithm>
 
+#include "commander_util.hpp"
+
 namespace ants::ai {
+
+using commander_util::power;
 
 // Phase 23 (#699): zero-idle Combat Ants.
 //
@@ -59,6 +63,31 @@ int32_t CommanderBot::State::contest_pile(const BotView& v, const AntView& a) co
         // Phase 24: the same count as midfield_hot, so a pile Workers leave to the Combat Ants is one they contest.
         const auto forces = pile_forces(v, p.anchor, radius, a.id);
         if (!forces.prey || forces.guards > forces.ours + 1) continue;   // (+1: this Combat Ant)
+        // Phase 26.3: count ALL non-carrying hostile ants (not only Combat) so lone Combat Ants never dive 1v5 into
+        // human Worker/specialist clusters or piles <= 8 tiles from an enemy hill.
+        if (params.chase_leash) {
+            int32_t foe_str = 0;
+            for (const AntView* e : enemies(v)) {
+                if (e->holding || e->carried_points) continue;
+                if (e->tile.chebyshev_dist(p.anchor) <= radius) foe_str += power(*e);
+            }
+            int32_t our_str = power(a) + ally_strength(v, p.anchor, radius);
+            for (const auto& o : v.mine()) {
+                if (o.id != a.id && !o.holding && !o.carried_points && o.tile.chebyshev_dist(p.anchor) <= radius)
+                    our_str += power(o);
+            }
+            if (foe_str > our_str + 20) continue;
+            bool near_enemy_base = false;
+            for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+                if (t == v.seat() || t == v.ally() || !v.rows()[t].present || v.rows()[t].dropped) continue;
+                const auto& eh = map.hill(t);
+                if (eh.present && p.anchor.chebyshev_dist(eh.entrance) <= 8) {
+                    near_enemy_base = true;
+                    break;
+                }
+            }
+            if (near_enemy_base && foe_str >= our_str && forces.ours == 0 && ally_strength(v, p.anchor, radius) == 0) continue;
+        }
         const int64_t score = 1000 * forces.prey - trip - 10 * a.tile.chebyshev_dist(p.anchor);
         if (best >= 0 && score <= top) continue;
         best = static_cast<int32_t>(p.index);

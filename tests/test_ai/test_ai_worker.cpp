@@ -1460,7 +1460,7 @@ void run_worker_tests() {
             ASSERT_TRUE(s1.hash == s2.hash && s1.checkpoints == s2.checkpoints && s1.log.size() == s2.log.size() && s1.hash != a.hash);
             const ReplayResult std_replay = replay_commands(std_spec, s1);
             ASSERT_TRUE(std_replay.ok && std_replay.hash == s1.hash);
-            for (const ArenaSeatResult& s : s1.seats) ASSERT_TRUE(s.runs == "standard" && s.spec.kind == "standard");
+            for (const ArenaSeatResult& s : s1.seats) ASSERT_TRUE(s.runs == "commander" && s.spec.kind == "standard");
             const ArenaResult other = play_match(match_of(map, 8, 0x0F, Level::Medium, 0, 3, true));
             ASSERT_TRUE(other.hash != a.hash);
         }
@@ -1470,7 +1470,7 @@ void run_worker_tests() {
         spec.kind = "worker";
         ASSERT_EQ(std::string(make_bot(spec)->kind()), "worker");
         spec.kind = "standard";
-        ASSERT_EQ(std::string(make_bot(spec)->kind()), "standard");
+        ASSERT_EQ(std::string(make_bot(spec)->kind()), "commander");
         spec.kind = "genius";
         ASSERT_TRUE(make_bot(spec) == nullptr);
     } TEST_END();

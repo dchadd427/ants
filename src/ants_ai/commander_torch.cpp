@@ -88,6 +88,7 @@ std::vector<CommanderBot::State::Tile> CommanderBot::State::lock_ring(const BotV
 
 void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     locking = false;
+    enemy_hill_locked = false;
     lock.clear();
     lock_hold.clear();
     lock_burning = false;
@@ -136,6 +137,7 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
                 hold_guard = their.entrance;
             }
             shut = true;
+            enemy_hill_locked = true;
             // A ring whose last open tile an ant stands on waits for it to move.
             if (blocked) break;
             // A shut hill needs nothing more until a wall goes out: the next enemy hill (2v2) may still be open.
@@ -182,7 +184,12 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
 bool CommanderBot::State::relight_due(const BotView& v, const std::vector<Tile>& ring) const {
     if (!params.torch_relight_ticks) return false;
     uint32_t first = std::numeric_limits<uint32_t>::max();
-    for (const Tile t : ring) first = std::min(first, v.grid().get_fire_timer(t));
+    for (const Tile t : ring) {
+        if (!v.grid().has_fire_at(t)) return true;
+        const uint32_t life = v.grid().get_fire_timer(t);
+        if (!life || life >= v.ticks_left()) continue;
+        first = std::min(first, life);
+    }
     return first <= params.torch_relight_ticks;
 }
 
@@ -288,7 +295,7 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
         }
         if (ids.empty() || ours + ally_strength(v, e.tile, 3) < enemy_strength(v, e.tile, 3)) continue;
         Orders strike;
-        strike.attack(ids, e.tile, Priority::Urgent);
+        strike.attack(ids, e.tile, Priority::Urgent, params.peel_defense != 0);
         if (!issue(v, out, strike.intents().front())) continue;
         ++stats.torch_hunts;
         torch_hunt_after = v.tick() + 40;
@@ -319,7 +326,20 @@ void CommanderBot::State::watch_torches(const BotView& v) {
 bool CommanderBot::State::torch_opening(const BotView& v, uint8_t enemy) const {
     if (!params.torch_opportunist || enemy >= sim::MAX_PLAYERS || enemy_torches[enemy] || v.fog_of_war()) return false;
     // 2v2 MEDIUM, seeds 31-90: 114 of 120 without the mid-game lock, 109.5 with it (our Thieves need those doors open).
-    if (v.ally() < sim::MAX_PLAYERS && params.torch_opportunist < 2) return false;
+    // Phase 26.3: allow team opportunistic mid-game lock after a confirmed enemy Fire Ant kill (torch_lost[enemy]) when
+    // our team holds a spare Fire Ant (>=2 team Fire Ants) OR our own east ring is already shut.
+    if (v.ally() < sim::MAX_PLAYERS && params.torch_opportunist < 2) {
+        if (!params.colony_hygiene || !torch_lost[enemy]) return false;
+        size_t team_fires = 0;
+        for (const auto& a : v.mine()) team_fires += (a.type == Type::Fire && a.hp > 0) ? 1u : 0u;
+        for (const auto& o : v.others()) team_fires += (o.team == v.ally() && o.type == Type::Fire && o.hp > 0) ? 1u : 0u;
+        const auto& home = v.map()->hill(v.seat());
+        const auto east = east_tiles(home);
+        const bool own_ring_shut = home.present && std::all_of(east.begin(), east.end(), [&](Tile t) {
+            return v.grid().in_bounds(t) && v.grid().has_fire_at(t);
+        });
+        if (team_fires < 2u && !own_ring_shut) return false;
+    }
     // A team that never had a Fire Ant counts once it banks after torch_open_tick.
     const int32_t enemy_score = params.colony_hygiene ? v.rows()[enemy].individual_score : v.rows()[enemy].score;
     if (!torch_lost[enemy] && (!params.torch_open_tick || v.tick() < params.torch_open_tick || enemy_score <= 0))
@@ -330,7 +350,10 @@ bool CommanderBot::State::torch_opening(const BotView& v, uint8_t enemy) const {
     if (std::any_of(v.powerups().begin(), v.powerups().end(), [&](const PowerUpView& p) {
         return p.kind == Type::Fire && p.tile.chebyshev_dist(their.entrance) <= hats;
     })) return false;
-    // Our own Thief raiding that hill needs its door open.
+    // Our own or allied Thief raiding that hill needs its door open.
+    if (v.ally() < sim::MAX_PLAYERS && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+        return o.team == v.ally() && o.type == Type::Thief && o.hp && o.tile.chebyshev_dist(their.raid) <= 12;
+    })) return false;
     return std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
         if (a.type != Type::Thief || !a.hp) return false;
         const auto it = members.find(a.id);

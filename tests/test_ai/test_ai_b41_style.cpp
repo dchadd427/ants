@@ -227,11 +227,7 @@ void run_b41_style_tests() {
                     const LevelPlan p = plan_in_match(level, s, seed, static_cast<uint8_t>(seed % 4), &played);
                     ASSERT_TRUE(played == s && p.style == s);
                 }
-                BotSpec spec;
-                spec.seat = 1;
-                spec.level = level;
-                spec.style = s;
-                const std::unique_ptr<Bot> bot = make_bot(spec);
+                const std::unique_ptr<Bot> bot = std::make_unique<StandardBot>(level, s);
                 ASSERT_TRUE(bot != nullptr);
                 bot->start(BotContext{1, profile_for(level), 12345u, nullptr});
                 ASSERT_TRUE(static_cast<const StandardBot&>(*bot).style() == s);
@@ -261,6 +257,9 @@ void run_b41_style_tests() {
                 b.style = pinned[seat];
                 spec.bots.push_back(b);
             }
+            spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(b.level, b.style);
+            };
             const ArenaResult r = play_match(spec);
             ASSERT_TRUE(r.error.empty());
             ASSERT_EQ(r.seats[0].style, std::string("aggressive"));

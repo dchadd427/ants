@@ -30,6 +30,7 @@
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_view.hpp"
 #include "ants_ai/rng.hpp"
+#include "ants_ai/standard_bot.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_replay/player.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -702,6 +703,7 @@ void selftest_tool(SelfTest& t) {
     if (!dir.ok()) return;
     const auto factory = [](const ai::BotSpec& spec) -> std::unique_ptr<ai::Bot> {
         if (spec.kind == "worker") return std::make_unique<SelftestHarvester>();
+        if (spec.kind == "standard") return std::make_unique<ai::StandardBot>(spec.level, spec.style);
         return ai::make_bot(spec);
     };
     Options o;

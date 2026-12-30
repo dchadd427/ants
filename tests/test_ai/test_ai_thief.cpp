@@ -702,6 +702,9 @@ void run_thief_tests() {
                 bot.style = Style::Random;
                 spec.bots.push_back(bot);
             }
+            spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(b.level, b.style);
+            };
             std::array<bool, 4> shut{};
             spec.on_tick = [&](const sim::SimulationEngine& sim) {
                 if (sim.current_tick() != spec.max_ticks) return;

@@ -231,7 +231,7 @@ void run_arena_tests() {
         placeholders.bots = {seat_spec(0, "worker", Level::Hard), seat_spec(1, "standard", Level::Easy), seat_spec(2, "idle", Level::Medium)};
         const ArenaResult p = play_match(placeholders);
         ASSERT_TRUE(p.error.empty() && p.seats.size() == 3);
-        ASSERT_TRUE(p.seats[0].runs == "worker" && p.seats[1].runs == "standard" && p.seats[2].runs == "idle");
+        ASSERT_TRUE(p.seats[0].runs == "worker" && p.seats[1].runs == "commander" && p.seats[2].runs == "idle");
         ASSERT_TRUE(p.seats[0].spec.kind == "worker" && p.seats[1].spec.kind == "standard");
         // The arena's default opening is the product's (kStartHoldTicks = 1: the match clock waits for the "Get ready to play!" dialog in the game, so the arena's tick 0 is the game's): the first
         // look of seat s is on tick 1 + s, Hard looks on 1, 5, ... 297 (75 looks in 300 ticks), Easy (seat 1) on 2, 102 and 202. With the hold off (the opening of v0.1.0) the looks are the same: the

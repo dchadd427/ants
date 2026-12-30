@@ -1050,11 +1050,13 @@ std::unique_ptr<ai::Bot> make_seat_bot(const ai::BotSpec& spec, Observer& obs) {
         } else {
             made = std::make_unique<ai::StandardBot>(spec.level, spec.style, tune);
         }
+    } else if (spec.kind == "standard") {
+        made = std::make_unique<ai::StandardBot>(spec.level, spec.style);
     } else {
         made = ai::bench::make_bench_bot(spec.kind, spec.level);
         if (made == nullptr) made = ai::make_bot(spec);
     }
-    if (made != nullptr && std::strcmp(made->kind(), "standard") == 0 && spec.seat < sim::MAX_PLAYERS) obs.seats[spec.seat].bot = static_cast<ai::StandardBot*>(made.get());
+    if (auto* sb = dynamic_cast<ai::StandardBot*>(made.get()); sb != nullptr && spec.seat < sim::MAX_PLAYERS) obs.seats[spec.seat].bot = sb;
     return made;
 }
 

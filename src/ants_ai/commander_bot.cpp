@@ -8,6 +8,7 @@
 #include "ants_ai/hazard_safety.hpp"
 #include "ants_ai/reach_guard.hpp"
 #include "ants_ai/tactics_guards.hpp"
+#include "ants_ai/team_up.hpp"
 
 namespace ants::ai {
 namespace {
@@ -69,8 +70,11 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     packs.retaliate_ticks = params.retaliate_ticks;
     packs.chase_timeout_ticks = params.chase_timeout_ticks;
     packs.solo_ants = 0;
-    packs.per_target = params.pack_per_target;
-    packs.crowd = params.pack_crowd;
+    // Phase 26.3 (#779): group 187 brawls into 1-2 cohesive human-like squads (3-4 ants) instead of 4-5 mini-packs
+    // when smart_clicks is active and defaults are unchanged.
+    const bool group_brawl = params.smart_clicks && params.pack_per_target == 2u && params.pack_crowd == 3u;
+    packs.per_target = group_brawl ? 3u : params.pack_per_target;
+    packs.crowd = group_brawl ? 4u : params.pack_crowd;
     packs.hp_weight = params.pack_hp_weight;
     packs.regap_ticks = params.pack_regap_ticks;
     packs.ring_bonus = 0;
@@ -131,6 +135,7 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     tactics.wants[static_cast<size_t>(Type::Swimmer)] = 2;
     ledger.set_rank(crew.id(), 5);
     ledger.set_rank(ferry.id(), 3);
+    ledger.set_rank(kExploreId, 2);
     ledger.set_rank(harvest.id(), 1);
 }
 
@@ -168,7 +173,17 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
         return false;
     };
     if (pending || v.tick() < next_click) return reject("attention");
-    if (focus != c.ants && v.tick() < next_focus) return reject("focus");
+    const auto same_focus_group = [&]() -> bool {
+        if (focus == c.ants) return true;
+        if (!brawling || !battle_started || !params.smart_clicks || focus.empty() || c.ants.empty()) return false;
+        // Same human box-selection: every ant in c.ants belongs to focus, or >= 2 ants overlap with focus.
+        size_t overlap = 0;
+        for (const uint32_t id : c.ants) {
+            if (std::find(focus.begin(), focus.end(), id) != focus.end()) ++overlap;
+        }
+        return overlap == c.ants.size() || overlap >= 2u;
+    };
+    if (!same_focus_group() && v.tick() < next_focus) return reject("focus");
     if (c.ants.size() > std::min(kHudAntCap, profile.max_ants_per_command)) return reject("group_size");
     using Kind = sim::CommandType;
     const Tile t{c.tile_x, c.tile_y};
@@ -186,6 +201,9 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
             if (std::none_of(v.others().begin(), v.others().end(), [&](const AntView& a) {
                 return here(a) && a.team != v.ally() && a.hp;
             })) return reject("lost_target");
+            if (v.ally() < sim::MAX_PLAYERS && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& a) {
+                return here(a) && a.team == v.ally() && a.hp;
+            })) return reject("attack_ally");
             if (on_mound(v.grid(), t)) return reject("mound");
         }
         const bool filter_members = params.smart_clicks && !intent.chain && c.type == Kind::GroupAttack &&
@@ -216,7 +234,9 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                         const auto ring = east_tiles(v.map()->hill(v.seat()));
                         const bool ignite = c.type == Kind::GroupSpecial && std::find(ring.begin(), ring.end(), t) != ring.end();
                         const bool aside = c.type == Kind::GroupMove && intent.priority == Priority::Urgent;
-                        if (!ignite && !aside) { why = "wall"; return false; }
+                        const bool self_def = params.peel_defense && c.type == Kind::GroupAttack &&
+                            intent.priority == Priority::Urgent && it->tile.chebyshev_dist(t) <= 1;
+                        if (!ignite && !aside && !self_def) { why = "wall"; return false; }
                     }
                 }
                 if (id != active_pilot && pilot(id)) { why = "pilot"; return false; }
@@ -225,6 +245,23 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                     why = "returning"; return false;
                 }
                 if (it->tile.chebyshev_dist(t) > 2) close_attack = false;
+                if (params.cage_breach && fire_caged && it->type != Type::Fire &&
+                    (c.type == Kind::GroupMove || c.type == Kind::GroupAttack) &&
+                    it->tile.chebyshev_dist(t) > 1) {
+                    EngineWalks walks(v);
+                    bool can_walk = walks.click(*it, t) != EngineWalks::Walk::None;
+                    if (!can_walk && fire_tile_ok) {
+                        for (int32_t dy = -1; dy <= 1 && !can_walk; ++dy) {
+                            for (int32_t dx = -1; dx <= 1; ++dx) {
+                                if (!dx && !dy) continue;
+                                const Tile adj{t.x + dx, t.y + dy};
+                                if (!v.grid().in_bounds(adj) || v.grid().has_fire_at(adj)) continue;
+                                if (walks.click(*it, adj) != EngineWalks::Walk::None) { can_walk = true; break; }
+                            }
+                        }
+                    }
+                    if (!can_walk) { why = "fire_cage"; return false; }
+                }
                 if (connected && return_lane && it->type != Type::Swimmer && !it->holding && !it->carried_points &&
                     c.type == Kind::GroupMove && v.map()->ant_component(v.seat(), it->tile) == v.map()->hill_component(v.seat()) &&
                     v.map()->ant_component(v.seat(), t) != v.map()->hill_component(v.seat()) && outbound + c.ants.size() > 2) {
@@ -270,13 +307,13 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                 return reject("unreachable");
             c.ants = probe.intents().front().command.ants;
         }
-        if (!launch && !close_attack && !v.bombs().empty()) {
+        if (!launch && !close_attack && !bypass_detour_check && !v.bombs().empty()) {
             BombDetour detour;
             detour.apply(v, tactics.plan, profile, probe);
             if (detour.refused_long()) return reject("bomb_route");
             if (detour.detours() || probe.intents().size() != 1) {
                 if (!params.smart_clicks || intent.chain) return reject("bomb_route");
-                // Do not detour doorway entrance clicks or live attacks (avoid pulling fighters onto empty waypoints).
+                // Do not detour doorway entrance clicks or live attacks (avoid pulling carriers/fighters onto empty waypoints).
                 const bool to_entrance = v.map()->hill(v.seat()).present && t == v.map()->hill(v.seat()).entrance;
                 if (to_entrance || c.type == Kind::GroupAttack) return reject("bomb_route");
                 const Intent* chosen = nullptr;
@@ -361,7 +398,15 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
         pending_attack_target = 0;
         pending_attack_hp = 0;
     }
-    focus = c.ants;
+    // In Kills187, preserve the parent squad selection when a subset follows up while a mate is mid-swing.
+    bool preserve_focus = false;
+    if (brawling && battle_started && params.smart_clicks && !focus.empty() && !c.ants.empty() &&
+        c.ants.size() < focus.size()) {
+        preserve_focus = std::all_of(c.ants.begin(), c.ants.end(), [&](uint32_t id) {
+            return std::find(focus.begin(), focus.end(), id) != focus.end();
+        });
+    }
+    if (!preserve_focus) focus = c.ants;
     pending = true;
     return true;
 }
@@ -391,6 +436,8 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     s.field_work.on_command(c, fate, tick);
     s.breach.on_command(c, fate, tick);
     s.ferry.on_command(c, fate, tick);
+    s.explore.on_command(c, fate, tick);
+    if (s.params.smart_clicks) s.live_detour.note(c, fate, tick);
     if (fate != Fate::Sent) {
         for (auto id : c.ants) {
             auto it = s.members.find(id);
@@ -402,20 +449,26 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
         return;
     }
     s.refusals.sent(c, tick);
-    if (s.params.chase_leash) {
+    if (s.params.chase_leash || s.params.peel_defense) {
         if (c.type == sim::CommandType::GroupAttack) {
             for (const auto id : c.ants) {
                 auto& mem = s.members[id].memory;
-                if (mem.chase_target == 0 || mem.chase_target != s.pending_attack_target) {
-                    mem.chase_target = s.pending_attack_target;
-                    mem.chase_started = tick;
-                    mem.chase_last_hit = tick;
-                    mem.chase_target_hp = s.pending_attack_hp;
-                    mem.chase_leash = s.pending_attack_leash;
-                } else if (s.pending_attack_leash > 0) {
-                    mem.chase_leash = s.pending_attack_leash;
+                if (s.params.chase_leash) {
+                    if (mem.chase_target == 0 || mem.chase_target != s.pending_attack_target) {
+                        mem.chase_target = s.pending_attack_target;
+                        mem.chase_started = tick;
+                        mem.chase_last_hit = tick;
+                        mem.chase_target_hp = s.pending_attack_hp;
+                        mem.chase_leash = s.pending_attack_leash;
+                    } else if (s.pending_attack_leash > 0) {
+                        mem.chase_leash = s.pending_attack_leash;
+                    }
+                    if (s.pending_attack_anchor.x >= 0) mem.chase_anchor = s.pending_attack_anchor;
                 }
-                if (s.pending_attack_anchor.x >= 0) mem.chase_anchor = s.pending_attack_anchor;
+                if (s.params.peel_defense && s.pending_attack_target != 0) {
+                    mem.combo_target = s.pending_attack_target;
+                    mem.combo_until = tick + 60;
+                }
             }
         } else if (c.type == sim::CommandType::GroupMove || c.type == sim::CommandType::GroupSpecial ||
                    c.type == sim::CommandType::Stop) {
@@ -427,6 +480,8 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
                 mem.chase_anchor = State::Tile{-1, -1};
                 mem.chase_leash = 0;
                 mem.chase_target_hp = 0;
+                mem.combo_target = 0;
+                mem.combo_until = 0;
                 if (c.type == sim::CommandType::GroupMove) mem.ordered_move_until = tick + 100;
             }
         }
@@ -461,7 +516,11 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     // A timed series keeps the same ant selected. Pay for each release
     // before admitting the next order, including short gaps within it.
     s.next_click = std::max(s.next_click, tick) + (1200u + s.params.apm - 1u) / s.params.apm;
-    s.next_focus = tick + s.params.focus_ticks;
+    // In live Kills187 combat (battle_started), pace disjoint squad switches at half focus_ticks (400 ms on Hard,
+    // 1.1 s on Medium, 3.0 s on Easy) so CommanderBot fights as 1-2 human-paced squads without 0.8s mid-fight stalls.
+    const uint32_t switch_gap = (s.brawling && s.battle_started && s.params.smart_clicks)
+        ? std::max<uint32_t>(1u, s.params.focus_ticks / 2u) : s.params.focus_ticks;
+    s.next_focus = tick + switch_gap;
     // In score play the controller already holds each click for reaction.
     // Allow aiming during that delay. The release window includes every
     // click of a timed chain regardless of jitter.
@@ -473,8 +532,14 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
 }
 
 void CommanderBot::think(const BotView& v, Orders& orders) {
-    if (!v.has_grid() || !v.map()) return;
     auto& s = *state_;
+    if (v.invite_from() < sim::MAX_PLAYERS && v.tick() >= s.deny_after) {
+        if (team_up_answer(v, v.invite_from()) == TeamUpAnswer::Accept) orders.accept(v.invite_from());
+        else orders.deny(v.invite_from());
+        const uint64_t longest = s.profile.reaction_delay + s.profile.reaction_delay * s.profile.jitter_percent / 100u + s.profile.intent_ttl;
+        s.deny_after = v.tick() + longest + 2u;
+    }
+    if (!v.has_grid() || !v.map()) return;
     s.run(v, orders);
     // The 187 hill is closed and its rally clicks only spent the fight budget.
     // Phase 22: a 2v2 colony on open ground spends those clicks on its ants instead. Bridged and sealed maps keep

@@ -75,6 +75,19 @@ bool CommanderBot::State::hill_points(const BotView& v, Orders& out) {
     }
     if (v.tick() < next_rally) return false;
     next_rally = v.tick() + 120;
+    // Phase 26.3: while fire_caged, NEVER set SetRallyPoint outside the fire ring (prevents newly hatched ants
+    // from engine-auto-walking straight into fire walls and looping CantGo 75x!). Pull any outside rally inside.
+    if (params.cage_breach && fire_caged) {
+        const Tile old = v.hill_orders().rally;
+        if (old.x < 0 || old.chebyshev_dist(h.entrance) <= 2) return false;
+        for (const Tile s : h.starts) {
+            if (grid.in_bounds(s) && !grid.has_fire_at(s) && !grid.has_bomb_at(s) &&
+                !grid.is_solid_object(s) && !on_mound(grid, s) && s != current) {
+                return send(s, false);
+            }
+        }
+        return false;
+    }
     Tile point{-1, -1};
     if (defend_until > v.tick() || plan.goal == ColonyGoal::Defend) point = choke(v);
     if (point.x < 0 && contested) point = escort;

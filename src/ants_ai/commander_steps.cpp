@@ -108,7 +108,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     // The same selection, rolling APM and single pending order limits apply.
     const bool coordinated = !brawling;
     if (!pending && (battle_started || coordinated) && released && v.tick() > last_release && releases.size() < params.apm) {
-        next_click = next_focus = v.tick();
+        next_click = v.tick();
+        // Phase 26.3 (#779): in Kills187, preserve human-like selection-switch pacing (focus_ticks) instead of
+        // wiping next_focus every tick so CommanderBot never micro-juggles 4-5 separate ants simultaneously.
+        if (!brawling || !params.smart_clicks) next_focus = v.tick();
     }
     if (pending || v.tick() < next_click || releases.size() >= params.apm) return;
     reflex = response = false;
@@ -259,6 +262,7 @@ bool CommanderBot::State::step_lost_target(const BotView& v, Orders& out) {
 // 187: the brawl owns the look.
 bool CommanderBot::State::step_brawl(const BotView& v, Orders& out) {
     if (v.game_mode() != sim::GameMode::Kills187) return false;
+    if (v.fog_of_war() && dispatch_explore(v, out)) return true;
     const bool team = v.ally() < sim::MAX_PLAYERS;
     // Duels still assemble before their first attack. Allied packs
     // coordinate from the first look, including command refusals.
@@ -280,7 +284,7 @@ bool CommanderBot::State::step_brawl(const BotView& v, Orders& out) {
         scattered = scattered || (part != -2 && c != part);
         part = c;
     }
-    if (team || phase == SquadPhase::Engage || scattered) dispatch_task(team_brawl, v, out);
+    if (team || phase == SquadPhase::Engage || scattered || v.fog_of_war()) dispatch_task(team_brawl, v, out);
     else combat(v, out);
     return true;
 }
