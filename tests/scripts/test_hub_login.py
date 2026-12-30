@@ -1588,14 +1588,34 @@ class TheForget(LoginTest):
 
 
 class TheLimitsOfTheSessionPages(LoginTest):
-    limits = dict(session_burst=3, session_refill_seconds=60.0)
+    limits = dict(session_burst=3, session_refill_seconds=60.0, logout_burst=3, logout_refill_seconds=60.0)
 
     def test_an_address_has_a_burst(self):
         v = self.member()
         answers = [v.call("GET", "/hub/me").status for _ in range(5)]
         self.assertEqual(answers, [200, 200, 200, 429, 429])
-        self.assertEqual(v.call("POST", "/hub/logout").status, 429)
+        self.assertEqual(v.call("POST", "/hub/forget").status, 429)
+        # /hub/logout uses its own dedicated rate bucket so /hub/me polling never blocks Sign Out.
+        out = v.call("POST", "/hub/logout")
+        self.assertEqual((out.status, out.json()), (200, {"ok": True}))
+        self.assertEqual(out.all("set-cookie"), [CLEARED_SESSION])
+        self.assertEqual(self.rows(), [])
+        # /hub/logout still enforces its own per-address burst limit independently.
+        more = [v.call("POST", "/hub/logout").status for _ in range(4)]
+        self.assertEqual(more, [200, 200, 429, 429])
         self.assertEqual(self.visitor().call("GET", "/hub/me").status, 200)
+
+
+class TheLogoutAfterHeavyMePolling(LoginTest):
+    def test_logout_succeeds_right_after_25_me_polls(self):
+        v = self.member()
+        me_statuses = [v.call("GET", "/hub/me").status for _ in range(25)]
+        self.assertEqual(me_statuses[:20], [200] * 20)
+        self.assertEqual(me_statuses[20:], [429] * 5)
+        out = v.call("POST", "/hub/logout")
+        self.assertEqual((out.status, out.json()), (200, {"ok": True}))
+        self.assertEqual(out.all("set-cookie"), [CLEARED_SESSION])
+        self.assertEqual(self.rows(), [])
 
 
 # ===================================================================================================================================================

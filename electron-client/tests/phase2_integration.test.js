@@ -1571,13 +1571,14 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
   assert.equal(appDom.get('profileAvatar').classList.contains('is-guest'), true);
   assert.equal(lockBar.classList.contains('hidden'), false, 'custom guest nickname still cannot chat in main lobby');
 
-  // Signed in -> unlocks global chat, drops .is-guest, shows nickname & [TAG] Nickname
+  // Signed in -> unlocks global chat, drops .is-guest, shows Online (never stale Discord), nickname & [TAG] Nickname
   appState.wsAuthenticated = true;
   appState.discordUser = { name: 'Kestrel', nick: 'Kestrel', tag: 'ANT', role: 'none', avatarUrl: '' };
   appSandbox.api.updateProfileHeader();
   assert.equal(appSandbox.api.getActivePlayerName(), 'Kestrel');
   assert.equal(appSandbox.api.getActivePlayDisplayName(), '[ANT] Kestrel');
   assert.equal(appDom.get('profileAvatar').classList.contains('is-guest'), false);
+  assert.equal(appDom.get('profileStatus').textContent, 'Online');
   assert.equal(globalForm.classList.contains('hidden'), false);
   assert.equal(globalInput.disabled, false);
   assert.equal(lockBar.classList.contains('hidden'), true);

@@ -124,7 +124,7 @@ class TheText(unittest.TestCase):
             ("/hub/desktop/start", "POST", "ants_hub_desktop_start", 5, False),
             ("/hub/desktop/poll", "POST", "ants_hub_desktop_poll", 10, False),
             ("/hub/desktop/me", "GET", "ants_hub_session", 10, True),
-            ("/hub/desktop/logout", "POST", "ants_hub_session", 10, True),
+            ("/hub/desktop/logout", "POST", "ants_hub_logout", 20, True),
         ):
             blk = stats.block_of(CONF, "location = %s " % path)
             self.assertTrue(blk, path)

@@ -343,6 +343,8 @@ function allHrefs(root) {
         check(label + ': non-admin DOM free of /admin', wantAdmin || allHrefs(env.doc.body).every((u) => !/\/admin\b/.test(u)));
         const badge = env.header.querySelector('.role-badge');
         same(label + ': role badge text', badge ? badge.textContent : null, wantBadge);
+        same(label + ': signed-in profileStatus shows Online (not Discord)',
+            env.doc.getElementById('profileStatus').textContent, 'Online');
         if (you.pic === 'a'.repeat(32)) {
             const img = env.doc.getElementById('profileAvatar').querySelector('img');
             check('valid 32-hex avatar renders /hub/pic/<hex>.png', !!img && img.src === '/hub/pic/' + 'a'.repeat(32) + '.png');
@@ -374,6 +376,55 @@ function allHrefs(root) {
         check('/admin Sign Out POSTs /hub/logout with same-origin credentials and reloads',
             !!post && post.init.method === 'POST' && post.init.credentials === 'same-origin' &&
             JSON.stringify(admEnv.navLog) === JSON.stringify([['reload']]));
+
+        // Transient 429 on /hub/logout retries once and reloads on 200; persistent 500 does not reload
+        let retryCount = 0;
+        const retryEnv = makeEnv({
+            pageKind: 'admin',
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } },
+            extraWin: {
+                fetch: (url) => {
+                    if (url === '/hub/me') {
+                        return Promise.resolve({ ok: true, json: () => Promise.resolve({ login: true, you: { name: 'basil', role: 'admin', mod: true } }) });
+                    }
+                    if (url === '/hub/logout') {
+                        retryCount++;
+                        return Promise.resolve(retryCount === 1
+                            ? { ok: false, status: 429 }
+                            : { ok: true, status: 200 });
+                    }
+                    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+                }
+            }
+        });
+        await flush();
+        retryEnv.doc.getElementById('btnDiscordLogout').click();
+        await flush();
+        check('/admin Sign Out retries once on transient 429 and reloads after 200',
+            retryCount === 2 && JSON.stringify(retryEnv.navLog) === JSON.stringify([['reload']]));
+
+        let failCount = 0;
+        const failEnv = makeEnv({
+            pageKind: 'admin',
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } },
+            extraWin: {
+                fetch: (url) => {
+                    if (url === '/hub/me') {
+                        return Promise.resolve({ ok: true, json: () => Promise.resolve({ login: true, you: { name: 'basil', role: 'admin', mod: true } }) });
+                    }
+                    if (url === '/hub/logout') {
+                        failCount++;
+                        return Promise.resolve({ ok: false, status: 503 });
+                    }
+                    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+                }
+            }
+        });
+        await flush();
+        failEnv.doc.getElementById('btnDiscordLogout').click();
+        await flush();
+        check('/admin Sign Out retries once on 503 and does not pretend logout succeeded',
+            failCount === 2 && failEnv.navLog.length === 0);
 
         // 4b. Electron embedded /admin (?embed=1) hides outer topnav without polling and persists across OAuth redirects
         const sharedSession = {};

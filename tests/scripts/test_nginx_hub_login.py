@@ -108,14 +108,15 @@ class TheText(unittest.TestCase):
         self.assertIn('add_header Cache-Control "no-store" always;', PAGE_OFF)
 
     def test_the_allowances(self):
-        for zone, rate in (("ants_hub_login", 10), ("ants_hub_callback", 10), ("ants_hub_session", 20)):
+        for zone, rate in (("ants_hub_login", 10), ("ants_hub_callback", 10), ("ants_hub_session", 20), ("ants_hub_logout", 60)):
             m = re.search(r"limit_req_zone \$binary_remote_addr zone=%s:(\d+)m rate=(\d+)r/m;" % zone, HEAD)
             self.assertIsNotNone(m, zone)
             self.assertEqual(int(m.group(2)), rate, zone)
         self.assertIn("limit_req zone=ants_hub_login burst=5 nodelay;", LOGIN)
         self.assertIn("limit_req zone=ants_hub_callback burst=5 nodelay;", CALLBACK)
-        for block in (ME, LOGOUT, FORGET):
+        for block in (ME, FORGET):
             self.assertIn("limit_req zone=ants_hub_session burst=10 nodelay;", block)
+        self.assertIn("limit_req zone=ants_hub_logout burst=20 nodelay;", LOGOUT)
         for block in (LOGIN, CALLBACK, ME, LOGOUT, FORGET):
             self.assertIn("limit_req_status 429;", block)
 

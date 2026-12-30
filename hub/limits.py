@@ -60,8 +60,10 @@ class Limits:
     who_diff_max: int = 50              # a change of more rows than this is sent as the whole list: a frame is never bigger than the list's own
     login_burst: int = 10               # /hub/login and /hub/callback: for each client address a burst of 10, then one every 6 seconds (10 a minute; nginx has the same numbers in front)
     login_refill_seconds: float = 6.0
-    session_burst: int = 20             # /hub/me, /hub/logout, /hub/forget and desktop me/logout: a burst of 20, then one every 3 seconds
+    session_burst: int = 20             # /hub/me, /hub/forget and desktop me: a burst of 20, then one every 3 seconds
     session_refill_seconds: float = 3.0
+    logout_burst: int = 60              # /hub/logout and /hub/desktop/logout: dedicated generous bucket so /hub/me polling never blocks Sign Out
+    logout_refill_seconds: float = 1.0
     desktop_start_burst: int = 10       # POST /hub/desktop/start: 10 a minute for each client address (nginx has burst 5 in front)
     desktop_start_refill_seconds: float = 6.0
     desktop_poll_burst: int = 15        # POST /hub/desktop/poll: 60 a minute for each client address (nginx has 60r/m burst 10 in front)
