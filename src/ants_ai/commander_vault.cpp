@@ -400,6 +400,7 @@ bool CommanderBot::State::advance(Breakout& job, const BotView& v, Orders& out) 
             }
             auto settings = crew.params();
             settings.rows_after = 1;
+            if (params.island_survival) settings.rows_swimmers = 8;
             crew.set_params(settings);
             return cancel();
         }
@@ -567,11 +568,75 @@ bool CommanderBot::State::haul(const BotView& v, Orders& out) {
         return a.holding && a.type != Type::Swimmer && a.idle() && a.tile.chebyshev_dist(queue_of(v)) <= 5;
     }) && deposit(v, out)) return true;
 
+    // Rescue any Swimmer stranded idle with food away from the doorway (deposit() only guides within 8 tiles).
+    if (island_token_map && sealed && !connected && v.hill_enterable()) {
+        for (const auto& a : v.mine()) {
+            if (a.type != Type::Swimmer || !a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
+            if (a.tile.chebyshev_dist(queue_of(v)) <= 8) continue;
+            Orders bank;
+            bank.move({a.id}, hill.entrance, Priority::Urgent);
+            if (issue(v, out, bank.intents().front())) return true;
+        }
+    }
     // The ferry discounts small piles. Send unassigned swimmers after
     // high-value bites first, breaking close calls by the round trip.
     for (const auto& a : v.mine()) {
         if (!a.idle() || a.holding || a.type != Type::Swimmer || v.has_pending_path(a.id) ||
             (ledger.owner(a.id) != kNoTask && ledger.owner(a.id) != harvest.id())) continue;
+        if (island_token_map && sealed && !connected) {
+            // Phase 26.2: click a live food cell (never an eaten anchor), strip high-value/contested piles first,
+            // and avoid over-committing Swimmers onto nearly-empty piles or late trips that cannot bank in time.
+            Tile best_click{-1, -1};
+            int64_t best_score = 0;
+            const auto& grid = v.grid();
+            for (const auto& p : v.piles()) {
+                if (!p.remaining) continue;
+                Tile click{-1, -1};
+                int32_t best_cell_d = 1 << 20;
+                if (const auto* info = v.map()->pile(p.index)) {
+                    for (const Tile cell : info->cells) {
+                        const int32_t obj = grid.in_bounds(cell) ? grid.food_object_at_cell(cell) : -1;
+                        if (obj < 0 || (static_cast<uint32_t>(obj) != p.index && static_cast<uint32_t>(obj) != info->bite_index)) continue;
+                        if (v.powerup_at(cell) || grid.has_bomb_at(cell) || grid.has_fire_at(cell)) continue;
+                        const int32_t cd = cell.chebyshev_dist(hill.entrance) + cell.chebyshev_dist(a.tile);
+                        if (cd < best_cell_d) {
+                            best_cell_d = cd;
+                            click = cell;
+                        }
+                    }
+                } else if (grid.in_bounds(p.anchor) && grid.food_object_at_cell(p.anchor) >= 0 &&
+                           !v.powerup_at(p.anchor) && !grid.has_bomb_at(p.anchor) && !grid.has_fire_at(p.anchor)) {
+                    click = p.anchor;
+                }
+                if (click.x < 0) continue;
+                const int32_t d_home = click.chebyshev_dist(hill.entrance);
+                const int32_t d_ant = click.chebyshev_dist(a.tile);
+                // Swimmer round trip estimate (~10 ticks per tile + 80 tick bite/entry overhead).
+                const uint64_t est_ticks = static_cast<uint64_t>((d_ant + d_home) * 10 + 80);
+                if (est_ticks >= v.ticks_left()) continue;
+                // Count empty friendly Swimmers already closer to this pile so we never pile 5 ants onto 2 bites.
+                int32_t closer = 0;
+                for (const auto& other : v.mine()) {
+                    if (other.id != a.id && other.type == Type::Swimmer && !other.holding &&
+                        other.tile.chebyshev_dist(click) < d_ant) {
+                        ++closer;
+                    }
+                }
+                if (closer >= static_cast<int32_t>(p.remaining)) continue;
+                // True points-per-Swimmer-trip ranking: ~10 ticks/tile + ~150 ticks bite/entry overhead (live cell).
+                int64_t score = static_cast<int64_t>(p.value) * 10000 / static_cast<int64_t>(15 + d_home + d_ant);
+                if (closer >= 3) score = score * 75 / 100;
+                if (score > best_score) {
+                    best_score = score;
+                    best_click = click;
+                }
+            }
+            if (best_click.x < 0) continue;
+            Orders order;
+            order.move({a.id}, best_click);
+            if (issue(v, out, order.intents().front())) return true;
+            continue;
+        }
         const PileView* food = nullptr;
         int best = 0;
         for (const auto& p : v.piles()) {

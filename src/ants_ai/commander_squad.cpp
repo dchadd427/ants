@@ -79,7 +79,8 @@ void CommanderBot::State::update_defense(const BotView& v) {
             }
             const bool edge = opponents && (on_hazard_edge(v.grid(), a.tile, a.type) ||
                 (params.shore_safety && self_drown_exposed(v, a, a.tile, 2)));
-            const bool winning_1v1 = params.peel_defense && a.hp >= 5 && enemy_count == 1 && nearest_enemy_d <= 1 &&
+            const int32_t winning_hp = v.ally() < sim::MAX_PLAYERS ? 6 : 5;
+            const bool winning_1v1 = params.peel_defense && a.hp >= winning_hp && enemy_count == 1 && nearest_enemy_d <= 1 &&
                 power(a) > enemy_strength(v, a.tile, 5) && !(params.shore_safety && self_drown_exposed(v, a, a.tile, 2));
             if (winning_1v1) {
                 m.recovering = false;

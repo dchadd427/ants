@@ -72,15 +72,16 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
             const size_t swimmers = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
                 return a.type == Type::Swimmer && a.hp > 0;
             }));
-            // Keep early flower staging uncapped until our core Swimmer fleet is built, then cap surplus staging at 400 ticks.
+            // Keep early flower staging uncapped until our Swimmer fleet is built, then cap surplus staging at 400 ticks.
             {
                 auto sp = recruits.params();
-                sp.max_stage_ticks = swimmers >= 4u ? 400u : 0u;
+                sp.max_stage_ticks = swimmers >= 6u ? 400u : 0u;
                 recruits.set_params(sp);
             }
             const bool has_walkers = swimmers < v.mine().size();
-            tactics.wants[static_cast<size_t>(Type::Swimmer)] = has_walkers ? 4u : 0u;
-            const bool swimmers_staffed = swimmers >= 2u;
+            const uint8_t target_swimmers = static_cast<uint8_t>(std::min<size_t>(8u, v.mine().size()));
+            tactics.wants[static_cast<size_t>(Type::Swimmer)] = has_walkers ? target_swimmers : 0u;
+            const bool swimmers_staffed = swimmers >= std::min<size_t>(4u, v.mine().size());
             // Gate endraid on connected maps until Swimmers are staffed, while preserving Phase 25's proven task order.
             tactics.endraid = swimmers_staffed && v.tick() >= tactics.plan.endraid_from;
             tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2u : 0u;
@@ -101,11 +102,39 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
                dispatch_task(recruits, v, out) || dispatch_task(traps, v, out);
     }
     tactics.surplus = harvest.unplaced();
-    tactics.plan.bridge_loaded = staffed && ferrying && std::any_of(v.mine().begin(), v.mine().end(),
-        [](const AntView& a) { return a.holding && a.type != Type::Swimmer && a.idle(); });
-    raiders.set_launching(true);
-    tactics.endraid = raid.x >= 0 && (scarce || (staffed && ferrying));
-    tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
+    if (params.island_survival) {
+        const size_t swimmers = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+            return a.type == Type::Swimmer && a.hp > 0;
+        }));
+        // Keep base wants[Swimmer]=3 so Expedition 1 flies 3+2=5 ants and finishes cleanly, then rows_swimmers=8
+        // and island_swarm_swimmers=8 convert the remaining colony via open corner rows and flower strips.
+        tactics.wants[static_cast<size_t>(Type::Swimmer)] = 3u;
+        {
+            auto sp = recruits.params();
+            sp.max_stage_ticks = 0u;
+            recruits.set_params(sp);
+        }
+        tactics.plan.fire_hats = false;
+        tactics.plan.bridge_loaded = false;
+        raiders.set_launching(true);
+        uint64_t food_points = 0;
+        for (const PileView& p : v.piles()) {
+            food_points += p.lunchbox ? 0u : static_cast<uint64_t>(p.remaining) * p.value;
+        }
+        tactics.late = scarce || food_points <= tactics.plan.endraid_food;
+        const bool fleet_ready = swimmers >= std::min<size_t>(6u, v.mine().size()) ||
+                                 (swimmers >= 4u && (v.tick() >= 5400u || tactics.late));
+        tactics.endraid = raid.x >= 0 && v.ticks_left() > 2400u && fleet_ready &&
+                          (tactics.late || v.tick() >= tactics.plan.endraid_from);
+        tactics.wants[static_cast<size_t>(Type::Thief)] =
+            tactics.endraid ? static_cast<uint8_t>(tactics.plan.endraid_thieves) : 0u;
+    } else {
+        tactics.plan.bridge_loaded = staffed && ferrying && std::any_of(v.mine().begin(), v.mine().end(),
+            [](const AntView& a) { return a.holding && a.type != Type::Swimmer && a.idle(); });
+        raiders.set_launching(true);
+        tactics.endraid = raid.x >= 0 && (scarce || (staffed && ferrying));
+        tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
+    }
     if (staffed && defend_until > v.tick() && raid.x >= 0) {
         const auto site = choke(v);
         for (const auto& a : v.mine()) {
@@ -116,10 +145,12 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
         }
     }
     // Fly the initial crew to the token row. Spare ants can then
-    // recruit at flower drops while Swimmers maintain links and ferry.
+    // recruit at flower drops while Swimmers maintain links, grab endraid Thief hats, bank, and ferry.
     return dispatch_task(crew, v, out) || dispatch_task(strip, v, out) || dispatch_task(miners, v, out) ||
            dispatch_task(recruits, v, out) || dispatch_task(link, v, out) || dispatch_task(raiders, v, out) ||
-           dispatch_task(ferry, v, out) || dispatch_task(traps, v, out);
+           (params.island_survival && tactics.endraid && dispatch_task(tokens, v, out)) ||
+           (params.island_survival && deposit(v, out)) ||
+           (params.island_survival && haul(v, out)) || dispatch_task(ferry, v, out) || dispatch_task(traps, v, out);
 }
 
 bool CommanderBot::State::deposit(const BotView& v, Orders& out) {

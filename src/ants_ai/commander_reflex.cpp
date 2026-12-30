@@ -72,7 +72,9 @@ bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
             if (carrying) {
                 const bool bank_now = home.present && !fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4;
                 const bool multi_rush = rushing(v) && rushers.size() >= 2u;
-                const bool emergency = multi_rush || fire_caged || dribble_break || a.hp <= m.retreat_hp;
+                const bool is_team = v.ally() < sim::MAX_PLAYERS;
+                const bool emergency = is_team ? (fire_caged || dribble_break)
+                                               : (multi_rush || fire_caged || dribble_break || a.hp <= m.retreat_hp);
                 if (bank_now || !emergency) continue;
             }
         }
@@ -107,7 +109,9 @@ bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
                  near_enemy_hill_danger(v, a, &e));
             Orders reply;
             bool retreating = false;
-            const bool deep_retreat = a.type != Type::Combat || a.hp <= 6;
+            const bool deep_retreat = (v.ally() < sim::MAX_PLAYERS)
+                ? (a.hp <= 4)
+                : (a.type != Type::Combat || a.hp <= 6);
             if (!hill_bad && (counter_dribble || (odds >= 0 && !shore_bad)) && !on_mound(v.grid(), e.tile) && !v.powerup_at(e.tile)) {
                 reply.attack({a.id}, e.tile, Priority::Urgent);
             } else {
@@ -201,13 +205,14 @@ bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
             if (v.ally() >= sim::MAX_PLAYERS && p.kind != Type::Swimmer && !v.piles().empty() &&
                 (escort_opening || long_haul || minefield || ledger.owner(a.id) == harvest.id())) continue;
             const bool swim = p.kind == Type::Swimmer && water && (sealed || connected || crossing.active());
+            if (island_token_map && sealed && !swim) continue;
             if (a.type != Type::Worker && !(swim && a.type == Type::Bomber && !minefield)) continue;
             if (!swim && !(p.kind == Type::Combat && demand.fighters) &&
                 !(p.kind == Type::Fire && demand.fire) && !(p.kind == Type::Bomber && demand.bombers) &&
                 !(p.kind == Type::Thief && demand.thieves && raid.x >= 0)) continue;
             const auto count = std::count_if(v.mine().begin(), v.mine().end(),
                 [&](const AntView& other) { return other.type == p.kind; });
-            if (count >= (swim ? 4 : 1)) continue;
+            if (count >= (swim ? (params.island_survival ? 8 : 4) : 1)) continue;
             Orders order;
             order.pick_up(a.id, p.tile);
             if (!issue(v, out, order.intents().front())) continue;

@@ -183,7 +183,7 @@ struct CommanderBot::State {
     std::vector<uint8_t> terrain;
     std::vector<Tile> hazards;
     GateInfo gates;
-    bool sealed{}, minefield{}, long_haul{};
+    bool sealed{}, minefield{}, long_haul{}, island_token_map{};
     std::map<uint32_t, Flight> flights;
     Tile heal_food(const BotView& v, const AntView& a) const;
     bool heal_route(const BotView& v, const AntView& a, Tile& destination) const;

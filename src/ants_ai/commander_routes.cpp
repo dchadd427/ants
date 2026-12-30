@@ -250,6 +250,16 @@ CommanderBot::State::Tile CommanderBot::State::heal_food(const BotView& v, const
 bool CommanderBot::State::heal_route(const BotView& v, const AntView& a, Tile& destination) const {
     const auto& home = v.map()->hill(v.seat());
     if (std::find(home.starts.begin(), home.starts.end(), a.tile) != home.starts.end()) return true;
+    const bool doorstep_heal_ok = (v.ally() < sim::MAX_PLAYERS) || (a.hp <= 3 && a.idle());
+    if ((params.smart_clicks || params.peel_defense) && destination == home.entrance &&
+        doorstep_heal_ok && a.tile.chebyshev_dist(home.entrance) <= 4 &&
+        std::none_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& b) {
+            return b.owner != v.seat() &&
+                   (b.tile.chebyshev_dist(a.tile) <= 4 || b.tile.chebyshev_dist(home.entrance) <= 4);
+        })) {
+        // Never block a bomb-free doorstep heal behind an occupied queue-row tile (prevents GateTask::door_yield deadlock).
+        return true;
+    }
     const Routes routes(v);
     if (!v.grid().in_bounds(a.tile)) return false;
     const auto back = routes.search(home.starts, true);

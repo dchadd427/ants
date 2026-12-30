@@ -639,6 +639,8 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
     const auto& map = *v.map();
     const auto& home = map.hill(v.seat());
     const int32_t dist_own = home.present ? a.tile.chebyshev_dist(home.entrance) : 1000;
+    const bool is_team = v.ally() < sim::MAX_PLAYERS;
+    const int32_t hill_r = is_team ? 5 : 7;
     bool near_hill = false;
     for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
         if (t == v.seat() || t == v.ally() || !v.rows()[t].present || v.rows()[t].dropped) continue;
@@ -646,7 +648,7 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
         if (!eh.present) continue;
         const Tile center{eh.origin.x + 1, eh.origin.y + 1};
         const int32_t da = std::min(a.tile.chebyshev_dist(eh.entrance), a.tile.chebyshev_dist(center));
-        if (da <= 7 && da < dist_own) {
+        if (da <= hill_r && da < dist_own) {
             near_hill = true;
             break;
         }
@@ -666,7 +668,7 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
     }
     if (foe && a.tile.chebyshev_dist(foe->tile) <= 1 && foe->hp <= blow_damage(a.type) && ours >= foes) return false;
     // Only abort a dive into an enemy hill when clearly outnumbered by defenders or critically hurt.
-    const int32_t margin = (a.type == Type::Combat && a.hp >= 6) ? 20 : 15;
+    const int32_t margin = is_team ? 30 : ((a.type == Type::Combat && a.hp >= 6) ? 20 : 15);
     return foes >= ours + margin || (a.hp <= 3 && foes > 0);
 }
 
@@ -737,12 +739,13 @@ bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
                     (foe->state == sim::UnitState::EnteringBase || on_mound(v.grid(), foe->tile) || on_hat_camp);
                 const bool hill_danger = (v.tick() >= m.memory.chase_started + 20 || a.hp <= 3) &&
                     near_enemy_hill_danger(v, a, foe);
-                const bool kited_far = !foe->holding && foe->hp > 4 && dist_foe > 2 && !rushing(v) &&
+                const bool ally_brawl = v.ally() < sim::MAX_PLAYERS && ally_strength(v, foe->tile, 4) > 0;
+                const bool kited_far = !ally_brawl && !foe->holding && foe->hp > 4 && dist_foe > 2 && !rushing(v) &&
                     !(home.present && foe->tile.chebyshev_dist(home.entrance) <= 12) &&
                     v.tick() >= m.memory.chase_started + 60 && m.memory.chase_anchor.x >= 0 &&
                     a.tile.chebyshev_dist(m.memory.chase_anchor) > leash &&
                     foe->tile.chebyshev_dist(m.memory.chase_anchor) > leash;
-                const bool stale = !lethal_now && dist_foe > 2 && dist_foe <= 8 && m.memory.chase_last_hit > 0 &&
+                const bool stale = !ally_brawl && !lethal_now && dist_foe > 2 && dist_foe <= 8 && m.memory.chase_last_hit > 0 &&
                     v.tick() >= m.memory.chase_last_hit + 160;
                 if (bad_target || hill_danger || kited_far || stale) {
                     bool issued_ok = false;
@@ -926,8 +929,11 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         (void)st;
     }
 
-    // Trigger Worker/carrier militia ONLY on a genuine mass rush, active home attack, or dribble at home.
-    const bool active_invasion = mass_threats.size() >= 3u || (damaged_near_home && close_threats.size() >= 2u) || any_dribbled;
+    // Trigger Worker/carrier militia ONLY on a genuine mass rush (in 2v2: >=4 invaders at doorstep <=6 tiles
+    // so normal 2v2 midfield traffic never pulls harvesters off food; in 1v1: >=3 mass, active home attack, or dribble).
+    const bool active_invasion = is_team
+        ? (mass_threats.size() >= 4u)
+        : (mass_threats.size() >= 3u || (damaged_near_home && close_threats.size() >= 2u) || any_dribbled);
     if (!active_invasion) return false;
     if (gate_sealed && !damaged_near_home && mass_threats.size() < 3u) return false;
 
@@ -1036,6 +1042,7 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
     }
 
     // Outnumbered: pull only immediately threatened defenders (<=3 tiles) toward home instead of locking all harvesters.
+    if (is_team && mass_threats.size() < 3u) return false;
     if (v.tick() < rush_peel_after) return false;
     const Tile rally_tile = !fire_caged && queue_of(v).x >= 0 ? queue_of(v) : home.entrance;
     std::vector<uint32_t> rally_pack;

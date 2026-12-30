@@ -383,9 +383,16 @@ void CommanderBot::State::command(const BotView& v) {
             return g.free() && std::any_of(v.piles().begin(), v.piles().end(),
                 [&](const PileView& p) { return p.index == g.index; });
         });
-        if (reachable) static_map_open = true;
+        if (opening) {
+            const bool has_token_row = std::any_of(islands.token_groups().begin(), islands.token_groups().end(),
+                [](const TokenGroup& g) { return g.members.size() >= 3u; });
+            island_token_map = params.island_survival && !reachable && !v.piles().empty() && gates.home() >= 0 &&
+                               gates.bomb_cell_count() == 0 && has_token_row;
+        }
+        const bool keep_island_sealed = island_token_map && !connected;
+        if (reachable && !keep_island_sealed) static_map_open = true;
         const bool was_sealed = sealed;
-        const bool raw_sealed = !reachable && !v.piles().empty() && gates.home() >= 0;
+        const bool raw_sealed = (!reachable || keep_island_sealed) && !v.piles().empty() && gates.home() >= 0;
         const bool dynamic_fire_cage = params.cage_breach && !minefield && !v.fire_walls().empty() &&
             (fire_caged || (raw_sealed && (static_map_open || has_tight_home_fire_cage(v))));
         sealed = raw_sealed && !dynamic_fire_cage;
@@ -406,7 +413,7 @@ void CommanderBot::State::command(const BotView& v) {
         if (opening && sealed) escort_opening = false;
         if (opening) minefield = sealed && gates.bomb_cell_count() > 0;
         tactics.gate_map = sealed && minefield;
-        if (opening && sealed && !minefield) {
+        if (opening && sealed && !minefield && !island_token_map) {
             plan_breakout(v);
             if (!breakouts.empty()) plan_breakout(v);
         }

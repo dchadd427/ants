@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "ai_test.hpp"
+#include "ants_ai/arena.hpp"
 #include "b41_helpers.hpp"
+#include "bench_aggressor.hpp"
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/island_swarm.hpp"
 #include "ants_ai/tactics.hpp"
@@ -469,6 +471,150 @@ void run_commander_p26_tests() {
             Rig rig(sim, 0, Level::Hard, p26_commander({{"colony_hygiene", 1}, {"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
             rig.run(40);
             ASSERT_TRUE(rig.as<CommanderBot>().stats().fire_retreats > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.13 Exploit bench bots (cager, rusher6, shover, bombscreen) register and run cleanly in Arena") {
+        for (const char* kind : {"cager", "rusher6", "shover", "bombscreen"}) {
+            ASSERT_TRUE(bench::bench_kind_of(kind) == kind);
+            ASSERT_TRUE(bench::make_bench_bot(kind, Level::Hard) != nullptr);
+            BotSpec plain;
+            plain.seat = 1;
+            plain.kind = kind;
+            plain.level = Level::Hard;
+            ASSERT_TRUE(make_bot(plain) == nullptr);
+
+            ArenaSpec spec;
+            spec.level = &level_of("TREASURE");
+            spec.seed = 1;
+            spec.max_ticks = 900;
+            BotSpec cmd;
+            cmd.seat = 0;
+            cmd.kind = "commander";
+            cmd.level = Level::Hard;
+            spec.bots = {cmd, plain};
+            spec.extra_kinds = {"commander", kind};
+            spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                if (b.kind == "commander") return std::make_unique<CommanderBot>(b.level);
+                auto bench_bot = bench::make_bench_bot(b.kind, b.level);
+                return bench_bot != nullptr ? std::move(bench_bot) : make_bot(b);
+            };
+            const ArenaResult r1 = play_match(spec);
+            const ArenaResult r2 = play_match(spec);
+            ASSERT_TRUE(r1.error.empty());
+            ASSERT_TRUE(r1.hash == r2.hash);
+            ASSERT_TRUE(r1.seats.size() == 2);
+            ASSERT_TRUE(r1.seats[1].orders > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.14 Doorstep heal_route bypass breaks 2v2 GateTask door_yield deadlock with distant bombs") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        sim.form_alliance(1, 3);
+        const MapInfo map(sim);
+        const auto& home = map.hill(0);
+        add_pile(sim, 18, 12, 100, 20);
+        // Place a distant enemy bomb so !v.bombs().empty() invokes heal_route(), while zero bombs threaten our doorstep.
+        sim.grid_mut().place_bomb(45u, 30u, 1u);
+        // Fill home.starts with friendly carriers to recreate the exact doorstep congestion that deadlocked heal_route().
+        for (size_t i = 0; i < home.starts.size() && i < 4; ++i) {
+            const uint32_t c = sim.spawn_unit(0, sim::AntType::Worker, home.starts[i]);
+            sim.set_unit_holding_for_scenario(c, 10);
+        }
+        const TileCoord hurt_pos{home.entrance.x, home.entrance.y - 2};
+        const uint32_t hurt = sim.spawn_unit(0, sim::AntType::Worker, hurt_pos);
+        sim.get_unit(hurt).hp = 2;
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+        Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+        rig.run(240);
+        bool sent_home = false;
+        for (const auto& p : rig.proposed) {
+            if (p.second.type == CommandType::GroupMove && has_ant(p.second, hurt) &&
+                TileCoord{p.second.tile_x, p.second.tile_y} == home.entrance) {
+                sent_home = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(sent_home);
+        ASSERT_TRUE(sim.get_player_score(0) > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.15 ISLANDS Phase 26.2: bridge-aware Thief cargo guard and bounded stranded heal") {
+        // Part A: step_cargo_guard intercepts a raiding enemy Thief standing on a completed bridge over water.
+        {
+            sim::SimulationEngine sim;
+            start_match(sim, "ISLANDS", 1, 0x03);
+            const MapInfo map(sim);
+            const auto& home = map.hill(0);
+            sim.set_player_score(0, 300);
+            // Find a water tile within 5 tiles of home.raid and complete a bridge on it.
+            TileCoord bridge_tile{-1, -1};
+            for (int32_t dy = -5; dy <= 5 && bridge_tile.x < 0; ++dy) {
+                for (int32_t dx = -5; dx <= 5 && bridge_tile.x < 0; ++dx) {
+                    const TileCoord t{home.raid.x + dx, home.raid.y + dy};
+                    if (sim.grid().in_bounds(t) &&
+                        sim.grid().terrain_class_at(t) == sim::movement::kTerrainWater &&
+                        t.chebyshev_dist(home.raid) <= 5) {
+                        bridge_tile = t;
+                    }
+                }
+            }
+            ASSERT_TRUE(bridge_tile.x >= 0);
+            sim.set_bridge_at(bridge_tile, 4, 2000u);
+            // Replace seat 0's ants with 2 Swimmers near the bridge and spawn an enemy Thief on the bridge.
+            std::vector<uint32_t> old_ants;
+            for (const auto& a : sim.get_world_state().ants) {
+                if (a.player_id == 0) old_ants.push_back(a.id);
+            }
+            for (const uint32_t id : old_ants) sim.get_unit(id).hp = 0;
+            sim.spawn_unit(0, sim::AntType::Swimmer, {home.entrance.x, home.entrance.y - 1});
+            sim.spawn_unit(0, sim::AntType::Swimmer, {home.entrance.x + 1, home.entrance.y - 1});
+            sim.spawn_unit(1, sim::AntType::Thief, bridge_tile);
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"island_survival", 1}}), 1, 1);
+            rig.run(120);
+            bool attacked_bridge_thief = false;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupAttack &&
+                    TileCoord{p.second.tile_x, p.second.tile_y} == bridge_tile) {
+                    attacked_bridge_thief = true;
+                    break;
+                }
+            }
+            ASSERT_TRUE(attacked_bridge_thief);
+        }
+        // Part B: On ISLANDS, a wounded non-Swimmer stranded on a remote island does NOT spam step_heal clicks.
+        {
+            sim::SimulationEngine sim;
+            start_match(sim, "ISLANDS", 1, 0x03);
+            const MapInfo map(sim);
+            const auto& home = map.hill(0);
+            const int32_t hill_comp = map.hill_component(0);
+            TileCoord far_land{-1, -1};
+            for (int32_t y = 2; y < map.height() - 2 && far_land.x < 0; ++y) {
+                for (int32_t x = 2; x < map.width() - 2 && far_land.x < 0; ++x) {
+                    const TileCoord t{x, y};
+                    const int32_t c = map.ant_component(0, t);
+                    if (c >= 0 && c != hill_comp && !sim.grid().is_solid_object(t) &&
+                        sim.grid().get_cell(t).is_empty_overlay()) {
+                        far_land = t;
+                    }
+                }
+            }
+            ASSERT_TRUE(far_land.x >= 0);
+            const uint32_t stranded = sim.spawn_unit(0, sim::AntType::Worker, far_land);
+            sim.get_unit(stranded).hp = 2;
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"island_survival", 1}}), 1, 1);
+            rig.run(200);
+            int heal_clicks = 0;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupMove && has_ant(p.second, stranded) &&
+                    TileCoord{p.second.tile_x, p.second.tile_y} == home.entrance) {
+                    ++heal_clicks;
+                }
+            }
+            ASSERT_TRUE(heal_clicks == 0);
         }
     } TEST_END();
 }
