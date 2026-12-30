@@ -5146,13 +5146,23 @@
   let openSlayerBoard;
 
   function createSlayerBoard(dialog, body) {
+    const MATCH_PAGE_SIZE = 6;
+    const MATCH_BATCH_SIZE = 24;
     const actions = $('slayerActions');
     const refresh = $('btnRefreshSlayers');
     const filters = dialog?.querySelectorAll?.('[data-slayer-format], [data-slayer-map]') || [];
+    const history = el('section', 'slayer-history');
+    const recentIds = new Set();
     let format = 'all';
     let map = 'all';
     let data;
     let recent;
+    let recentOffset;
+    let recentServerCount;
+    let recentHasMore;
+    let matchPage;
+    let loadingMore;
+    let loadMoreError;
     let request = 0;
 
     const signedIn = () => Boolean((typeof state !== 'undefined' && state?.wsAuthenticated) ||
@@ -5160,8 +5170,14 @@
     const matches = item => (format === 'all' || item.format === format) && (map === 'all' || item.map === map);
 
     function select(nextFormat, nextMap) {
+      if (loadingMore) {
+        ++request;
+        loadingMore = false;
+      }
       format = nextFormat;
       map = nextMap;
+      matchPage = 0;
+      loadMoreError = false;
       for (const button of filters) {
         const { slayerFormat, slayerMap } = button.dataset;
         button?.setAttribute?.('aria-pressed', String(slayerFormat ? slayerFormat === format : slayerMap === map));
@@ -5252,53 +5268,150 @@
         ranks.appendChild(empty);
       }
       body.appendChild(ranks);
+      body.appendChild(history);
+      renderRecent();
+    }
 
-      const history = el('section', 'slayer-history');
-      history.appendChild(slayerHeading('Recent Rated Matches'));
+    function renderRecent() {
+      const scrollTop = body.scrollTop;
+      const filtered = recent?.filter(matches) || [];
+      const list = filtered.length ? filtered : recent || [];
+      const overall = format === 'all' && map === 'all';
+      const total = !recentHasMore ? list.length : overall ? recentServerCount : null;
+      const heading = slayerHeading('Recent Rated Matches');
+      if (total) heading.appendChild(el('span', 'slayer-chip', total + (total === 1 ? ' match' : ' matches')));
+      const viewAll = slayerButton('View all in Match History', 'view-all-history', () => {
+        dialog.close?.();
+        if (typeof historyCtrl !== 'undefined') historyCtrl?.setWhoFilter?.('challenge');
+        if (typeof setActiveView === 'function') setActiveView('history');
+      }, 'btn-gold-outline slayer-all-history');
+      viewAll.disabled = typeof setActiveView !== 'function';
+      heading.appendChild(viewAll);
+      history.replaceChildren(heading);
       if (!recent) {
         history.appendChild(slayerNotice('Recent matches unavailable', 'Refresh to check for replays.',
           slayerButton('Retry', 'retry', load, 'btn-gold-outline')));
-      } else if (!recent.length) {
+      } else if (!recent.length && !recentHasMore) {
         history.appendChild(slayerNotice('No recent matches', 'Play the first rated match and watch it here.',
-          playing ? compete() : slayerButton('Sign in', 'signin', signIn)));
+          signedIn() ? slayerButton('Challenge the Bot', 'challenge', challenge) : slayerButton('Sign in', 'signin', signIn)));
       } else {
-        const filtered = recent.filter(matches);
-        if (!filtered.length) {
+        if (recent.length && !filtered.length) {
           history.appendChild(el('p', 'slayer-fallback', 'No recent matches in this bracket. Showing all formats and maps.'));
         }
-        for (const item of (filtered.length ? filtered : recent).slice(0, 6)) {
-          history.appendChild(slayerMatch(dialog, item));
-        }
+        const start = matchPage * MATCH_PAGE_SIZE;
+        const pageItems = list.slice(start, start + MATCH_PAGE_SIZE);
+        for (const item of pageItems) history.appendChild(slayerMatch(dialog, item));
+        const end = start + pageItems.length;
+        history.appendChild(matchPager(start, end, total, end < list.length));
       }
-      body.appendChild(history);
+      body.scrollTop = scrollTop;
     }
 
-    async function fetchRecent() {
+    function pageStatus(start, end, total) {
+      if (loadingMore) return 'Loading older matches\u2026';
+      if (loadMoreError) return 'Could not load older matches. Select Next to retry.';
+      if (!end) return 'No rated matches in this batch.';
+      const range = 'Showing ' + (start + 1) + '\u2013' + end;
+      const page = ' \u00b7 Page ' + (matchPage + 1);
+      if (total === null) return range + page;
+      return range + ' of ' + total + page + ' of ' + Math.ceil(total / MATCH_PAGE_SIZE);
+    }
+
+    function matchPager(start, end, total, hasNextLocal) {
+      const pager = el('footer', 'slayer-pager');
+      const controls = el('div', 'slayer-pager-controls');
+      const prev = slayerButton('Prev', 'prev-page', () => {
+        matchPage--;
+        loadMoreError = false;
+        renderRecent();
+      }, 'btn-gold-outline');
+      const next = slayerButton('Next', 'next-page', nextPage, 'btn-gold-outline');
+      prev.disabled = matchPage === 0 || loadingMore;
+      next.disabled = loadingMore || (!hasNextLocal && !recentHasMore);
+      controls.append(prev, next);
+      pager.append(el('span', 'slayer-pager-info', pageStatus(start, end, total)), controls);
+      return pager;
+    }
+
+    async function fetchRecentPage(offset) {
       try {
-        const res = await platform.fetchMatchHistory({ who: 'challenge', result: 'decided', limit: 12 });
-        if (res?.ok && Array.isArray(res.items)) {
-          return res.items.filter(item => item?.bot_challenge && item.bot_tier === 'Hard' && typeof item.human_won === 'boolean');
-        }
+        const res = await platform.fetchMatchHistory({ who: 'challenge', result: 'decided', limit: MATCH_BATCH_SIZE, offset });
+        if (res?.ok && Array.isArray(res.items)) return res;
       } catch (_) {
         // Older hubs can serve standings without match history.
       }
       return null;
     }
 
+    function appendRecentPage(res) {
+      // Offsets count raw server rows, including duplicates and ineligible records.
+      recentOffset += res.items.length;
+      recentServerCount = Number.isFinite(res.count) ? res.count : null;
+      let duplicateBatch = true;
+      for (const item of res.items) {
+        const key = item?.id || item?.file;
+        if (key && recentIds.has(key)) continue;
+        duplicateBatch = false;
+        if (key) recentIds.add(key);
+        if (item?.bot_challenge && item.bot_tier === 'Hard' && typeof item.human_won === 'boolean') recent.push(item);
+      }
+      recentHasMore = !duplicateBatch && recentServerCount !== null && recentOffset < recentServerCount;
+    }
+
+    async function nextPage() {
+      if (loadingMore) return;
+      const ticket = request;
+      const targetPage = matchPage + 1;
+      const needed = (targetPage + 1) * MATCH_PAGE_SIZE;
+      loadMoreError = false;
+      let filtered = recent.filter(matches);
+      // A sparse bracket may need several batches. Bound the work per click.
+      for (let attempt = 0; attempt < 3 && filtered.length < needed && recentHasMore; attempt++) {
+        if (!loadingMore) {
+          loadingMore = true;
+          renderRecent();
+        }
+        const res = await fetchRecentPage(recentOffset);
+        if (ticket !== request || dialog.open === false) return;
+        if (!res) {
+          loadMoreError = true;
+          break;
+        }
+        appendRecentPage(res);
+        filtered = recent.filter(matches);
+      }
+      loadingMore = false;
+      const activeList = filtered.length ? filtered : recent;
+      if (targetPage * MATCH_PAGE_SIZE < activeList.length) matchPage = targetPage;
+      else if (matchPage * MATCH_PAGE_SIZE >= activeList.length) matchPage = 0;
+      renderRecent();
+    }
+
     async function load() {
       const ticket = ++request;
       data = null;
+      recent = null;
+      recentIds.clear();
+      recentOffset = 0;
+      recentServerCount = null;
+      recentHasMore = false;
+      matchPage = 0;
+      loadingMore = false;
+      loadMoreError = false;
       if (refresh) refresh.disabled = true;
       actions?.replaceChildren?.();
       body?.setAttribute?.('aria-busy', 'true');
       body.replaceChildren(el('p', 'slayer-loading', 'Loading standings\u2026'));
       body.scrollTop = 0;
       try {
-        const [res, items] = await Promise.all([platform.fetchMatchHistory({ action: 'slayers' }), fetchRecent()]);
+        const [res, page] = await Promise.all([platform.fetchMatchHistory({ action: 'slayers' }), fetchRecentPage(0)]);
         if (ticket !== request || dialog.open === false) return;
         if (!res?.ok || !Array.isArray(res.data?.players) || !Array.isArray(res.data?.bots)) throw new Error();
         data = res.data;
-        recent = items;
+        if (page) {
+          recent = [];
+          appendRecentPage(page);
+        }
         render();
       } catch (_) {
         if (ticket !== request || dialog.open === false) return;
@@ -5430,6 +5543,50 @@
     return row;
   }
 
+  function formatSlayerScore(value) {
+    return Number(value || 0).toLocaleString('en-US');
+  }
+
+  function slayerMatchSides(item) {
+    const seats = Array.isArray(item.seats) ? item.seats : [];
+    const memberName = m => m.name || (m.bot ? 'CommanderBot' : (m.color || 'Player'));
+
+    function side(members, row = {}) {
+      const allBots = members.length > 0 && members.every(m => Boolean(m.bot));
+      const memberSum = members.reduce((sum, m) => sum + (Number(m.score) || 0), 0);
+      const score = Number.isFinite(row.score) ? row.score : memberSum;
+      const winner = Boolean(row.winner ?? members.some(m => m.winner));
+      const label = members.length === 1 ? memberName(members[0])
+        : allBots ? (item.bot_tier || 'Hard') + ' Bots'
+          : members.map(m => m.name || m.color || 'Player').join(' + ');
+      let breakdown = '';
+      if (members.length > 1) {
+        const parts = members.map(m => memberName(m) + ' ' + formatSlayerScore(m.score ?? 0));
+        if (memberSum !== score) parts.push('Team total ' + formatSlayerScore(score));
+        breakdown = parts.join(' \u00b7 ');
+      }
+      return { allBots, label, score, winner, breakdown };
+    }
+
+    let sides;
+    const rows = item.rows;
+    if (item.format !== '1v1' && Array.isArray(rows) && rows.length === 2 &&
+        rows.every(r => Array.isArray(r?.seats) && r.seats.length > 0) && rows.some(r => r.seats.length > 1)) {
+      // Rows are ranked by result and reference seat numbers, not array positions.
+      const seatMap = new Map(seats.map((s, index) => [Number.isInteger(s?.seat) ? s.seat : index, s]));
+      const groups = rows.map(row => row.seats.map(idx => seatMap.get(idx)).filter(Boolean));
+      if (groups.every(group => group.length)) sides = groups.map((group, i) => side(group, rows[i]));
+    }
+    if (!sides && item.format !== '1v1' && seats.length >= 3) {
+      const humans = seats.filter(s => s && !s.bot);
+      const bots = seats.filter(s => s?.bot);
+      if (humans.length && bots.length) sides = [side(humans), side(bots)];
+    }
+    if (!sides) sides = seats.filter(Boolean).map(s => side([s]));
+    if (sides.length === 2 && sides[0].allBots && !sides[1].allBots) sides.reverse();
+    return sides;
+  }
+
   function slayerMatch(dialog, item) {
     const row = el('article', 'slayer-match');
     const info = el('div', 'slayer-match-info');
@@ -5444,10 +5601,26 @@
       el('span', 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'),
       el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
     const scores = el('div', 'slayer-scores');
-    for (const seat of item.seats || []) {
-      const chip = el('span', 'slayer-score');
-      chip.append(el('span', '', seat.name || (seat.bot ? 'CommanderBot' : 'Player')),
-        el('strong', seat.winner ? 'slayer-win' : '', seat.score ?? 0));
+    const sides = slayerMatchSides(item);
+    for (const [index, side] of sides.entries()) {
+      if (sides.length === 2 && index === 1) {
+        const vs = el('span', 'slayer-vs', 'vs');
+        vs.setAttribute('aria-hidden', 'true');
+        scores.appendChild(vs);
+      }
+      const formattedScore = formatSlayerScore(side.score);
+      const chip = el('span', side.breakdown ? 'slayer-score is-team-score' : 'slayer-score');
+      chip.append(el('span', 'slayer-score-label', side.label),
+        el('strong', 'slayer-score-value' + (side.winner ? ' slayer-win' : ''), formattedScore));
+      if (side.breakdown) {
+        chip.title = side.breakdown;
+        chip.setAttribute('tabindex', '0');
+        chip.setAttribute('role', 'group');
+        chip.setAttribute('aria-label', side.label + ' ' + formattedScore + ' (' + side.breakdown + ')');
+        const tip = el('span', 'slayer-score-tip', side.breakdown);
+        tip.setAttribute('role', 'tooltip');
+        chip.appendChild(tip);
+      }
       scores.appendChild(chip);
     }
 

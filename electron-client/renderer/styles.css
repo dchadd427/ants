@@ -1195,7 +1195,7 @@ button.ping-bars:focus-visible {
   flex: none; width: 28px; height: 28px; font-size: 10px; color: var(--text);
   background: linear-gradient(135deg, var(--border-strong), transparent), var(--bg-elev);
 }
-.slayer-name, .slayer-clan, .slayer-score span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slayer-name, .slayer-clan, .slayer-score > .slayer-score-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slayer-clan, .slayer-you { font-size: 10px; padding: 3px 5px; border-radius: 5px; }
 .slayer-clan { display: block; flex: none; max-width: 35%; }
 .slayer-you { flex: none; font-size: 9px; }
@@ -1217,12 +1217,57 @@ button.ping-bars:focus-visible {
 .slayer-match-info, .slayer-scores { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
 .slayer-match-actions { grid-column: 2; grid-row: 1 / 3; }
 .slayer-time { color: var(--challenge-muted); font-size: 11px; }
-.slayer-score { max-width: 100%; padding: 3px 7px; border-radius: 5px; font-weight: 500; }
-.slayer-score strong { color: var(--text); }
+.slayer-scores:has(.slayer-vs) { flex-wrap: nowrap; }
+.slayer-vs { color: var(--challenge-muted); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.slayer-score { min-width: 0; max-width: 100%; padding: 3px 7px; border-radius: 5px; font-weight: 500; }
+.slayer-score-value { flex: none; color: var(--text); }
 .slayer-score .slayer-win { color: var(--challenge-win); }
+.slayer-score.is-team-score {
+  position: relative; cursor: help; scroll-margin-top: 76px;
+  border-color: color-mix(in srgb, var(--challenge-gold) 36%, var(--border));
+}
+.slayer-score.is-team-score .slayer-score-value {
+  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 3px;
+}
+.slayer-score.is-team-score:focus-visible { outline: 2px solid var(--challenge-gold); outline-offset: 2px; }
+.slayer-score-tip {
+  position: absolute; z-index: 25; bottom: calc(100% + 9px); left: 50%;
+  width: max-content; max-width: min(320px, 78vw); padding: 8px 11px;
+  white-space: normal; overflow-wrap: anywhere; text-align: left; font-size: 12px; font-weight: 600; line-height: 1.5;
+  color: var(--text); background: linear-gradient(var(--challenge-tint), transparent), var(--bg-elev, var(--modal-bg));
+  border: 1px solid var(--challenge-edge); border-radius: 7px;
+  box-shadow: 0 6px 18px var(--challenge-shadow), inset 0 1px var(--challenge-tint);
+  pointer-events: none; opacity: 0; visibility: hidden; transform: translateX(-50%) translateY(3px);
+}
+.slayer-score-tip::after {
+  content: ""; position: absolute; bottom: -5px; left: 50%; width: 8px; height: 8px;
+  background: var(--bg-elev, var(--modal-bg)); border-right: inherit; border-bottom: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+.slayer-score.is-team-score:is(:hover, :focus-visible) .slayer-score-tip {
+  opacity: 1; visibility: visible; transform: translateX(-50%);
+}
+.slayer-score.is-team-score:first-child .slayer-score-tip { left: 0; transform: translateY(3px); }
+.slayer-score.is-team-score:first-child:is(:hover, :focus-visible) .slayer-score-tip { transform: translateY(0); }
+.slayer-score.is-team-score:first-child .slayer-score-tip::after { left: 22px; }
+@media (prefers-reduced-motion: no-preference) {
+  .slayer-score-tip { transition: opacity 130ms, transform 130ms ease-out, visibility 130ms; }
+}
 .slayer-outcome.human {
   color: var(--challenge-win); border-color: var(--border-emerald);
   background: color-mix(in srgb, var(--challenge-green) 15%, transparent);
+}
+.slayer-all-history { margin-inline-start: auto; white-space: nowrap; font-weight: 700; }
+.slayer-pager {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--challenge-edge);
+}
+.slayer-pager-info { color: var(--challenge-muted); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.slayer-pager-controls { display: flex; gap: 6px; margin-inline-start: auto; }
+.slayer-pager-controls button { min-width: 66px; }
+#slayers :is(.slayer-all-history, .slayer-pager-controls button):hover:not(:disabled) {
+  border-color: var(--challenge-gold); background: color-mix(in srgb, var(--challenge-gold) 17%, transparent);
 }
 
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.challenge-actions, .challenge-room-bar, #challengeOptions, #slayers, .history-head-actions) {
@@ -1265,6 +1310,9 @@ button.ping-bars:focus-visible {
   .slayer-match-actions { grid-area: auto; }
   .slayer-match-actions button { flex: auto; }
   .slayer-match-actions button:first-child { flex-grow: 2; }
+  .slayer-pager { gap: 8px; margin-top: 10px; padding-top: 10px; }
+  .slayer-pager-controls button { min-width: 74px; }
+  #slayers .slayer-all-history, #slayers .slayer-pager-controls button { min-height: 38px; }
 }
 @media (max-width: 540px) {
   .challenge-actions { padding: 9px; gap: 8px; }
@@ -1314,6 +1362,15 @@ button.ping-bars:focus-visible {
   .slayer-percent { min-width: 37px; font-size: 10px; padding-inline: 3px; }
   .slayer-match { padding: 10px; }
   .slayer-time { width: 100%; }
+  .slayer-scores { gap: 5px; }
+  .slayer-scores:has(.slayer-vs) .slayer-score:first-child { max-width: calc(50% - 12px); }
+  .slayer-score.is-team-score .slayer-score-tip { left: 0; transform: translateY(3px); }
+  .slayer-score.is-team-score:is(:hover, :focus-visible) .slayer-score-tip { transform: translateY(0); }
+  .slayer-score.is-team-score .slayer-score-tip::after { left: 22px; }
+  .slayer-score.is-team-score:not(:first-child) .slayer-score-tip { max-width: calc(48vw - 40px); }
+  .slayer-all-history, .slayer-pager-controls { width: 100%; }
+  .slayer-pager-info { flex: 1 0 100%; font-size: 11px; text-align: center; }
+  .slayer-pager-controls button { flex: 1; }
 }
 @media (max-height: 500px) {
   #slayers[open] { height: 92dvh; max-height: 92dvh; }

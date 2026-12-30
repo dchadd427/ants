@@ -102,7 +102,8 @@ function element(tag, cls = '', text) {
   const classes = new Set(cls.split(' '));
   return {
     tag, children, dataset: {}, open: false,
-    classList: { add: name => classes.add(name), contains: name => classes.has(name) },
+    classList: { add: name => classes.add(name), contains: name => classes.has(name),
+      toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
     append: (...nodes) => children.push(...nodes),
     appendChild: node => children.push(node),
     prepend: node => children.unshift(node),
@@ -170,7 +171,10 @@ function board({ players = [], bots = [], brackets, items = [], user = '', fetch
     challengeBot: () => events.push('challenge'),
     openViewer: (kind, file) => events.push([kind, file]),
     setActiveView: view => events.push(view),
-    historyCtrl: { openMatch: (id, item) => events.push([id, item]) },
+    historyCtrl: {
+      openMatch: (id, item) => events.push([id, item]),
+      setWhoFilter: who => events.push(['filter', who]),
+    },
   };
   vm.runInNewContext(slayerScript, ctx);
   const filter = async (key, value) => {
@@ -180,7 +184,7 @@ function board({ players = [], bots = [], brackets, items = [], user = '', fetch
     assert.equal(button.getAttribute('aria-pressed'), 'true');
     assert.equal(filters.filter(b => b.dataset[key] && b.getAttribute('aria-pressed') === 'true').length, 1);
   };
-  return { dialog, body, actions, refresh, events, requests, state, show: ctx.showSlayers,
+  return { dialog, body, actions, refresh, events, requests, state, ctx, show: ctx.showSlayers,
     format: value => filter('slayerFormat', value), map: value => filter('slayerMap', value) };
 }
 
@@ -263,7 +267,7 @@ test('Recent matches filter both dimensions, cap at six, and close before openin
   const items = [...Array.from({ length: 7 }, (_, i) => match(String(i))), match('other', '2v2'), item];
   const b = board({ items });
   await b.show();
-  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', result: 'decided', limit: 12 }]);
+  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', result: 'decided', limit: 24, offset: 0 }]);
   assert.equal(byClass(b.body, 'slayer-match').length, 6);
   assert.match(first(b.body, 'slayer-match').textContent, /Human Win1v1TreasureHighest Score4m ago .*3:05/);
   await b.format('2v2');
@@ -272,7 +276,7 @@ test('Recent matches filter both dimensions, cap at six, and close before openin
   const rows = byClass(b.body, 'slayer-match');
   assert.equal(rows.length, 1);
   assert.match(rows[0].textContent, /Bot Win2v2Islands1874m ago .*1:52/);
-  assert.deepEqual(byClass(rows[0], 'slayer-score').map(c => c.textContent), ['[ANT] Viper1320', 'CommanderBot975']);
+  assert.deepEqual(first(rows[0], 'slayer-scores').children.map(c => c.textContent), ['[ANT] Viper1,320', 'vs', 'CommanderBot975']);
   await action(rows[0], 'replay').click();
   assert.deepEqual(b.events, ['close', ['replay', item.file]]);
   assert.equal(b.dialog.open, false);
@@ -286,6 +290,318 @@ test('Recent matches filter both dimensions, cap at six, and close before openin
   await b.show();
   await b.refresh.click();
   assert.equal(b.requests.length, 8, 'Reopening must not duplicate listeners');
+});
+
+function assertScorePills(row, labels, values) {
+  const scores = first(row, 'slayer-scores');
+  const pills = byClass(scores, 'slayer-score');
+  const vs = first(scores, 'slayer-vs');
+  assert.equal(pills.length, 2);
+  assert.deepEqual(scores.children, [pills[0], vs, pills[1]]);
+  assert.equal(vs.textContent, 'vs');
+  assert.equal(vs.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual(pills.map(pill => first(pill, 'slayer-score-label').textContent), labels);
+  assert.deepEqual(pills.map(pill => first(pill, 'slayer-score-value').textContent), values);
+  return pills;
+}
+
+function assertBreakdown(pill, text) {
+  const tip = first(pill, 'slayer-score-tip');
+  assert.equal(pill.classList.contains('is-team-score'), Boolean(text));
+  assert.equal(pill.getAttribute('tabindex'), text ? '0' : undefined);
+  assert.equal(pill.title, text);
+  assert.equal(tip?.textContent, text);
+  if (text) {
+    assert.equal(tip.getAttribute('role'), 'tooltip');
+    const label = first(pill, 'slayer-score-label').textContent;
+    const score = first(pill, 'slayer-score-value').textContent;
+    assert.equal(pill.getAttribute('aria-label'), label + ' ' + score + ' (' + text + ')');
+  }
+}
+
+test('1v2 resolves ranked rows by seat ID, puts the human first and explains the winning bot total', async () => {
+  const item = { ...match('solo', '1v2', treasure, false),
+    seats: [{ seat: 2, name: 'Cicada', bot: 'Hard', score: 475 },
+      { seat: 0, name: 'dAwGy', bot: '', score: 2695 },
+      { seat: 1, name: 'Gusty', bot: 'Hard', score: 2470 }],
+    rows: [{ seats: [1, 2], score: 2945, winner: true }, { seats: [0], score: 2695, winner: false }] };
+  const b = board({ items: [item] });
+  await b.show();
+  const [human, bots] = assertScorePills(b.body, ['dAwGy', 'Hard Bots'], ['2,695', '2,945']);
+  assertBreakdown(human);
+  assertBreakdown(bots, 'Gusty 2,470 \u00b7 Cicada 475');
+  assert.equal(first(human, 'slayer-win'), undefined);
+  assert.equal(first(bots, 'slayer-win'), first(bots, 'slayer-score-value'));
+});
+
+test('2v2 Co-op shows both breakdowns, sums omitted scores and explains adjusted team totals', async () => {
+  const item = { ...match('coop', '2v2'),
+    seats: [{ name: 'PlayerA', score: 3200, winner: true }, { name: 'Gusty', bot: 'Hard', score: 2800 },
+      { name: 'Cicada', bot: 'Hard', score: 2010 }, { name: 'PlayerB', score: 2000, winner: true }],
+    rows: [{ seats: [0, 3], score: 5200, winner: true }, { seats: [1, 2], score: 4810, winner: false }] };
+  const adjusted = { ...item, id: 'adjusted', rows: [{ seats: [0, 3] }, { seats: [1, 2], score: 4830 }] };
+  const b = board({ items: [item, adjusted] });
+  await b.show();
+  const [normal, shared] = byClass(b.body, 'slayer-match');
+  const names = ['PlayerA + PlayerB', 'Hard Bots'];
+  const [humans, bots] = assertScorePills(normal, names, ['5,200', '4,810']);
+  assertBreakdown(humans, 'PlayerA 3,200 \u00b7 PlayerB 2,000');
+  assertBreakdown(bots, 'Gusty 2,800 \u00b7 Cicada 2,010');
+  const [summed, adjustedBots] = assertScorePills(shared, names, ['5,200', '4,830']);
+  assertBreakdown(summed, humans.title);
+  assert.equal(first(summed, 'slayer-win'), first(summed, 'slayer-score-value'));
+  assertBreakdown(adjustedBots, 'Gusty 2,800 \u00b7 Cicada 2,010 \u00b7 Team total 4,830');
+});
+
+test('Missing or invalid team rows group legacy seats by side and supply missing names', async () => {
+  const item = { ...match('legacy', '1v2'),
+    seats: [{ name: '', bot: 'Hard', color: 'Red', score: 175 }, { name: '', color: 'Blue', score: 3100 },
+      { name: 'Cicada', bot: 'Hard', score: 820 }] };
+  const b = board({ items: [item, { ...item, id: 'invalid', rows: [{ seats: [] }, { seats: [0, 2] }] }] });
+  await b.show();
+  const rows = byClass(b.body, 'slayer-match');
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    const [human, bots] = assertScorePills(row, ['Blue', 'Hard Bots'], ['3,100', '995']);
+    assertBreakdown(human);
+    assertBreakdown(bots, 'CommanderBot 175 \u00b7 Cicada 820');
+  }
+});
+
+test('1v1 keeps individual scores and no team tooltips even with bots listed first', async () => {
+  const item = match('duel');
+  item.seats.reverse();
+  item.rows = [{ seats: [0], score: 975 }, { seats: [1], score: 1320 }];
+  const b = board({ items: [item] });
+  await b.show();
+  const pills = assertScorePills(b.body, ['[ANT] Viper', 'CommanderBot'], ['1,320', '975']);
+  for (const pill of pills) assertBreakdown(pill);
+  assert.equal(first(pills[0], 'slayer-win'), first(pills[0], 'slayer-score-value'));
+});
+
+const matches = count => Array.from({ length: count }, (_, i) => {
+  const item = match('game-' + i);
+  item.seats[0].name = 'Player ' + (i + 1);
+  return item;
+});
+const historyBoard = fetchPage => board({ fetch: opts => opts.action
+  ? { ok: true, data: { players: [], bots: [] } } : fetchPage(opts) });
+const pageInfo = b => first(b.body, 'slayer-pager-info').textContent;
+const nextPage = b => action(b.body, 'next-page').click();
+const prevPage = b => action(b.body, 'prev-page').click();
+
+test('Six-match pages follow raw offsets, preserve scroll and reuse buffered matches for Prev and filters', async () => {
+  const items = matches(14);
+  const b = historyBoard(({ offset }) => ({ ok: true, items: items.slice(offset, offset + 6), count: items.length }));
+  await b.show();
+  assert.equal(pageInfo(b), 'Showing 1\u20136 of 14 \u00b7 Page 1 of 3');
+  assert.equal(action(b.body, 'prev-page').disabled, true);
+  assert.equal(action(b.body, 'next-page').disabled, false);
+  assert.equal(byClass(b.body, 'slayer-match').length, 6);
+  b.body.scrollTop = 345;
+  await nextPage(b);
+  assert.equal(b.body.scrollTop, 345);
+  assert.equal(pageInfo(b), 'Showing 7\u201312 of 14 \u00b7 Page 2 of 3');
+  assert.equal(first(b.body, 'slayer-score-label').textContent, 'Player 7');
+  assert.equal(action(b.body, 'prev-page').disabled, false);
+  await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 13\u201314 of 14 \u00b7 Page 3 of 3');
+  assert.equal(byClass(b.body, 'slayer-match').length, 2);
+  assert.equal(action(b.body, 'next-page').disabled, true);
+  assert.equal(b.body.scrollTop, 345);
+  assert.deepEqual(b.requests.slice(1), [0, 6, 12].map(offset =>
+    ({ who: 'challenge', result: 'decided', limit: 24, offset })));
+  b.body.scrollTop = 215;
+  await prevPage(b);
+  assert.equal(b.body.scrollTop, 215);
+  assert.equal(pageInfo(b), 'Showing 7\u201312 of 14 \u00b7 Page 2 of 3');
+  await b.format('1v1');
+  assert.equal(pageInfo(b), 'Showing 1\u20136 of 14 \u00b7 Page 1 of 3');
+  await nextPage(b);
+  await b.map(treasure);
+  assert.equal(pageInfo(b), 'Showing 1\u20136 of 14 \u00b7 Page 1 of 3');
+  assert.equal(b.requests.length, 4);
+});
+
+test('A full batch supports four pages locally before Next requests the remaining matches', async () => {
+  const items = matches(29);
+  const b = historyBoard(({ offset, limit }) => ({ ok: true, items: items.slice(offset, offset + limit), count: 29 }));
+  await b.show();
+  for (let page = 1; page < 4; page++) await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 19\u201324 of 29 \u00b7 Page 4 of 5');
+  assert.equal(b.requests.length, 2);
+  await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 25\u201329 of 29 \u00b7 Page 5 of 5');
+  assert.equal(b.requests[2].offset, 24);
+  assert.equal(action(b.body, 'next-page').disabled, true);
+});
+
+test('Sparse brackets hide unknown totals and fetch at most three batches per Next click', async () => {
+  const items = matches(31);
+  for (const [i, item] of items.entries()) if (i === 0 || i >= 24) item.map = islands;
+  const b = historyBoard(({ offset }) => ({ ok: true, items: items.slice(offset, offset + 6), count: items.length }));
+  await b.show();
+  await b.map(islands);
+  assert.equal(pageInfo(b), 'Showing 1\u20131 \u00b7 Page 1');
+  assert.equal(b.requests.length, 2);
+  await nextPage(b);
+  assert.deepEqual(b.requests.slice(1).map(req => req.offset), [0, 6, 12, 18]);
+  assert.equal(pageInfo(b), 'Showing 1\u20131 \u00b7 Page 1');
+  assert.equal(action(b.body, 'next-page').disabled, false);
+  await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 7\u20138 of 8 \u00b7 Page 2 of 2');
+  assert.equal(action(b.body, 'next-page').disabled, true);
+  assert.equal(first(b.body, 'slayer-score-label').textContent, 'Player 30');
+});
+
+test('Raw offsets include duplicates and ineligible rows while the buffer keeps only unique decided Hard matches', async () => {
+  const items = matches(8);
+  items[1].id = '';
+  const raw = [...items.slice(0, 6), items[0], items[1], { ...match('easy'), bot_tier: 'Easy' },
+    { ...match('draw'), human_won: null }, { ...match('casual'), bot_challenge: false }, ...items.slice(6)];
+  const b = historyBoard(({ offset }) => ({ ok: true, items: raw.slice(offset, offset + 6), count: raw.length }));
+  await b.show();
+  await nextPage(b);
+  assert.deepEqual(b.requests.slice(1).map(req => req.offset), [0, 6, 12]);
+  assert.equal(pageInfo(b), 'Showing 7\u20138 of 8 \u00b7 Page 2 of 2');
+  assert.equal(first(b.body, 'slayer-score-label').textContent, 'Player 7');
+});
+
+test('Repeated or empty batches stop pagination, and an absent count allows only local paging', async () => {
+  const items = matches(6);
+  for (const older of [items, []]) {
+    const b = historyBoard(({ offset }) => ({ ok: true, items: offset ? older : items, count: 80 }));
+    await b.show();
+    await nextPage(b);
+    assert.equal(b.requests.length, 3);
+    assert.equal(pageInfo(b), 'Showing 1\u20136 of 6 \u00b7 Page 1 of 1');
+    assert.equal(action(b.body, 'next-page').disabled, true);
+  }
+  const local = board({ items: matches(8) });
+  await local.show();
+  await nextPage(local);
+  assert.equal(byClass(local.body, 'slayer-match').length, 2);
+  assert.equal(action(local.body, 'next-page').disabled, true);
+  assert.equal(local.requests.length, 2);
+});
+
+test('Loading disables both controls, failed pages retain the buffer and Next retries the same offset', async () => {
+  const items = matches(15);
+  let rejectPage;
+  const pending = new Promise((resolve, reject) => { rejectPage = reject; });
+  let fail = true;
+  const b = historyBoard(({ offset }) => offset && fail ? pending
+    : { ok: true, items: items.slice(offset, offset + 12), count: items.length });
+  await b.show();
+  await nextPage(b);
+  b.body.scrollTop = 182;
+  const loading = nextPage(b);
+  assert.equal(pageInfo(b), 'Loading older matches\u2026');
+  assert.equal(b.body.scrollTop, 182);
+  assert.equal(action(b.body, 'prev-page').disabled, true);
+  assert.equal(action(b.body, 'next-page').disabled, true);
+  rejectPage(new Error('offline'));
+  await loading;
+  assert.match(pageInfo(b), /retry/i);
+  assert.equal(first(b.body, 'slayer-score-label').textContent, 'Player 7');
+  assert.equal(action(b.body, 'next-page').disabled, false);
+  fail = false;
+  await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 13\u201315 of 15 \u00b7 Page 3 of 3');
+  assert.deepEqual(b.requests.slice(1).map(req => req.offset), [0, 12, 12]);
+  assert.equal(b.body.scrollTop, 182);
+});
+
+test('A late page cannot change the selected bracket, a refreshed board or a closed dialog', async () => {
+  for (const change of ['filter', 'refresh', 'close']) {
+    const items = matches(12);
+    let resolvePage;
+    const pending = new Promise(resolve => { resolvePage = resolve; });
+    const b = historyBoard(({ offset }) => offset ? pending : { ok: true, items: items.slice(0, 6), count: 12 });
+    await b.show();
+    const loading = nextPage(b);
+    if (change === 'filter') await b.format('1v1');
+    if (change === 'refresh') await b.refresh.click();
+    if (change === 'close') b.dialog.close();
+    const before = b.body.textContent;
+    resolvePage({ ok: true, items: items.slice(6), count: 12 });
+    await loading;
+    assert.equal(b.body.textContent, before);
+    assert.equal(first(b.body, 'slayer-score-label').textContent, 'Player 1');
+    if (change !== 'close') assert.equal(action(b.body, 'next-page').disabled, false);
+  }
+});
+
+test('View all in Match History closes the leaderboard and applies the challenge filter before navigation', async () => {
+  const b = board({ items: [match('one')] });
+  await b.show();
+  const heading = first(first(b.body, 'slayer-history'), 'slayer-heading');
+  const viewAll = action(heading, 'view-all-history');
+  assert.equal(viewAll.textContent, 'View all in Match History');
+  assert.equal(viewAll.disabled, false);
+  await viewAll.click();
+  assert.equal(b.dialog.open, false);
+  assert.deepEqual(b.events, ['close', ['filter', 'challenge'], 'history']);
+
+  const unavailable = board();
+  delete unavailable.ctx.setActiveView;
+  await unavailable.show();
+  assert.equal(action(unavailable.body, 'view-all-history').disabled, true);
+});
+
+test('Match History setWhoFilter clears searches, resets pagination and closes the active detail', async () => {
+  const requests = [];
+  const challenge = element('button');
+  challenge.setAttribute('data-who', 'challenge');
+  const field = () => ({ addEventListener(type, handler) { this[type] = handler; } });
+  const ids = {
+    historyFilterControls: element('div'), historyNext: element('button'), historyDetail: element('div'),
+    historyWhoTabs: { ...field(), querySelectorAll: () => [challenge] },
+    historySearchInput: field(), historyModeSelect: field(), historyFormatSelect: field(), historySortSelect: field(),
+  };
+  let timer;
+  let destroyed = false;
+  const ctx = {
+    document: { getElementById: id => ids[id], addEventListener() {} },
+    setTimeout: fn => { timer = fn; return 1; },
+    clearTimeout: id => { assert.equal(id, 1); timer = null; },
+    AntsMatchDetail: { renderMatchDetail: () => ({ destroy() { destroyed = true; } }) },
+  };
+  vm.runInNewContext(read('match_history.js'), ctx);
+  const ctrl = ctx.AntsMatchHistory.createMatchHistoryController({
+    platform: { fetchMatchHistory(opts) { requests.push({ ...opts }); return { ok: true, items: [], count: 105 }; } },
+  });
+  await ctrl.refresh();
+  for (const [input, value] of [[ids.historyModeSelect, '187'], [ids.historyFormatSelect, 'team'], [ids.historySortSelect, 'old']]) {
+    input.value = value;
+    input.change();
+  }
+  ctrl.setPlayerFilter('Viper');
+  await ids.historyNext.click();
+  assert.equal(requests.at(-1).offset, 50);
+  assert.equal(requests.at(-1).q, 'Viper');
+  await ctrl.openMatch('previous', match('previous'));
+  assert.equal(ctrl.getActiveMatchId(), 'previous');
+  ids.historySearchInput.value = 'pending';
+  ids.historySearchInput.input();
+  assert.equal(typeof timer, 'function');
+  const before = requests.length;
+  ctrl.setWhoFilter('challenge');
+  const expected = { who: 'challenge', q: '', mode: 'all', format: 'all', sort: 'new' };
+  assert.equal(requests.length, before, 'Navigation owns the next refresh');
+  assert.deepEqual({ ...ctrl.getFilters() }, expected);
+  assert.equal(ctrl.getPlayerFilter(), '');
+  assert.equal(ctrl.getActiveMatchId(), '');
+  assert.equal(destroyed, true);
+  assert.equal(timer, null);
+  assert.equal(ids.historySearchInput.value, '');
+  assert.equal(challenge.getAttribute('aria-pressed'), 'true');
+  await ctrl.refresh();
+  assert.deepEqual(requests.at(-1), { limit: 50, offset: 0, ...expected });
+  for (const who of ['people', 'computers', 'all', 'unknown']) {
+    ctrl.setWhoFilter(who);
+    assert.equal(ctrl.getFilters().who, who === 'unknown' ? 'all' : who);
+  }
 });
 
 test('Old and removed recordings keep stats, missing filenames use the canonical replay name', async () => {
@@ -533,6 +849,12 @@ test('Challenge surfaces keep the Cedar/Gold Lobbies strip, in-room toggle, Matc
   assert.match(css, /#slayers:modal\s*\{[^}]*overscroll-behavior: contain/);
   assert.match(css, /#slayers::backdrop\s*\{[^}]*backdrop-filter: blur\(8px\)[^}]*overscroll-behavior: contain/);
   assert.match(css, /#slayerResults\s*\{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto/);
+  assert.match(css, /\.slayer-score > \.slayer-score-label\s*\{[^}]*text-overflow: ellipsis/);
+  assert.doesNotMatch(css, /\.slayer-score\s+span\s*\{[^}]*overflow: hidden/);
+  assert.match(css, /\.slayer-score-tip\s*\{[^}]*white-space: normal;[^}]*visibility: hidden/);
+  assert.match(css, /\.is-team-score:is\(:hover, :focus-visible\) \.slayer-score-tip\s*\{[^}]*visibility: visible/);
+  assert.match(css, /\.is-team-score:first-child \.slayer-score-tip\s*\{[^}]*left: 0;/);
+  assert.match(css, /@media \(max-width: 540px\)[\s\S]*?\.is-team-score \.slayer-score-tip\s*\{[^}]*left: 0;/);
   assert.match(css, /@media \(max-width: 768px\)[\s\S]*?width: 96vw;[^}]*92dvh/);
   assert.match(css, /grid-template-areas: "rank player player rating" "rank record rate streak"/);
   assert.match(css, /@media \(max-width: 540px\)[\s\S]*?\.slayer-row\s*\{[^}]*grid-template-columns/);
