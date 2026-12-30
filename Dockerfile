@@ -315,6 +315,8 @@ RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
 COPY --from=builder /src/build_web/lvl_core/lvl_core.js /src/build_web/lvl_core/lvl_core.wasm /usr/share/nginx/html/
 COPY web/lvl_core_api.js /usr/share/nginx/html/lvl_core_api.js
 
+COPY web/manifest.webmanifest web/sw.js web/icon-*.png electron-client/renderer/pwa.js /usr/share/nginx/html/
+
 # Copy favicon & Apple touch icon assets
 COPY web/favicon.* /usr/share/nginx/html/
 COPY web/favicon-48.png /usr/share/nginx/html/favicon-48.png

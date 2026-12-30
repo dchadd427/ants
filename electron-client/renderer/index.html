@@ -23,6 +23,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=4ccaafcc" />
   <link rel="shortcut icon" href="/favicon.ico?v=b5583477" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4a497fc3" />
+  <link rel="manifest" href="/manifest.webmanifest">
+  <script defer src="pwa.js"></script>
   <meta name="theme-color" content="#070b10" />
   <link rel="stylesheet" href="../../web/front/topnav.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -85,6 +87,10 @@
           <a id="btnDownloadDesktopApp" class="btn-sm btn-gold-outline" href="https://github.com/dchadd427/ants/releases/latest" target="_blank" rel="noopener noreferrer" title="Download the native 3D Ants &amp; Uncles desktop app">
             Download App
           </a>
+          <span id="webInstall">
+            <button id="btnInstallWebApp" class="btn-sm btn-emerald hidden" type="button">Install Web App</button>
+            <small id="iosInstallTip" class="hidden">Tap Share &rarr; Add to Home Screen</small>
+          </span>
           <button id="btnLaunchInstalledApp" class="btn-app-link" type="button" title="Open installed desktop app via ants3d://">
             Open Installed App
           </button>

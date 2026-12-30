@@ -94,6 +94,19 @@ def _recolor_green_ant(img: Image.Image, team: str) -> Image.Image:
     return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
 
 
+def generate_pwa_icons(icon_src: Image.Image) -> None:
+    """Keep the star tips inside Android's 80% safe circle on an opaque canvas."""
+    for size in (192, 512):
+        for prefix, scale in (("icon", 1), ("icon-maskable", 0.77)):
+            path = WEB_DIR / f"{prefix}-{size}.png"
+            library_guard.require_writable(str(path))
+            side = round(size * scale / 2) * 2
+            offset = (size - side) // 2
+            canvas = Image.new("RGBA", (size, size), "#070b10")
+            canvas.alpha_composite(icon_src.resize((side, side), Image.Resampling.LANCZOS), (offset, offset))
+            canvas.convert("RGB").save(path, optimize=True)
+
+
 def generate_logo_and_icons() -> Dict[str, str]:
     """Copy sculpted 3D logo & regenerate browser favicons from app_icon_3d.png."""
     hashes: Dict[str, str] = {}
@@ -108,6 +121,8 @@ def generate_logo_and_icons() -> Dict[str, str]:
     # 2. Browser favicons, Apple touch icon, and multi-size Windows/browser ICO from app_icon_3d.png
     icon_src = Image.open(UI3D_DIR / "app_icon_3d.png").convert("RGBA")
     ico_src = UI3D_DIR / "ants_3d.ico"
+
+    generate_pwa_icons(icon_src)
 
     # Regenerate multi-size ants_3d.ico (16/32/48/64/256) directly from app_icon_3d.png so Win32/Electron/web stay in lockstep
     library_guard.require_writable(str(ico_src), inputs=[str(UI3D_DIR / "app_icon_3d.png")])

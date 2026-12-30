@@ -560,6 +560,7 @@ def docroot_files():
     page = "<!doctype html><html><head><title>%s</title></head><body>" + "<p>a stand-in page of the site, long enough to be compressed on its way</p>" * 40 + "</body></html>\n"
     big = (b"ANTS " + bytes(range(32, 120))) * 4000
     files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html")}
+    files.update({name: stats.read("web", name) for name in ("sw.js", "manifest.webmanifest")})
     files.update({"404.html": stats.read("web", "404.html"), "50x.html": stats.read("web", "50x.html")})                  # (the real error pages)
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
     files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "auth_popup_done.js": "var done = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
@@ -673,6 +674,16 @@ class TheFileRuns(unittest.TestCase):
                 self.assertEqual(got, rule, "%s: %s" % (what, name))
 
     # ---- headers ----------------------------------------------------------------------------------------------------------------------------------------
+    def test_pwa_metadata_revalidates_at_root(self):
+        for path, mime, scope in (("/sw.js", "application/javascript", "/"),
+                                  ("/manifest.webmanifest", "application/manifest+json", None)):
+            answer = fetch(self.live.port, path, "GET", ())
+            self.assertEqual(answer.status, 200)
+            self.assertEqual(answer.get("content-type").split(";")[0], mime)
+            self.assertIn("no-cache", answer.get("cache-control"))
+            self.assertEqual(answer.get("service-worker-allowed"), scope)
+            self.check(path, answer, "plain")
+
     def test_the_table_of_headers_of_every_kind_of_address(self):
         for what, method, path, headers, status, kind in LIVE_ROWS:
             answer = fetch(self.live.port, path, method, headers, body=b"x" if method == "POST" and path.startswith("/test-maps") else b"")
