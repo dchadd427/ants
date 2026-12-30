@@ -16,7 +16,7 @@ AI_BUDGET, AI_GZIP_BUDGET = 93_500, 26_000              # Connect an AI: the she
 FILL_BUDGET, FILL_GZIP_BUDGET = 53_000, 16_000          # Fill a box: mapmaker_fill.js and mapmaker_fill.css
 # the game page
 GAME_BUDGET, GAME_GZIP_BUDGET = 12_000, 4_600           # the game page's side of Play this map
-GAME_MENU_BUDGET, GAME_MENU_GZIP_BUDGET = 72_000, 20_000  # the settings menu, interactive hotkeys, Render Resolution, Ultra controls, and Master Reset
+GAME_MENU_BUDGET, GAME_MENU_GZIP_BUDGET = 85_500, 22_500  # the settings menu, interactive hotkeys, Render Resolution, Ultra controls, and Master Reset
 SHAPES_BUDGET, SHAPES_GZIP_BUDGET = 18_000, 5_900       # the one table of the picture's shapes
 REJOIN_KEY_BUDGET, REJOIN_KEY_GZIP_BUDGET = 5_900, 2_400    # the seat-key reader (web/rejoin_key.js), shared by the front page and the game page
 PICKER_BUDGET, PICKER_GZIP_BUDGET = 17_000, 5_500      # the picture's dropdown

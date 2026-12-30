@@ -294,14 +294,14 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     p.state.ready = true;
     p.game.needsAnswer = 1;
     p.poll();
-    ok('a dialog that needs its answer leaves them on, for the small form (the title says which)', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: picture shape and fullscreen mouse'));
+    ok('a dialog that needs its answer leaves them on, for the small form (the title says which)', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: picture shape, theme, and fullscreen mouse'));
     p.game.needsAnswer = 0;
     p.game.where = -1;
     p.poll();
-    ok('so does a screen that is not a match', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: picture shape and fullscreen mouse'));
+    ok('so does a screen that is not a match', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: picture shape, theme, and fullscreen mouse'));
     p.game.where = 0;
     p.poll();
-    ok('and in a match with nothing waiting the title is the full menu\'s', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: sound, picture, controls and Leave game'));
+    ok('and in a match with nothing waiting the title is the full menu\'s', all.filter((b) => !b.hidden).every((b) => !b.disabled && b.title === 'Settings: audio, video, interface, controls, and Leave game'));
     expect('the poll is 250 ms', p.intervals.map((i) => i.ms), [250]);
     expect('...once', p.intervals.length, 1);
     p.game.where = -1;
@@ -345,9 +345,9 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     ok('it is a child of the stage, the element that goes fullscreen', scrim.parentNode === p.stage);
     const panel = p.q('.gm-panel');
     expect('a modal dialog named by its title', [panel.getAttribute('role'), panel.getAttribute('aria-modal'), panel.getAttribute('aria-labelledby'), p.q('#gm-title').textContent], ['dialog', 'true', 'gm-title', 'Settings']);
-    expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
+    expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Audio', 'Video', 'Interface', 'Controls', 'Gameplay']);
     expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
-    expect('the Sound section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
+    expect('the Audio section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
     expect('the NEW tags are on Master volume, Ambient sound, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true, true]);
     expect('the hints are the table\'s', p.rows().map((r) => r.hint), MATCH_ROWS.filter((r) => r.sec === 'sound').map((r) => r.hint));
     expect('the note says that the game runs', p.q('.gm-note').textContent, 'The game keeps running while this menu is open.');
@@ -357,7 +357,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     p.tab('interface');
     expect('the Interface section', p.rows().map((r) => r.name), names(MATCH_ROWS, 'interface'));
     p.tab('game');
-    expect('the Game section', p.rows().map((r) => r.name), names(MATCH_ROWS, 'game'));
+    expect('the Gameplay section', p.rows().map((r) => r.name), names(MATCH_ROWS, 'game'));
     ok('the version is the page\'s', p.qa('.gm-info').length === 1 && p.q('.gm-info').textContent === 'v0.12.111');
     const drawn = [];
     ['sound', 'video', 'interface', 'controls', 'game'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name).filter((n) => n !== null)); });
@@ -452,7 +452,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     const p = makePage({ watch: true }).ready();
     const scrim = p.open();
     ok('a recording opens it too', !!scrim);
-    expect('Sound, Video, Interface and Controls only (no Game: chat and quick help do nothing there)', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls']);
+    expect('Audio, Video, Interface and Controls only (no Gameplay: chat and quick help do nothing there)', p.qa('[role=tab]').map((t) => t.textContent), ['Audio', 'Video', 'Interface', 'Controls']);
     expect('the tag says what is watched', p.q('.gm-tag').textContent, 'Watching a replay');
     expect('the note says that the replay keeps playing and where the pause is', p.q('.gm-note').textContent, 'The replay keeps playing. Pause it with the bar.');
     expect('"Back to the matches" is the second button', p.qa('.gm-btns button').map((b) => b.textContent), ['Resume', 'Back to the matches']);
@@ -648,7 +648,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.menu.close();
     const w = makePage({ watch: true }).ready();
     w.open();
-    expect('a recording has no Game section', w.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls']);
+    expect('a recording has no Gameplay section', w.qa('[role=tab]').map((t) => t.textContent), ['Audio', 'Video', 'Interface', 'Controls']);
 }
 
 // ---- opening and closing -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -727,11 +727,11 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     e = p.doc.key('ArrowDown');
     expect('the arrow keys move between the sections, and the section follows', [e.prevented, p.doc.activeElement.textContent, p.qa('[role=tab]')[1].getAttribute('aria-selected')], [true, 'Video', 'true']);
     p.doc.key('End');
-    expect('End goes to the last', p.doc.activeElement.textContent, 'Game');
+    expect('End goes to the last', p.doc.activeElement.textContent, 'Gameplay');
     p.doc.key('ArrowRight');
-    expect('...and the arrows wrap', p.doc.activeElement.textContent, 'Sound');
+    expect('...and the arrows wrap', p.doc.activeElement.textContent, 'Audio');
     p.doc.key('Home');
-    expect('Home goes to the first', p.doc.activeElement.textContent, 'Sound');
+    expect('Home goes to the first', p.doc.activeElement.textContent, 'Audio');
 
     // the dimmed area, Esc
     scrim.fire('click', { target: scrim });
@@ -830,7 +830,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
 
 // ---- outside a match: the small form -----------------------------------------------------------------------------------------------------------------------------------------
 const PAGE_ROW_LABELS = MATCH_ROWS.filter((r) => r.page === 1).map((r) => r.label);
-const SMALL_NOTE = 'Sound, ant health, controls and the game\'s own settings are here during a match.';
+const SMALL_NOTE = 'Audio, ant health, controls, and gameplay settings are here during a match.';
 const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1; p.poll(); return p; };
 {
     const p = outside();
@@ -1652,6 +1652,41 @@ function sdlModel(p) {
         });
     });
     ok('computeTargetBackingSize is strictly 1:1 round(box_css * dpr) across all presets & DPRs while computeWeb3DRenderResolutionTarget passes FBO target', all1to1);
+}
+
+// ---- Unified Web/Spectate Theme picker row synced with AntsSiteTheme (Issue #254) ----
+{
+    let activeTheme = 'colony-obsidian';
+    const saved = [];
+    const listeners = [];
+    const themeStub = {
+        list: () => [
+            { id: 'colony-obsidian', label: 'Colony Obsidian', light: false, bg: '#070b10' },
+            { id: 'sunlit-sandstone', label: 'Sunlit Sandstone', light: true, bg: '#f5efe2' },
+            { id: 'meadow-morning', label: 'Meadow Morning', light: true, bg: '#f4f8f1' },
+        ],
+        current: () => activeTheme,
+        save: (id) => { activeTheme = id; saved.push(id); listeners.forEach((fn) => fn(id)); return id; },
+        onChange: (fn) => { listeners.push(fn); return () => { const i = listeners.indexOf(fn); if (i !== -1) listeners.splice(i, 1); }; },
+    };
+    const p = makePage({ replay: true, live: true }).ready();
+    p.page.theme = themeStub;
+    p.open();
+    p.tab('interface');
+    const rowNames = p.rows().map((r) => r.name);
+    ok('Spectate/Live Interface tab includes synced Theme row', rowNames.indexOf('Theme') !== -1);
+    const themeBtn = p.q('#gm-theme');
+    ok('Theme row mounts #gm-theme picker showing current theme', !!themeBtn && themeBtn.textContent.indexOf('Colony Obsidian') !== -1);
+    themeBtn.click();
+    const opts = p.qa('.gm-k-theme [role=option]');
+    expect('Theme picker lists all themes with Dark/Light suffix', opts.map((o) => o.textContent), ['Colony Obsidian (Dark)', 'Sunlit Sandstone (Light)', 'Meadow Morning (Light)']);
+    opts[1].click();
+    expect('picking a theme calls theme.save and updates button label', [saved, themeBtn.textContent], [['sunlit-sandstone'], 'Sunlit Sandstone (Light)']);
+    activeTheme = 'meadow-morning';
+    listeners.slice().forEach((fn) => fn('meadow-morning'));
+    expect('cross-tab theme change updates open Settings picker live', themeBtn.textContent, 'Meadow Morning (Light)');
+    p.menu.close();
+    expect('closing Settings unsubscribes theme onChange listener', listeners.length, 0);
 }
 
 console.log(checks + ' checks, ' + failed + ' failures');

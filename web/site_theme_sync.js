@@ -5,22 +5,29 @@
     var STORAGE_KEY = 'ants_uncles_settings_v2';
     var DEFAULT_THEME = 'colony-obsidian';
     var THEMES = {
-        'colony-obsidian':  { bg: '#070b10', light: false },
-        'amber-anthill':    { bg: '#120b07', light: false },
-        'emerald-canopy':   { bg: '#05110c', light: false },
-        'crimson-swarm':    { bg: '#110709', light: false },
-        'arctic-tundra':    { bg: '#060d17', light: false },
-        'neon-cyber':       { bg: '#090714', light: false },
-        'royal-sapphire':   { bg: '#060d1c', light: false },
-        'volcanic-basalt':  { bg: '#0e0c0c', light: false },
-        'mossy-hollow':     { bg: '#0b110a', light: false },
-        'sunlit-sandstone': { bg: '#f5efe2', light: true },
-        'meadow-morning':   { bg: '#f4f8f1', light: true },
-        'picnic-linen':     { bg: '#faf6f0', light: true },
-        'glacier-daylight': { bg: '#f0f6fc', light: true },
-        'honeycomb-ivory':  { bg: '#fdf8ec', light: true },
-        'lavender-mist':    { bg: '#f6f3fb', light: true }
+        'colony-obsidian':  { bg: '#070b10', light: false, label: 'Colony Obsidian' },
+        'amber-anthill':    { bg: '#120b07', light: false, label: 'Amber Anthill' },
+        'emerald-canopy':   { bg: '#05110c', light: false, label: 'Emerald Canopy' },
+        'crimson-swarm':    { bg: '#110709', light: false, label: 'Crimson Swarm' },
+        'arctic-tundra':    { bg: '#060d17', light: false, label: 'Arctic Tundra' },
+        'neon-cyber':       { bg: '#090714', light: false, label: 'Neon Cyber' },
+        'royal-sapphire':   { bg: '#060d1c', light: false, label: 'Royal Sapphire' },
+        'volcanic-basalt':  { bg: '#0e0c0c', light: false, label: 'Volcanic Basalt' },
+        'mossy-hollow':     { bg: '#0b110a', light: false, label: 'Mossy Hollow' },
+        'sunlit-sandstone': { bg: '#f5efe2', light: true,  label: 'Sunlit Sandstone' },
+        'meadow-morning':   { bg: '#f4f8f1', light: true,  label: 'Meadow Morning' },
+        'picnic-linen':     { bg: '#faf6f0', light: true,  label: 'Picnic Linen' },
+        'glacier-daylight': { bg: '#f0f6fc', light: true,  label: 'Glacier Daylight' },
+        'honeycomb-ivory':  { bg: '#fdf8ec', light: true,  label: 'Honeycomb Ivory' },
+        'lavender-mist':    { bg: '#f6f3fb', light: true,  label: 'Lavender Mist' }
     };
+    var THEME_ORDER = [
+        'colony-obsidian', 'amber-anthill', 'emerald-canopy', 'crimson-swarm',
+        'arctic-tundra', 'neon-cyber', 'royal-sapphire', 'volcanic-basalt', 'mossy-hollow',
+        'sunlit-sandstone', 'meadow-morning', 'picnic-linen', 'glacier-daylight',
+        'honeycomb-ivory', 'lavender-mist'
+    ];
+    var changeListeners = [];
 
     function isValidTheme(raw) {
         if (typeof raw !== 'string') return false;
@@ -71,6 +78,12 @@
         }
     }
 
+    function notifyChange(id) {
+        for (var i = 0; i < changeListeners.length; i++) {
+            try { changeListeners[i](id); } catch (e) { /* listener error isolated */ }
+        }
+    }
+
     function applyTheme(raw) {
         var id = normalizeTheme(raw);
         var meta = THEMES[id];
@@ -83,7 +96,42 @@
             var tag = document.querySelector('meta[name="theme-color"]');
             if (tag) tag.setAttribute('content', meta.bg);
         } catch (e) { /* document not ready or no meta tag */ }
+        notifyChange(id);
         return id;
+    }
+
+    function saveTheme(raw) {
+        var id = normalizeTheme(raw);
+        try {
+            var parsed = {};
+            var existing = window.localStorage.getItem(STORAGE_KEY);
+            if (existing) {
+                var obj = JSON.parse(existing);
+                if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
+            }
+            parsed.theme = id;
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        } catch (e) { /* storage unavailable */ }
+        return applyTheme(id);
+    }
+
+    function listThemes() {
+        var out = [];
+        for (var i = 0; i < THEME_ORDER.length; i++) {
+            var id = THEME_ORDER[i];
+            var meta = THEMES[id];
+            out.push({ id: id, label: meta.label, light: meta.light, bg: meta.bg });
+        }
+        return out;
+    }
+
+    function onChange(fn) {
+        if (typeof fn !== 'function') return function () {};
+        changeListeners.push(fn);
+        return function () {
+            var idx = changeListeners.indexOf(fn);
+            if (idx !== -1) changeListeners.splice(idx, 1);
+        };
     }
 
     if (readQueryEmbed() && document.documentElement) {
@@ -119,6 +167,9 @@
             THEMES: THEMES,
             normalize: normalizeTheme,
             apply: applyTheme,
+            save: saveTheme,
+            list: listThemes,
+            onChange: onChange,
             current: function () {
                 return (document.documentElement && document.documentElement.dataset.theme) || DEFAULT_THEME;
             }
