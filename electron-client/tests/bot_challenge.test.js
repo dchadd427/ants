@@ -76,3 +76,351 @@ test('Standings render a badge for each format on the same map', async () => {
   await context.showSlayers();
   assert.deepEqual(badges, formats);
 });
+
+const slayerScript = app.slice(app.indexOf('  async function showSlayers'), app.indexOf('  function openUnifiedLobby'));
+const slayerHtml = html.match(/<dialog id="slayers"[\s\S]*?<\/dialog>/)[0];
+const treasure = 'TREASURE.LVL';
+const islands = 'ISLANDS.LVL';
+const player = (name, rating = 1342, wins = 14, losses = 3, streak = 5) =>
+  ({ name, bot_challenge_rating: rating, wins, losses, streak });
+const bot = (format, map, wins, losses, mode = 'highest-score') =>
+  ({ format, map, wins, losses, mode, bot_tier: 'Hard', win_rate: 100 * wins / (wins + losses) });
+const match = (id, format = '1v1', map = treasure, human_won = true) => ({
+  id, file: id + '.antsrep', format, map, mode: 'highest-score', human_won, bot_challenge: true,
+  bot_tier: 'Hard', recording: 'ok', ended: Math.floor(Date.now() / 1000) - 240, seconds: 185,
+  seats: [{ name: '[ANT] Viper', score: 1320, winner: human_won },
+    { name: 'CommanderBot', bot: 'Hard', score: 975, winner: !human_won }],
+});
+
+// Exercise the real renderer and click handlers against the filter values shipped in the dialog.
+function element(tag, cls = '', text) {
+  const children = [];
+  const listeners = {};
+  const attrs = {};
+  const classes = new Set(cls.split(' '));
+  return {
+    tag, children, dataset: {}, open: false,
+    classList: { add: name => classes.add(name), contains: name => classes.has(name) },
+    append: (...nodes) => children.push(...nodes),
+    appendChild: node => children.push(node),
+    prepend: node => children.unshift(node),
+    replaceChildren: (...nodes) => children.splice(0, children.length, ...nodes),
+    get textContent() {
+      return String(text ?? '') + children.map(node => typeof node === 'string' ? node : node.textContent).join('');
+    },
+    setAttribute: (name, value) => { attrs[name] = value; },
+    getAttribute: name => attrs[name],
+    addEventListener(type, callback) { (listeners[type] ||= []).push(callback); },
+    async click() {
+      if (!this.disabled) for (const fn of listeners.click || []) await fn({ target: this });
+    },
+  };
+}
+
+function findNodes(root, test) {
+  const nodes = [];
+  if (test(root)) nodes.push(root);
+  for (const child of root.children) {
+    if (typeof child !== 'string') nodes.push(...findNodes(child, test));
+  }
+  return nodes;
+}
+const byClass = (root, cls) => findNodes(root, node => node.classList.contains(cls));
+const first = (root, cls) => byClass(root, cls)[0];
+const action = (root, name) => findNodes(root, node => node.getAttribute('data-slayer-action') === name)[0];
+
+function board({ players = [], bots = [], brackets, items = [], user = '', fetch, login } = {}) {
+  const dialog = element('dialog');
+  const body = element('div');
+  const actions = element('div');
+  const refresh = element('button');
+  const filters = [...slayerHtml.matchAll(/data-slayer-(format|map)="([^"]+)"/g)].map(([, kind, value]) => {
+    const button = element('button');
+    button.dataset[kind === 'format' ? 'slayerFormat' : 'slayerMap'] = value;
+    return button;
+  });
+  const events = [];
+  const requests = [];
+  dialog.showModal = () => { assert.equal(dialog.open, false); dialog.open = true; };
+  dialog.close = () => { dialog.open = false; events.push('close'); };
+  dialog.querySelectorAll = () => filters;
+  dialog.append(refresh, ...filters, actions, body);
+  const ids = { slayers: dialog, slayerResults: body, slayerActions: actions, btnRefreshSlayers: refresh };
+  const state = { wsAuthenticated: Boolean(user), activeView: 'hub' };
+  const ctx = {
+    state, el: element, $: id => ids[id],
+    document: { createElementNS(ns, tag) { assert.equal(ns, 'http://www.w3.org/2000/svg'); return element(tag); } },
+    formatMapLabel: file => file === treasure ? 'Treasure' : 'Islands',
+    getActivePlayDisplayName: () => user,
+    isKnownSignedIn: () => Boolean(user),
+    platform: { fetchMatchHistory(options) {
+      requests.push({ ...options });
+      if (fetch) return fetch(options);
+      return Promise.resolve(options.action ? { ok: true, data: { players, bots, brackets } } : { ok: true, items });
+    } },
+    showToast: () => events.push('toast'),
+    handleDiscordLogin: async () => {
+      events.push('login');
+      user = login ? await login() : '[ANT] Viper';
+      state.wsAuthenticated = Boolean(user);
+      return state.wsAuthenticated;
+    },
+    challengeBot: () => events.push('challenge'),
+    openViewer: (kind, file) => events.push([kind, file]),
+    setActiveView: view => events.push(view),
+    historyCtrl: { openMatch: (id, item) => events.push([id, item]) },
+  };
+  vm.runInNewContext(slayerScript, ctx);
+  const filter = async (key, value) => {
+    const button = filters.find(b => b.dataset[key] === value);
+    assert.ok(button, 'Missing filter ' + value);
+    await button.click();
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(filters.filter(b => b.dataset[key] && b.getAttribute('aria-pressed') === 'true').length, 1);
+  };
+  return { dialog, body, actions, refresh, events, requests, show: ctx.showSlayers,
+    format: value => filter('slayerFormat', value), map: value => filter('slayerMap', value) };
+}
+
+test('Podium, signed-in identity, player records, percentages and streaks render as safe nodes', async () => {
+  const user = '[ANT] Viper';
+  const players = [player('Captain Red', 1500, 24, 5, 1), player(user),
+    player('Viper', 1200, 4, 4, 0), player('<img src=x>', 1100, 2, 8, 2)];
+  const { show, body, actions } = board({ players, user });
+  await show();
+  const rows = byClass(body, 'slayer-row');
+  assert.equal(rows.length, 4);
+  ['gold', 'silver', 'bronze', 'neutral'].forEach((metal, i) => {
+    assert.equal(first(rows[i], 'rank-' + metal).textContent, '#' + (i + 1));
+  });
+  assert.equal(first(rows[0], 'slayer-emblem').textContent, 'CR');
+  const me = rows[1];
+  assert.deepEqual(byClass(body, 'is-current-user'), [me]);
+  assert.equal(first(me, 'slayer-clan').textContent, '[ANT]');
+  assert.equal(first(me, 'slayer-name').textContent, 'Viper');
+  assert.equal(first(me, 'slayer-you').textContent, 'YOU');
+  assert.equal(first(me, 'slayer-rating').textContent, '1342 ELO');
+  assert.equal(first(me, 'slayer-record').textContent, '14W \u2013 3L');
+  assert.equal(first(me, 'slayer-percent').textContent, '82%');
+  assert.equal(first(me, 'slayer-bar').value, 82);
+  assert.equal(first(rows[2], 'rate-even').textContent, '50%');
+  assert.equal(first(rows[3], 'rate-loss').textContent, '20%');
+  assert.equal(first(rows[3], 'slayer-name').textContent, '<img src=x>');
+  assert.equal(findNodes(body, n => n.tag === 'img').length, 0);
+  assert.equal(first(me, 'is-hot').textContent, '5W');
+  assert.equal(findNodes(me, n => n.tag === 'svg').length, 1);
+  assert.equal(first(rows[0], 'slayer-streak').textContent, '1W');
+  assert.equal(first(rows[2], 'slayer-streak').textContent, '\u2014');
+  assert.equal(byClass(body, 'is-hot').length, 2);
+  assert.equal(first(actions, 'slayer-self').textContent, 'Your Rank #2 \u00b7 1342');
+});
+
+test('All 12 format and map combinations use the exact ranking and weighted Hard Bot totals without refetching', async () => {
+  const bots = [bot('1v1', treasure, 18, 12), bot('1v1', treasure, 0, 1, '187'),
+    bot('1v1', islands, 6, 1), bot('2v2', treasure, 5, 4), bot('2v2', islands, 3, 8),
+    bot('1v2', treasure, 15, 1), bot('1v2', islands, 9, 0)];
+  const formats = ['all', '1v1', '2v2', '1v2'];
+  const maps = ['all', treasure, islands];
+  const brackets = {};
+  for (const f of formats) for (const m of maps) brackets[f + '|' + m] = [player(f + '|' + m)];
+  const b = board({ players: [player('Champion')], user: 'Champion', brackets,
+    bots: [...bots, { ...bots[0], bot_tier: 'Easy' }] });
+  await b.show();
+  for (const f of formats) {
+    await b.format(f);
+    for (const m of maps) {
+      await b.map(m);
+      const overall = f === 'all' && m === 'all';
+      assert.equal(first(b.body, 'slayer-name').textContent, overall ? 'Champion' : f + '|' + m);
+      assert.equal(first(b.actions, 'slayer-self').textContent, overall ? 'Your Rank #1 \u00b7 1342' : 'Unranked');
+      const filtered = bots.filter(row => (f === 'all' || f === row.format) && (m === 'all' || m === row.map));
+      const wins = filtered.reduce((n, row) => n + row.wins, 0);
+      const losses = filtered.reduce((n, row) => n + row.losses, 0);
+      const total = wins + losses;
+      const summary = first(b.body, 'slayer-bots');
+      const tiles = byClass(summary, 'slayer-metric');
+      assert.equal(tiles[0].textContent, 'Bot Win Rate' + Math.round(wins / total * 100) + '%');
+      assert.equal(tiles[1].textContent, 'Bot Record' + wins + 'W \u2013 ' + losses + 'L');
+      assert.equal(tiles[2].textContent, 'Human Victories' + losses);
+      assert.equal(tiles[3].textContent, 'Council Replays Logged' + total);
+      assert.ok(summary.textContent.includes(total + ' Matches Logged for Bot Council'));
+      assert.equal(byClass(summary, 'slayer-breakdown').length, filtered.length);
+      if (f !== 'all') assert.ok(b.body.textContent.includes(f === '1v2' ? 'vs 1350 Elo' : 'vs 1200 Elo'));
+    }
+  }
+  assert.equal(b.requests.length, 2);
+  assert.match(b.body.textContent, /Top Bot Slayers \u00b7 1v2 \u00b7 Islands/);
+  await b.refresh.click();
+  assert.equal(b.requests.length, 4);
+  assert.equal(first(b.body, 'slayer-name').textContent, '1v2|ISLANDS.LVL');
+});
+
+test('Recent matches filter both dimensions, cap at six, and close before opening replay or stats', async () => {
+  const item = { ...match('coop', '2v2', islands, false), file: 'coop-watch.antsrep', mode: '187',
+    seconds: undefined, turns: 2240 };
+  const items = [...Array.from({ length: 7 }, (_, i) => match(String(i))), match('other', '2v2'), item];
+  const b = board({ items });
+  await b.show();
+  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', result: 'decided', limit: 12 }]);
+  assert.equal(byClass(b.body, 'slayer-match').length, 6);
+  assert.match(first(b.body, 'slayer-match').textContent, /Human Win1v1TreasureHighest Score4m ago .*3:05/);
+  await b.format('2v2');
+  assert.equal(byClass(b.body, 'slayer-match').length, 2);
+  await b.map(islands);
+  const rows = byClass(b.body, 'slayer-match');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /Bot Win2v2Islands1874m ago .*1:52/);
+  assert.deepEqual(byClass(rows[0], 'slayer-score').map(c => c.textContent), ['[ANT] Viper1320', 'CommanderBot975']);
+  await action(rows[0], 'replay').click();
+  assert.deepEqual(b.events, ['close', ['replay', item.file]]);
+  assert.equal(b.dialog.open, false);
+  await b.show();
+  await b.format('1v2');
+  assert.match(first(b.body, 'slayer-fallback').textContent, /Showing all formats and maps/);
+  assert.equal(byClass(b.body, 'slayer-match').length, 6);
+  await action(b.body, 'stats').click();
+  assert.deepEqual(b.events.slice(-3), ['close', 'history', [items[0].id, items[0]]]);
+  assert.equal(b.dialog.open, false);
+  await b.show();
+  await b.refresh.click();
+  assert.equal(b.requests.length, 8, 'Reopening must not duplicate listeners');
+});
+
+test('Old and removed recordings keep stats, missing filenames use the canonical replay name', async () => {
+  const b = board({ items: [{ ...match('old'), recording: 'old' }, { ...match('gone'), recording: 'removed' },
+    { ...match('ready'), file: '' }, { ...match('unrated'), bot_challenge: false }] });
+  await b.show();
+  const rows = byClass(b.body, 'slayer-match');
+  assert.equal(rows.length, 3);
+  for (const row of rows.slice(0, 2)) {
+    assert.equal(action(row, 'replay').disabled, true);
+    assert.equal(action(row, 'stats').disabled, false);
+  }
+  await action(rows[2], 'replay').click();
+  assert.deepEqual(b.events, ['close', ['replay', 'ready.antsrep']]);
+});
+
+test('Sign-in CTAs open login directly and refresh the same bracket with the signed-in rank', async () => {
+  const b = board({ brackets: { '1v2|all': [player('[ANT] Viper')] } });
+  await b.show();
+  assert.equal(action(b.actions, 'signin').textContent, 'Sign in');
+  assert.equal(action(b.body, 'signin').textContent, 'Sign in to Play Rated');
+  assert.equal(action(first(b.body, 'slayer-ranks'), 'signin').textContent, 'Sign in to Compete');
+  assert.equal(action(first(b.body, 'slayer-history'), 'signin').textContent, 'Sign in');
+  await b.format('1v2');
+  await action(b.body, 'signin').click();
+  assert.deepEqual(b.events, ['close', 'login']);
+  assert.equal(b.dialog.open, true);
+  assert.equal(action(b.body, 'signin'), undefined);
+  assert.equal(first(b.actions, 'slayer-self').textContent, 'Your Rank #1 \u00b7 1342');
+  await action(b.actions, 'challenge').click();
+  assert.deepEqual(b.events.slice(-2), ['close', 'challenge']);
+  const canceled = board({ login: () => '' });
+  await canceled.show();
+  await action(canceled.actions, 'signin').click();
+  assert.equal(canceled.dialog.open, true);
+  assert.ok(action(canceled.body, 'signin'));
+  assert.deepEqual(canceled.events, ['close', 'login']);
+});
+
+test('Signed-out Challenge the Bot calls login directly and only launches on success', async () => {
+  const { context, lobby } = room();
+  const events = [];
+  context.showToast = () => events.push('toast');
+  context.state.wsAuthenticated = false;
+  context.handleDiscordLogin = async () => { events.push('login'); return events.length === 2; };
+  await context.challengeBot();
+  assert.deepEqual(events, ['login']);
+  assert.equal(lobby.selectedMapName, undefined);
+  await context.challengeBot();
+  assert.deepEqual(events, ['login', 'login']);
+  assert.equal(lobby.selectedMapName, treasure);
+});
+
+test('Missing brackets stay empty, offer Overall and let a signed-in player start the first match', async () => {
+  const b = board({ players: [player('Ava')], user: 'Ace' });
+  await b.show();
+  await b.map(islands);
+  assert.equal(byClass(b.body, 'slayer-row').length, 0);
+  assert.match(b.body.textContent, /No rankings in this bracket/);
+  assert.equal(first(b.body, 'rate-empty').textContent, '\u2014');
+  assert.doesNotMatch(b.body.textContent, /NaN|Infinity/);
+  assert.equal(action(b.body, 'overall').textContent, 'Show Overall Standings');
+  await action(b.body, 'overall').click();
+  assert.equal(first(b.body, 'slayer-name').textContent, 'Ava');
+  assert.equal(action(b.body, 'overall'), undefined);
+  const empty = board({ user: 'Ace' });
+  await empty.show();
+  assert.match(empty.body.textContent, /No ranked players yet/);
+  assert.equal(action(first(empty.body, 'slayer-ranks'), 'challenge').textContent, 'Challenge the Bot');
+  await action(first(empty.body, 'slayer-history'), 'challenge').click();
+  assert.deepEqual(empty.events, ['close', 'challenge']);
+});
+
+test('Requests start together, errors are inline and Retry works even when match history fails', async () => {
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  let attempts = 0;
+  const b = board({ fetch: options => {
+    if (!options.action) throw new Error('history offline');
+    if (++attempts === 1) return pending;
+    return { ok: true, data: { players: [player('Back online')], bots: [] } };
+  } });
+  const loading = b.show();
+  assert.equal(b.requests.length, 2);
+  assert.equal(b.body.getAttribute('aria-busy'), 'true');
+  assert.match(b.body.textContent, /Loading standings/);
+  assert.equal(b.refresh.disabled, true);
+  resolve({ ok: false });
+  await loading;
+  assert.match(b.body.textContent, /Standings unavailable/);
+  assert.equal(action(b.body, 'retry').textContent, 'Retry');
+  await action(b.body, 'retry').click();
+  assert.equal(first(b.body, 'slayer-name').textContent, 'Back online');
+  assert.match(b.body.textContent, /Recent matches unavailable/);
+  assert.equal(b.body.getAttribute('aria-busy'), 'false');
+  assert.equal(b.refresh.disabled, false);
+  assert.deepEqual(b.events, []);
+});
+
+test('Closing and reopening ignores stale standings even when the first request resolves last', async () => {
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  const result = name => ({ ok: true, data: { players: [player(name)], bots: [] } });
+  let count = 0;
+  const b = board({ fetch: opts => opts.action && ++count === 1 ? pending : result('Latest') });
+  const firstLoad = b.show();
+  b.dialog.close();
+  await b.show();
+  resolve(result('Stale'));
+  await firstLoad;
+  assert.equal(first(b.body, 'slayer-name').textContent, 'Latest');
+  assert.match(b.body.textContent, /Recent matches unavailable/);
+});
+
+test('Challenge surfaces use safe DOM operations, SVG icons, scoped filters and centered responsive styles', () => {
+  const markup = html.slice(html.indexOf('<div class="challenge-actions">'), html.indexOf('<section id="allRoomsSection"'))
+    + html.slice(html.indexOf('<div id="challengeOptions"'), html.indexOf('<div class="split-2 lobby-grid">'));
+  const styles = read('styles.css');
+  const css = styles.slice(styles.indexOf('.challenge-actions,'), styles.indexOf('.hub-toolbar {'));
+  const script = app.slice(app.indexOf('  const challengeTitle'), app.indexOf('  function openUnifiedLobby'));
+  assert.doesNotMatch(script + markup + css, /(?:inner|outer)HTML|insertAdjacent(?:HTML)|document\s*\.\s*write|\p{Extended_Pictographic}/u);
+  assert.doesNotMatch(slayerScript, /showToast/);
+  assert.match(markup, /<svg /);
+  assert.match(slayerHtml, /closedby="any"/);
+  assert.match(slayerHtml, /<form method="dialog"><button class="modal-close"/);
+  assert.doesNotMatch(slayerHtml, /data-map=/);
+  assert.doesNotMatch(css, /float:\s*right/);
+  const modal = css.match(/#slayers\[open\]\s*\{([^}]+)/)[1];
+  for (const rule of ['margin: auto', 'width: min(880px, 94vw)', 'max-height: min(88dvh, 840px)',
+    'display: flex', 'flex-direction: column', 'overflow: hidden']) assert.ok(modal.includes(rule), rule);
+  assert.match(css, /#slayers:modal\s*\{[^}]*overscroll-behavior: contain/);
+  assert.match(css, /#slayers::backdrop\s*\{[^}]*backdrop-filter: blur\(8px\)[^}]*overscroll-behavior: contain/);
+  assert.match(css, /#slayerResults\s*\{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto/);
+  assert.match(css, /@media \(max-width: 768px\)[\s\S]*?width: 96vw;[^}]*92dvh/);
+  assert.match(css, /grid-template-areas: "rank player player rating" "rank record rate streak"/);
+  assert.match(css, /@media \(max-width: 540px\)[\s\S]*?\.slayer-row\s*\{[^}]*grid-template-columns/);
+  for (const theme of ['sunlit-sandstone', 'meadow-morning', 'picnic-linen', 'glacier-daylight', 'honeycomb-ivory', 'lavender-mist']) {
+    assert.ok(css.includes('[data-theme="' + theme + '"]'));
+  }
+});

@@ -4994,7 +4994,8 @@
     const l = state.lobby;
     const rated = l.roomTitle === challengeTitle;
     const controls = $('challengeOptions');
-    $('ratedBadge')?.classList.toggle('hidden', !rated || !challengeReady());
+    const ready = rated && challengeReady();
+    $('ratedBadge')?.classList.toggle('hidden', !ready);
     controls.classList.toggle('hidden', !rated || !l.isLeader);
     if (!rated || !l.isLeader) return;
     const fmt = getTeamsApi().challengeFormat(l.seats, l.seatTeams);
@@ -5003,13 +5004,13 @@
       btn.disabled = !l.connected || l.starting || Boolean(map && !challengeMaps().includes(map));
       btn.setAttribute('aria-pressed', String(map ? map === l.selectedMapName : format === fmt));
     });
-    $('challengeHint').textContent = challengeReady() ? (fmt === '1v2' ? 'Opponent Elo 1350' : 'Opponent Elo 1200')
+    $('challengeHint').classList.toggle('is-ready', Boolean(ready));
+    $('challengeHint').textContent = ready ? (fmt === '1v2' ? 'Opponent Elo 1350' : 'Opponent Elo 1200')
       : fmt === '2v2' ? 'Invite a signed-in teammate' : 'Select a rated format and map';
   }
 
   async function challengeBot() {
     if (!state.wsAuthenticated) {
-      showToast('Sign in to play a rated challenge.');
       const signedIn = await handleDiscordLogin();
       if (!signedIn) return;
     }
@@ -5025,33 +5026,338 @@
   async function showSlayers() {
     const dialog = $('slayers');
     const body = $('slayerResults');
-    dialog.showModal();
-    body.textContent = 'Loading standings...';
-    const row = (label, value, format) => {
-      const line = el('div', 'slayer-row');
-      if (format) line.appendChild(el('span', 'badge mode', format));
-      line.append(el('span', '', label), el('strong', '', value));
-      body.appendChild(line);
-    };
-    try {
-      const res = await platform.fetchMatchHistory({ action: 'slayers' });
-      if (!res.ok) throw new Error();
-      const { players, bots } = res.data;
-      body.replaceChildren(el('h3', '', 'Top Bot Slayers'));
-      if (!players.length) body.appendChild(el('p', '', 'Finish the first rated match to claim a spot.'));
-      players.forEach((p, i) => row(`${i + 1}. ${p.name}`,
-        `${p.bot_challenge_rating} \u00b7 ${p.wins}W ${p.losses}L \u00b7 Streak ${p.streak}`));
-      if (bots.length) body.appendChild(el('h3', '', 'Bot win rate vs humans'));
-      for (const tier of new Set(bots.map(b => b.bot_tier))) {
-        const groups = bots.filter(b => b.bot_tier === tier);
-        const wins = groups.reduce((n, b) => n + b.wins, 0);
-        const games = groups.reduce((n, b) => n + b.wins + b.losses, 0);
-        row(tier + ' Bot', `${Math.round(100 * wins / games)}% \u00b7 ${games} games`);
-        groups.forEach(b => row(`${formatMapLabel(b.map)} \u00b7 ${b.mode}`, b.win_rate + '%', b.format));
+    if (!dialog || !body) return;
+    // Bind the persistent controls once. Each visit starts on Overall.
+    if (!openSlayerBoard) openSlayerBoard = createSlayerBoard(dialog, body);
+    return openSlayerBoard();
+  }
+
+  let openSlayerBoard;
+
+  function createSlayerBoard(dialog, body) {
+    const actions = $('slayerActions');
+    const refresh = $('btnRefreshSlayers');
+    const filters = dialog?.querySelectorAll?.('[data-slayer-format], [data-slayer-map]') || [];
+    let format = 'all';
+    let map = 'all';
+    let data;
+    let recent;
+    let request = 0;
+
+    const signedIn = () => Boolean((typeof state !== 'undefined' && state?.wsAuthenticated) ||
+      (typeof isKnownSignedIn === 'function' && isKnownSignedIn()));
+    const matches = item => (format === 'all' || item.format === format) && (map === 'all' || item.map === map);
+
+    function select(nextFormat, nextMap) {
+      format = nextFormat;
+      map = nextMap;
+      for (const button of filters) {
+        const { slayerFormat, slayerMap } = button.dataset;
+        button?.setAttribute?.('aria-pressed', String(slayerFormat ? slayerFormat === format : slayerMap === map));
       }
-    } catch (_) {
-      body.textContent = 'Standings unavailable. Reopen to retry.';
+      if (data) render();
     }
+
+    for (const button of filters) {
+      button?.addEventListener?.('click', () => {
+        select(button.dataset.slayerFormat || format, button.dataset.slayerMap || map);
+      });
+    }
+    refresh?.addEventListener?.('click', load);
+
+    async function signIn() {
+      // The login flow owns its own UI. Give it the top layer until it returns.
+      const ticket = ++request;
+      dialog.close?.();
+      let failed = false;
+      try {
+        const ok = typeof handleDiscordLogin === 'function' && await handleDiscordLogin();
+        // The authenticated welcome can arrive just after the login window closes.
+        if (ok && typeof setTimeout === 'function') {
+          for (let i = 0; i < 20 && !signedIn() && ticket === request; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+        }
+      } catch (_) {
+        failed = true;
+      }
+      if (ticket !== request || (typeof state !== 'undefined' && state?.activeView && state.activeView !== 'hub')) return;
+      dialog.showModal?.();
+      if (failed) {
+        body.replaceChildren(slayerNotice('Sign-in unavailable', 'Please try signing in again.',
+          slayerButton('Retry', 'signin', signIn)));
+        return;
+      }
+      return load();
+    }
+
+    function challenge() {
+      dialog.close?.();
+      if (typeof challengeBot === 'function') return challengeBot();
+    }
+
+    function render() {
+      const overall = format === 'all' && map === 'all';
+      const players = overall ? data.players : (data.brackets && data.brackets[format + '|' + map]) || [];
+      const bots = data.bots.filter(b => b.bot_tier === 'Hard' && matches(b));
+      const playing = signedIn();
+      const name = playing && typeof getActivePlayDisplayName === 'function' ? getActivePlayDisplayName() : '';
+      const self = name ? players.findIndex(p => p.name === name) : -1;
+      const compete = () => playing ? slayerButton('Challenge the Bot', 'challenge', challenge)
+        : slayerButton('Sign in to Compete', 'signin', signIn);
+
+      body.replaceChildren();
+      body.scrollTop = 0;
+      if (playing) {
+        const rank = self < 0 ? 'Unranked' : `Your Rank #${self + 1} \u00b7 ${players[self].bot_challenge_rating}`;
+        actions?.replaceChildren?.(el('span', 'slayer-chip slayer-self', rank), slayerButton('Challenge', 'challenge', challenge));
+      } else {
+        actions?.replaceChildren?.(slayerButton('Sign in', 'signin', signIn));
+        body.appendChild(slayerNotice('Play for a spot on the board',
+          'Sign in with a verified game name to earn a rating. Both co-op players must sign in.',
+          slayerButton('Sign in to Play Rated', 'signin', signIn)));
+      }
+      body.appendChild(slayerBotCard(bots));
+
+      const bracket = [format === 'all' ? 'Overall' : format === '2v2' ? '2v2 Co-op' : format];
+      if (map !== 'all') bracket.push(formatMapLabel(map));
+      const opponent = format === 'all' ? 'vs 1200 Elo \u00b7 1350 in 1v2' : format === '1v2' ? 'vs 1350 Elo' : 'vs 1200 Elo';
+      const ranks = el('section', 'slayer-ranks');
+      ranks.appendChild(slayerHeading('Top Bot Slayers \u00b7 ' + bracket.join(' \u00b7 '), opponent, players.length + ' ranked'));
+      if (players.length) {
+        const labels = el('div', 'slayer-columns');
+        for (const label of ['Rank', 'Player', 'Rating', 'Record', 'Win Rate', 'Streak']) {
+          labels.appendChild(el('span', '', label));
+        }
+        ranks.appendChild(labels);
+        players.forEach((p, index) => ranks.appendChild(slayerPlayer(p, index, index === self)));
+      } else {
+        const empty = slayerNotice(overall ? 'No ranked players yet' : 'No rankings in this bracket',
+          'Finish a rated challenge to claim a spot.', compete());
+        if (!overall && data.players.length) {
+          empty.appendChild(slayerButton('Show Overall Standings', 'overall', () => select('all', 'all'), 'btn-gold-outline'));
+        }
+        ranks.appendChild(empty);
+      }
+      body.appendChild(ranks);
+
+      const history = el('section', 'slayer-history');
+      history.appendChild(slayerHeading('Recent Rated Matches'));
+      if (!recent) {
+        history.appendChild(slayerNotice('Recent matches unavailable', 'Refresh to check for replays.',
+          slayerButton('Retry', 'retry', load, 'btn-gold-outline')));
+      } else if (!recent.length) {
+        history.appendChild(slayerNotice('No recent matches', 'Play the first rated match and watch it here.',
+          playing ? compete() : slayerButton('Sign in', 'signin', signIn)));
+      } else {
+        const filtered = recent.filter(matches);
+        if (!filtered.length) {
+          history.appendChild(el('p', 'slayer-fallback', 'No recent matches in this bracket. Showing all formats and maps.'));
+        }
+        for (const item of (filtered.length ? filtered : recent).slice(0, 6)) {
+          history.appendChild(slayerMatch(dialog, item));
+        }
+      }
+      body.appendChild(history);
+    }
+
+    async function fetchRecent() {
+      try {
+        const res = await platform.fetchMatchHistory({ who: 'challenge', result: 'decided', limit: 12 });
+        if (res?.ok && Array.isArray(res.items)) {
+          return res.items.filter(item => item?.bot_challenge && item.bot_tier === 'Hard' && typeof item.human_won === 'boolean');
+        }
+      } catch (_) {
+        // Older hubs can serve standings without match history.
+      }
+      return null;
+    }
+
+    async function load() {
+      const ticket = ++request;
+      data = null;
+      if (refresh) refresh.disabled = true;
+      actions?.replaceChildren?.();
+      body?.setAttribute?.('aria-busy', 'true');
+      body.replaceChildren(el('p', 'slayer-loading', 'Loading standings\u2026'));
+      body.scrollTop = 0;
+      try {
+        const [res, items] = await Promise.all([platform.fetchMatchHistory({ action: 'slayers' }), fetchRecent()]);
+        if (ticket !== request || dialog.open === false) return;
+        if (!res?.ok || !Array.isArray(res.data?.players) || !Array.isArray(res.data?.bots)) throw new Error();
+        data = res.data;
+        recent = items;
+        render();
+      } catch (_) {
+        if (ticket !== request || dialog.open === false) return;
+        data = null;
+        body.replaceChildren(slayerNotice('Standings unavailable', 'Check your connection and try again.',
+          slayerButton('Retry', 'retry', load)));
+      } finally {
+        if (ticket === request) {
+          body?.setAttribute?.('aria-busy', 'false');
+          if (refresh) refresh.disabled = false;
+        }
+      }
+    }
+
+    return () => {
+      data = null;
+      select('all', 'all');
+      if (!dialog.open) dialog.showModal?.();
+      return load();
+    };
+  }
+
+  function slayerButton(label, action, handler, style = 'btn-emerald') {
+    const button = el('button', 'btn-sm ' + style, label);
+    button.type = 'button';
+    button?.setAttribute?.('data-slayer-action', action);
+    button?.addEventListener?.('click', handler);
+    return button;
+  }
+
+  function slayerNotice(title, message, action) {
+    const card = el('div', 'slayer-notice');
+    const copy = el('div', 'slayer-copy');
+    copy.append(el('strong', '', title), el('p', '', message));
+    card.append(copy, action);
+    return card;
+  }
+
+  function slayerHeading(title, ...chips) {
+    const heading = el('div', 'slayer-heading');
+    heading.appendChild(el('h3', '', title));
+    for (const text of chips) heading.appendChild(el('span', 'slayer-chip', text));
+    return heading;
+  }
+
+  function slayerRate(wins, games, bot = false) {
+    const rate = games ? Math.round(100 * wins / games) : 0;
+    const tone = !games ? 'empty' : bot ? 'bot' : rate > 50 ? 'win' : rate === 50 ? 'even' : 'loss';
+    const wrap = el('span', 'slayer-rate rate-' + tone);
+    const bar = el('progress', 'slayer-bar');
+    bar.max = 100;
+    bar.value = rate;
+    bar?.setAttribute?.('aria-hidden', 'true');
+    wrap.append(bar, el('span', 'slayer-percent', games ? rate + '%' : '\u2014'));
+    return wrap;
+  }
+
+  function slayerBotCard(bots) {
+    const wins = bots.reduce((sum, b) => sum + b.wins, 0);
+    const losses = bots.reduce((sum, b) => sum + b.losses, 0);
+    const count = wins + losses;
+    const card = el('section', 'slayer-bots');
+    card.appendChild(slayerHeading('Hard Bot Standings', 'CommanderBot', count + ' Matches Logged for Bot Council'));
+    const metrics = el('div', 'slayer-metrics');
+    const metric = (label, value) => {
+      const tile = el('div', 'slayer-metric');
+      tile.append(el('span', '', label), value);
+      metrics.appendChild(tile);
+    };
+    metric('Bot Win Rate', slayerRate(wins, count, true));
+    metric('Bot Record', el('strong', '', wins + 'W \u2013 ' + losses + 'L'));
+    metric('Human Victories', el('strong', 'slayer-win', losses));
+    metric('Council Replays Logged', el('strong', '', count));
+    card.appendChild(metrics);
+    for (const b of bots) {
+      const row = el('div', 'slayer-breakdown');
+      row.append(el('span', 'badge mode', b.format), el('strong', '', formatMapLabel(b.map)),
+        el('span', 'slayer-chip', b.mode === '187' ? '187' : 'Highest Score'),
+        el('span', 'slayer-bot-record', b.wins + 'W \u2013 ' + b.losses + 'L'),
+        slayerRate(b.wins, b.wins + b.losses, true));
+      card.appendChild(row);
+    }
+    return card;
+  }
+
+  function slayerIcon(node, pathData) {
+    if (typeof document === 'undefined' || !document?.createElementNS) return;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    svg?.setAttribute?.('viewBox', '0 0 24 24');
+    svg?.setAttribute?.('aria-hidden', 'true');
+    path?.setAttribute?.('fill', 'currentColor');
+    path?.setAttribute?.('d', pathData);
+    svg?.appendChild?.(path);
+    node?.prepend?.(svg);
+  }
+
+  function slayerPlayer(p, index, current) {
+    const row = el('div', 'slayer-row');
+    const medal = ['rank-gold', 'rank-silver', 'rank-bronze'][index] || 'rank-neutral';
+    const name = String(p.name || '').trim();
+    const clan = /^\[([^\]\s]+)\]\s+(.+)$/.exec(name);
+    const player = clan ? clan[2] : name;
+    const initials = player.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+    const identity = el('span', 'slayer-player');
+    identity.title = name;
+    const emblem = el('span', 'slayer-emblem', initials);
+    emblem?.setAttribute?.('aria-hidden', 'true');
+    identity.appendChild(emblem);
+    if (clan) identity.appendChild(el('span', 'slayer-clan', '[' + clan[1] + ']'));
+    identity.appendChild(el('strong', 'slayer-name', player));
+    if (current) {
+      row?.classList?.add?.('is-current-user');
+      identity.appendChild(el('span', 'slayer-you', 'YOU'));
+    }
+
+    const rating = el('span', 'slayer-rating', p.bot_challenge_rating);
+    rating.appendChild(el('small', '', ' ELO'));
+    const record = el('span', 'slayer-record');
+    record.append(el('span', 'slayer-win', p.wins + 'W'), ' \u2013 ', el('span', 'slayer-loss', p.losses + 'L'));
+    const streak = el('span', 'slayer-streak', p.streak ? p.streak + 'W' : '\u2014');
+    streak?.setAttribute?.('aria-label', 'Win streak: ' + (p.streak || 0));
+    if (p.streak >= 2) {
+      streak?.classList?.add?.('is-hot');
+      slayerIcon(streak, 'M12 1C14 7 5 9 8 14c-2-1-3-3-3-5-5 9 2 14 7 14-4-3-2-6 1-9 0 3 4 5 1 9 9-2 9-12 4-16 0 2-1 3-2 4C17 6 15 3 12 1Z');
+    }
+    row.append(el('span', 'slayer-rank ' + medal, '#' + (index + 1)), identity, rating, record,
+      slayerRate(p.wins, p.wins + p.losses), streak);
+    return row;
+  }
+
+  function slayerMatch(dialog, item) {
+    const row = el('article', 'slayer-match');
+    const info = el('div', 'slayer-match-info');
+    const minutes = Math.floor((Date.now() / 1000 - item.ended) / 60);
+    const ago = minutes < 1 ? 'Just now' : minutes < 60 ? minutes + 'm ago'
+      : minutes < 1440 ? Math.floor(minutes / 60) + 'h ago' : Math.floor(minutes / 1440) + 'd ago';
+    const seconds = Math.floor(item.seconds ?? item.turns / 20) || 0;
+    const duration = typeof formatMatchClock === 'function' ? formatMatchClock(seconds)
+      : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    info.append(el('span', 'slayer-outcome ' + (item.human_won ? 'human' : 'bot'), item.human_won ? 'Human Win' : 'Bot Win'),
+      el('span', 'badge mode', item.format), el('strong', '', formatMapLabel(item.map)),
+      el('span', 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'),
+      el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
+    const scores = el('div', 'slayer-scores');
+    for (const seat of item.seats || []) {
+      const chip = el('span', 'slayer-score');
+      chip.append(el('span', '', seat.name || (seat.bot ? 'CommanderBot' : 'Player')),
+        el('strong', seat.winner ? 'slayer-win' : '', seat.score ?? 0));
+      scores.appendChild(chip);
+    }
+
+    const controls = el('div', 'slayer-match-actions');
+    const matchId = item.id || item.file?.replace(/\.antsrep$/, '');
+    const replayFile = item.file || (matchId && matchId + '.antsrep');
+    const playable = replayFile && item.recording !== 'removed' && item.recording !== 'old';
+    const watch = slayerButton(playable ? 'Watch Replay' : 'Replay unavailable', 'replay', () => {
+      dialog.close?.();
+      if (typeof openViewer === 'function') return openViewer('replay', replayFile);
+    }, 'btn-gold-outline');
+    watch.disabled = !playable || typeof openViewer !== 'function';
+    if (playable) slayerIcon(watch, 'M5 3v18l16-9Z');
+    const stats = slayerButton('Stats', 'stats', () => {
+      dialog.close?.();
+      if (typeof setActiveView === 'function') setActiveView('history');
+      if (typeof historyCtrl !== 'undefined') return historyCtrl?.openMatch?.(matchId, item);
+    }, 'btn-ghost');
+    stats.disabled = !matchId || typeof historyCtrl === 'undefined' || !historyCtrl?.openMatch;
+    controls.append(watch, stats);
+    row.append(info, scores, controls);
+    return row;
   }
 
   function openUnifiedLobby(opts) {
