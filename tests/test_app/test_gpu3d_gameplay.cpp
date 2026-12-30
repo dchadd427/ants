@@ -730,6 +730,26 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
                   << " world colors, " << hud_colors << " HUD colors, render " << st.render_w << "x" << st.render_h
                   << (st.upscaled ? " (FSR 1)" : "") << ", median frame " << median << " ms"
                   << (st.glb_models ? ", GLB packs" : ", procedural meshes") << "\n";
+        // Issue #443: verify 3D hardware cursor loading, hidden-cursor race recovery, and software fallback on SDL_GPU 3D.
+        renderer.set_hardware_cursor_enabled(true);
+        CHECK(renderer.uses_hardware_cursor_3d());
+        SDL_HideCursor();
+        renderer.apply_hardware_cursor_3d(CursorType::Normal);
+        CHECK(SDL_CursorVisible());
+        CHECK(renderer.applied_hardware_cursor_3d() == static_cast<int32_t>(CursorType::Normal));
+        renderer.set_hardware_cursor_enabled(false);
+        CHECK(!renderer.uses_hardware_cursor_3d());
+        CHECK(renderer.applied_hardware_cursor_3d() == -1);
+        const uint64_t sw_before = renderer.software_cursor_draws();
+        renderer.begin_frame();
+        renderer.render_software_cursor(CursorType::Normal, 480, 270, 0u);
+        renderer.end_frame();
+        CHECK(renderer.software_cursor_draws() == sw_before + 1u);
+        renderer.set_hardware_cursor_enabled(true);
+        CHECK(renderer.uses_hardware_cursor_3d());
+        renderer.restore_default_cursor();
+        SDL_ShowCursor();
+
         renderer.shutdown();
     }
     SDL_DestroyWindow(win);

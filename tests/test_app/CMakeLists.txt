@@ -146,6 +146,7 @@ set_tests_properties(test_input_model PROPERTIES WORKING_DIRECTORY "${CMAKE_SOUR
 add_executable(test_pointer_model
     test_pointer_model.cpp
     test_pointer_model_big.cpp
+    test_pointer_model_cursor_443.cpp
 )
 
 target_include_directories(test_pointer_model PRIVATE
@@ -170,6 +171,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_pointer_model PRIVATE ws2_32 winmm)
+    ants_copy_sdl3_runtime(test_pointer_model)
 endif()
 
 add_test(NAME test_pointer_model COMMAND test_pointer_model)
