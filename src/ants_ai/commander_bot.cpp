@@ -87,13 +87,17 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     tactics.plan.bomb_detour = 2;
     ExpeditionTask::Params route;
     route.timed_row = true;
-    route.crew_spare = 1;
+    route.crew_spare = params.island_survival ? 2 : 1;
     route.release_spares = true;
     route.rows_after = 1300;
     tactics.plan.island_swarm_swimmers = 8;
     tactics.plan.island_swarm_hp = 2;
     tactics.plan.island_bridge_tiles = 6;
-    route.rows_swimmers = 6;
+    route.rows_swimmers = params.island_survival ? 8 : 6;
+    if (params.island_survival) {
+        route.foot_hp = tactics.plan.island_swarm_hp;
+        route.rows_idle_after = tactics.plan.island_swarm_idle;
+    }
     crew.set_params(route);
     FerryTask::Params trips;
     trips.per_pile = 3;
@@ -109,6 +113,10 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     crew.attach(&crossing);
     link.attach(&crossing);
     recruits.attach(&crossing);
+    if (params.island_survival) {
+        crossing.attach(&harvest);
+        crew.attach_swarm(&recruits);
+    }
     if (params.island_survival) {
         auto sp = recruits.params();
         // Keep initial flower staging uncapped until the Swimmer fleet is built; capped to 400 once staffed (>=4).
@@ -471,7 +479,8 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
     // The 187 hill is closed and its rally clicks only spent the fight budget.
     // Phase 22: a 2v2 colony on open ground spends those clicks on its ants instead. Bridged and sealed maps keep
     // them (ISLANDS 2v2, seeds 31-90: 28 of 120 with them, 21 without).
-    if (orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
+    const bool opening_island = s.island_token_map && s.sealed && v.tick() < 1200u;
+    if (!opening_island && orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
         v.game_mode() != sim::GameMode::Kills187 && (v.ally() >= sim::MAX_PLAYERS || s.sealed || s.connected))
         s.hill_points(v, orders);
     // Observe the final assignment, including temporary island crews.

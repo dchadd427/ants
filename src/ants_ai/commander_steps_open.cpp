@@ -28,6 +28,7 @@ bool CommanderBot::State::step_hunt(const BotView& v, Orders& out) { return !esc
 // An idle Thief whose raid closed goes back to the economy (and takes a hat beside it).
 bool CommanderBot::State::step_free_thieves(const BotView& v, Orders& out) {
     if (raid.x < 0) return false;
+    if (island_token_map && sealed) return false;
     for (const auto& a : v.mine()) {
         if (a.type != Type::Thief || a.holding || a.carried_points || !a.idle() || v.has_pending_path(a.id)) continue;
         auto& m = members[a.id];
@@ -39,10 +40,14 @@ bool CommanderBot::State::step_free_thieves(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::step_finish(const BotView& v, Orders& out) { return (lockout || pursuit) && finish(v, out); }
+bool CommanderBot::State::step_finish(const BotView& v, Orders& out) {
+    if (island_token_map && sealed) return false;
+    return (lockout || pursuit) && finish(v, out);
+}
 
 // A lockout or a pursuit: nothing but the harvest after finish().
 bool CommanderBot::State::step_lockout_hold(const BotView& v, Orders& out) {
+    if (island_token_map && sealed) return false;
     if (!lockout && !pursuit) return false;
     if (!deposit(v, out)) economy(v, out);
     return true;
@@ -69,8 +74,14 @@ bool CommanderBot::State::step_loaded_pilot(const BotView& v, Orders& out) {
 bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
     if (!sealed) return false;
     if (params.island_survival && !minefield && step_hatch(v, out)) return true;
-    if (island_orders(v, out)) return true;
     const bool recruiting = crossing.active() && !islands.token_groups().empty();
+    if (island_token_map && recruiting) {
+        if (step_cargo_guard(v, out)) return true;
+        if (island_orders(v, out)) return true;
+        if (dispatch_task(tokens, v, out)) return true;
+        return true;
+    }
+    if (island_orders(v, out)) return true;
     // Give the expedition first claim on pilots until the initial
     // ferry cycle is established. Then fly spare carriers to food.
     if (((!recruiting || (staffed && ferrying)) && vault_orders(v, out)) || deposit(v, out)) return true;

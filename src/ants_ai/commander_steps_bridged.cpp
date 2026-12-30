@@ -80,9 +80,10 @@ bool CommanderBot::State::step_swimmer_reinforce(const BotView& v, Orders& out) 
 bool CommanderBot::State::step_widen(const BotView& v, Orders& out) { return swimmer_count(v) >= 3 && widen(v, out); }
 bool CommanderBot::State::step_extend_crossing(const BotView& v, Orders& out) { return extend_crossing(v, out); }
 
-// Protect returning cargo from intruders at the hill (Phase 26: all hostile intruder types, not just Thieves).
+// Protect returning cargo and our hill from intruders (Phase 26.2: also guards sealed ISLANDS with Swimmers).
 bool CommanderBot::State::step_cargo_guard(const BotView& v, Orders& out) {
     if (!params.island_survival && v.score() <= 0) return false;
+    if (params.island_survival && v.tick() < guard_after) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;
     for (const AntView* hostile : enemies(v)) {
@@ -90,33 +91,69 @@ bool CommanderBot::State::step_cargo_guard(const BotView& v, Orders& out) {
         if (!params.island_survival) {
             if (e.type != Type::Thief || e.tile.chebyshev_dist(home.raid) > 5) continue;
         } else {
-            if (!threat_ok(v, e, kTargetable)) continue;
-            if (v.grid().terrain_class_at(e.tile) == sim::movement::kTerrainWater) continue;
+            if (!threat_ok(v, e, kSkipHats)) continue;
+            const bool thief_enemy = e.type == Type::Thief;
+            const bool loot = e.holding || e.carried_points > 0;
+            if (!thief_enemy && on_mound(v.grid(), e.tile)) continue;
+            if (v.grid().terrain_class_at(e.tile) == sim::movement::kTerrainWater &&
+                !v.grid().get_cell(e.tile).has_completed_bridge()) continue;
             const int32_t hill_comp = v.map()->hill_component(v.seat());
             const int32_t foe_comp = v.map()->ant_component(v.seat(), e.tile);
-            if (hill_comp >= 0 && foe_comp >= 0 && foe_comp != hill_comp) continue;
             const int32_t dh = std::min(e.tile.chebyshev_dist(home.raid), e.tile.chebyshev_dist(home.entrance));
-            const bool thief_raiding = e.type == Type::Thief && dh <= 5 &&
-                ((params.colony_hygiene ? v.individual_score() : v.score()) > 0 || e.holding || e.carried_points);
-            const bool doorstep_intruder = e.type != Type::Thief && dh <= 4;
+            const int32_t thief_r = loot ? 14 : 7;
+            const bool thief_raiding = thief_enemy && dh <= thief_r &&
+                ((params.colony_hygiene ? v.individual_score() : v.score()) > 0 || loot);
+            const bool doorstep_intruder = !thief_enemy && dh <= 4 &&
+                (hill_comp < 0 || foe_comp < 0 || foe_comp == hill_comp);
             if (!thief_raiding && !doorstep_intruder) continue;
+            if (thief_raiding && !loot && hill_comp >= 0 && foe_comp >= 0 && foe_comp != hill_comp && dh > 5) continue;
         }
-        std::vector<uint32_t> defenders;
+        const bool thief_enemy = e.type == Type::Thief;
+        const bool thief_loot = thief_enemy && (e.holding || e.carried_points > 0);
+        std::vector<std::pair<int32_t, uint32_t>> cand;
         for (const auto& a : v.mine()) {
-            const bool non_thief_intruder = params.island_survival && e.type != Type::Thief;
-            if (a.takes_orders() && !a.holding && !a.carried_points && a.hp >= 3 && a.tile.chebyshev_dist(e.tile) <= 8 &&
-                defenders.size() < 3) {
-                if (params.island_survival && v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainWater) continue;
+            const bool non_thief_intruder = params.island_survival && !thief_enemy;
+            const int32_t reach = (params.island_survival && thief_enemy && a.type == Type::Swimmer) ? (thief_loot ? 14 : 11) : 8;
+            const int32_t d = a.tile.chebyshev_dist(e.tile);
+            const bool can_intercept_loot = params.island_survival && thief_loot && a.type == Type::Swimmer && d <= 4;
+            if (a.takes_orders() && ((!a.holding && !a.carried_points) || can_intercept_loot) && a.hp >= 3 && d <= reach) {
+                if (params.island_survival && a.type != Type::Swimmer &&
+                    v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainWater &&
+                    !v.grid().get_cell(a.tile).has_completed_bridge()) continue;
                 if (non_thief_intruder && a.type == Type::Swimmer && !a.idle()) continue;
-                defenders.push_back(a.id);
+                if (params.island_survival && thief_enemy && a.state == sim::UnitState::Attacking && d <= 1) continue;
+                cand.emplace_back(d, a.id);
             }
         }
+        if (cand.empty()) continue;
+        std::stable_sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        const size_t cap = (params.island_survival && sealed && !thief_loot) ? 2u : 3u;
+        std::vector<uint32_t> defenders;
+        for (const auto& [d, id] : cand) {
+            (void)d;
+            if (defenders.size() >= cap) break;
+            defenders.push_back(id);
+        }
         if (defenders.empty()) continue;
-        pending_attack_anchor = home.entrance;
-        pending_attack_leash = 12;
         Orders strike;
-        strike.attack(defenders, e.tile, Priority::Urgent, true);
-        if (issue(v, out, strike.intents().front())) return true;
+        if (params.island_survival && thief_enemy && on_mound(v.grid(), e.tile)) {
+            Tile post = east_tiles(home)[1];
+            const Tile outer{post.x + 1, post.y};
+            if (v.grid().in_bounds(outer) && !v.grid().has_fire_at(outer) && !v.grid().has_bomb_at(outer)) post = outer;
+            if (std::all_of(defenders.begin(), defenders.end(), [&](uint32_t id) {
+                const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
+                return it != v.mine().end() && it->tile.chebyshev_dist(post) <= 1;
+            })) continue;
+            strike.move(defenders, post, Priority::Urgent);
+        } else {
+            pending_attack_anchor = home.raid;
+            pending_attack_leash = 10;
+            strike.attack(defenders, e.tile, Priority::Urgent, true);
+        }
+        if (issue(v, out, strike.intents().front())) {
+            if (params.island_survival) guard_after = v.tick() + 40;
+            return true;
+        }
     }
     return false;
 }

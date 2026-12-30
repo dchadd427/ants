@@ -27,12 +27,16 @@
 #include "ants_ai/standard_bot.hpp"
 #include "ants_ai/standard_tasks.hpp"
 #include "ants_ai/tactics.hpp"
+#include "bench_bombscreen.hpp"
+#include "bench_cager.hpp"
 #include "bench_doser.hpp"
 #include "bench_rival.hpp"
 #include "bench_gang.hpp"
 #include "bench_gang2.hpp"
 #include "bench_human.hpp"
 #include "bench_predator.hpp"
+#include "bench_rusher6.hpp"
+#include "bench_shover.hpp"
 #include "bench_turtle.hpp"
 
 namespace ants::ai::bench {
@@ -493,7 +497,8 @@ inline std::string bench_kind_of(const std::string& word) {
     std::string w = word;
     for (char& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const bool aggr_n = w.size() == 5 && w.rfind("aggr", 0) == 0 && w[4] >= '1' && w[4] <= '9';
-    const bool named = w == "aggressor" || w == "aggressor2" || w == "saboteur" || w == "doser" || w == "rival" || w == "rusher" || w == "gang" || w == "gang2" || w == "predator" || w == "human" || w == "turtle";
+    const bool named = w == "aggressor" || w == "aggressor2" || w == "saboteur" || w == "doser" || w == "rival" || w == "rusher" || w == "gang" || w == "gang2" || w == "predator" || w == "human" || w == "turtle" ||
+                       w == "cager" || w == "rusher6" || w == "shover" || w == "bombscreen";
     return named || aggr_n ? w : std::string();
 }
 
@@ -526,6 +531,10 @@ inline std::unique_ptr<Bot> make_bench_bot(const std::string& kind, Level level)
     if (kind == "gang2") return std::make_unique<Gang2Bot>(level);
     if (kind == "predator") return std::make_unique<PredatorBot>(level);
     if (kind == "human") return std::make_unique<HumanStyleBot>(level);
+    if (kind == "cager") return std::make_unique<CagerBot>(level);
+    if (kind == "rusher6") return std::make_unique<Rusher6Bot>(level);
+    if (kind == "shover") return std::make_unique<ShoverBot>(level);
+    if (kind == "bombscreen") return std::make_unique<BombscreenBot>(level);
     if (kind == "turtle") return std::make_unique<TurtleBot>();                      // (the same plan at every level: the standard bot of Hard that stays at home)
     return nullptr;
 }

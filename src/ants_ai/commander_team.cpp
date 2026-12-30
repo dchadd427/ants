@@ -220,9 +220,21 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         if (std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) { return e.id == *it && e.hp; })) it = rushers.erase(it);
         else ++it;
     }
-    if (!params.peel_defense && v.tick() >= params.rush_window_ticks) {
-        rush_gaps.clear();
-        return;
+    const bool is_team = v.ally() < sim::MAX_PLAYERS;
+    if ((!params.peel_defense || is_team) && v.tick() >= params.rush_window_ticks) {
+        if (!params.peel_defense) {
+            rush_gaps.clear();
+            return;
+        }
+        // In 2v2 after 3:00, only alert on a true >=4-ant mass rush right at our doorstep (<=6 tiles).
+        size_t doorstep_foes = 0;
+        for (const AntView* hostile : enemies(v)) {
+            if (hostile->tile.chebyshev_dist(home.entrance) <= 6 && !hostile->holding) ++doorstep_foes;
+        }
+        if (doorstep_foes < 4u) {
+            rush_gaps.clear();
+            return;
+        }
     }
     // The busiest pile our harvesters walk to.
     std::map<uint32_t, int32_t> crews;
@@ -244,8 +256,7 @@ void CommanderBot::State::watch_rush(const BotView& v) {
             return t.chebyshev_dist(p.anchor) <= 3;
         });
     };
-    const bool is_team = v.ally() < sim::MAX_PLAYERS;
-    const int32_t mass_r = is_team ? 7 : 10;
+    const int32_t mass_r = is_team ? 6 : 10;
     const int32_t close_r = is_team ? 5 : 6;
     std::vector<const AntView*> near_home_foes;
     std::vector<const AntView*> mass_home_foes;
@@ -292,39 +303,43 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         // Trigger macro rush alarm on >=3 mass invaders within 10 tiles all game long, OR an active home attack
         // (friendly damaged within 10 tiles by outnumbered/multiple attackers).
         bool damaged_home = false;
-        for (const auto& [aid, st] : struck) {
-            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
-            if (it == v.mine().end()) continue;
-            const int32_t dv = it->tile.chebyshev_dist(home.entrance);
-            if (dv > (is_team ? 7 : 10)) continue;
-            const bool multi_attack = enemy_strength(v, it->tile, 4) > power(*it);
-            if (!multi_attack && mass_home_foes.size() < 3u) continue;
-            damaged_home = true;
-            if (rushers.insert(st.enemy).second) {
-                ++stats.rushes;
-                next_plan = 0;
+        if (!is_team) {
+            for (const auto& [aid, st] : struck) {
+                const auto it = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
+                if (it == v.mine().end()) continue;
+                const int32_t dv = it->tile.chebyshev_dist(home.entrance);
+                if (dv > 10) continue;
+                const bool multi_attack = enemy_strength(v, it->tile, 4) > power(*it);
+                if (!multi_attack && mass_home_foes.size() < 3u) continue;
+                damaged_home = true;
+                if (rushers.insert(st.enemy).second) {
+                    ++stats.rushes;
+                    next_plan = 0;
+                }
             }
         }
-        if (mass_home_foes.size() >= 3u) {
+        if (mass_home_foes.size() >= (is_team ? 4u : 3u)) {
             for (const AntView* e : mass_home_foes) {
                 if (rushers.insert(e->id).second) {
                     ++stats.rushes;
                 }
             }
             rush_until = std::max(rush_until, v.tick() + params.defend_ticks);
-            // Only flip macro ColonyGoal::Defend (pulling midfield Combat Ants home) during the early window or a massive 4+ siege.
-            if (v.tick() < params.rush_window_ticks || mass_home_foes.size() >= 4u) {
+            // In 2v2, flipping defend_until disables combat_harvest (squad_free), so reserve it for true 4+ sieges.
+            const bool flip_defend = is_team ? (mass_home_foes.size() >= 4u)
+                                             : (v.tick() < params.rush_window_ticks || mass_home_foes.size() >= 4u);
+            if (flip_defend) {
                 defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
                 next_plan = 0;
             }
-        } else if (damaged_home && near_home_foes.size() >= 2u) {
+        } else if (!is_team && damaged_home && near_home_foes.size() >= 2u) {
             for (const AntView* e : near_home_foes) {
                 if (rushers.insert(e->id).second) {
                     ++stats.rushes;
                 }
             }
             rush_until = std::max(rush_until, v.tick() + params.defend_ticks);
-            if (v.tick() < params.rush_window_ticks || near_home_foes.size() >= 3u) {
+            if (!is_team && (v.tick() < params.rush_window_ticks || near_home_foes.size() >= 3u)) {
                 defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
                 next_plan = 0;
             }

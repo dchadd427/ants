@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <iterator>
 
+#include "ants_ai/bomb_detour.hpp"
 #include "ants_ai/hazard_safety.hpp"
 
 namespace ants::ai {
@@ -184,16 +185,22 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
         });
         const bool retreat = m.recovering || (a.hp <= effective_retreat_hp && !finish_hit);
         if (!retreat && m.action == Action::Heal) m.action = Action::Harvest;
+        const bool is_team = v.ally() < sim::MAX_PLAYERS;
         const bool hurt_carrier = params.peel_defense && a.holding && a.hp <= effective_retreat_hp && !finish_hit &&
             home.present && a.tile.chebyshev_dist(home.entrance) > 5 && v.tick() >= m.retry &&
-            (a.idle() || enemy_near(v, a.tile, 4));
+            (is_team ? (a.idle() || (a.hp <= 2 && enemy_near(v, a.tile, 3)))
+                     : (a.idle() || enemy_near(v, a.tile, 4)));
         if (!retreat || !a.takes_orders() || (a.holding && !hurt_carrier) || !home.present || !v.hill_enterable()) continue;
-        if (params.cage_breach && fire_caged && !can_reach_home(v, a)) continue;
+        if (((params.cage_breach && fire_caged) || (params.island_survival && (sealed || connected))) &&
+            !can_reach_home(v, a)) continue;
         const bool chased = enemy_near(v, a.tile, 4);
         const bool regroup = !hurt_carrier && m.recovering && a.hp == 10;
         if (regroup && a.tile.chebyshev_dist(queue_of(v)) <= 3) continue;
         if (m.action == Action::Heal && !a.idle() && !(m.heal_bite && chased)) continue;
+        if (params.island_survival && (sealed || connected) && m.action == Action::Heal && a.idle() && v.tick() < m.retry) continue;
         Tile destination = regroup ? queue_of(v) : home.entrance;
+        if (params.island_survival && (sealed || connected) && a.type != Type::Swimmer &&
+            a.tile.chebyshev_dist(destination) > 1 && EngineWalks(v).click(a, destination) == EngineWalks::Walk::None) continue;
         if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
         if (!hurt_carrier && !m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
             const auto bite = heal_food(v, a);
@@ -225,6 +232,7 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
                 members[id].action = Action::Heal;
                 members[id].heal_bite = false;
                 if (params.peel_defense && hurt_carrier) members[id].retry = v.tick() + 60;
+                else if (params.island_survival && (sealed || connected)) members[id].retry = v.tick() + 100;
             }
             return true;
         }

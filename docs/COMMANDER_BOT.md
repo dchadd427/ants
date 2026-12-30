@@ -2,6 +2,31 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 26.2 ISLANDS, 2v2 Deadlock/Tactics & Human-Exploit Bench Bots (Refs #724)
+
+**TL;DR** Closes the two Phase 26 gaps (`TREASURE 2v2` and `ISLANDS 1v1`) and adds four scripted human-exploit Arena bench opponents (`cager`, `rusher6`, `shover`, `bombscreen`) using the existing Phase 26 knobs (all-0 remains bit-for-bit Phase 25 parity; `StandardBot` is byte-identical).
+
+- **Four Human-Exploit Bench Opponents (`tools/bench_{cager,rusher6,shover,bombscreen}.hpp`, `bench_aggressor.hpp`, `bot_arena.cpp`):** Arena-only scripted adversaries reproducing fire-caging (`cager`), 6-Worker all-in rushing (`rusher6`), 4-tile water-shove drowning (`shover`), and staggered front-yard bomb screens (`bombscreen`).
+- **2v2 Doorstep `heal_route()` Deadlock & Rush/Leash Calibration (`commander_routes.cpp`, `commander_team.cpp`, `commander_survival.cpp`, `commander_reflex.cpp`, `commander_squad.cpp`, `commander_steps.cpp`):** Short-circuits `heal_route()` within 4 tiles of `home.entrance` when zero foreign bombs lie within 4 tiles (eliminating a 10,300-tick circular deadlock with `GateTask::door_yield` when distant bombs existed) and tightens 2v2 rush/peel/leash/retreat thresholds so normal 2v2 traffic never stalls `squad_free()` or over-triggers 40-tick retreats, while keeping 1v1 anti-rush behavior intact.
+- **ISLANDS Crew-First Swimmer Economy, Bridge-Aware Guard & Sealed Stability (`commander_strategy.cpp`, `commander_dispatch.cpp`, `commander_steps_open.cpp`, `commander_steps_bridged.cpp`, `commander_vault.cpp`, `commander_steps.cpp`, `commander_bot.cpp`, `commander_reflex.cpp`):** Latches `island_token_map` at tick 0 on water-sealed multi-token-row maps so temporary bridges never drop into open-ground harvest; runs `crew -> strip -> miners -> recruits -> link -> raiders -> (endraid) tokens -> deposit -> live-cell haul -> ferry`; replaces eaten-anchor `haul()` clicks with live food-cell true points-per-Swimmer-trip scoring + stranded carrier rescue; skips `step_finish`/`step_lockout_hold`/`step_free_thieves` on sealed token-row islands; fixes `step_cargo_guard` to intercept Thieves crossing completed bridges (`has_completed_bridge()`); and prevents `step_heal` click-starvation on unreachable non-Swimmers.
+
+### Phase 26.2 Benchmarks (`bot_arena`, Hard, mirrored)
+
+| Matchup | Phase 25 / 26.1 | Phase 26.2 | Avg Score (Delta) |
+| --- | ---: | ---: | ---: |
+| `ISLANDS 1v1` vs P25 (40g, seeds 1–20) | 41.7% (-200) | **27W-0D-13L (67.5%)** | 2522.2 vs 2287.2 (**+235.0**) |
+| `ISLANDS 1v1` vs `standard:hard` (40g) | 31.2% (-229) | **25W-0D-15L (62.5%)** | 2590.8 vs 2488.0 (**+102.8**) |
+| `ISLANDS 2v2` vs P25 (24g) | — | **18W-0D-6L (75.0%)** | 3020.0 vs 2521.2 (**+498.8**) |
+| `TREASURE 2v2` vs P25 (24g) | 40.0% (-275) | **16W-0D-8L (66.7%)** | 4333.3 vs 4103.5 (**+229.8**) |
+| `TREASURE 2v2` vs `standard:hard` (16g) | 62.5% | **10W-0D-6L (62.5%)** | 4426.9 vs 3985.0 (**+441.9**) |
+| `TREASURE 1v1` vs P25 (24g) | 66.7% (+157) | **15W-0D-9L (62.5%)** | 2477.3 vs 2292.7 (**+184.6**) |
+| `cager:hard` [TREASURE] (16g) | P25 25.0% (-818) | **12W-0D-4L (75.0%)** | 1271.9 vs 545.3 (**+726.6**) |
+| `rusher6:hard` [TREASURE] (16g) | P25 87.5% (+932) | **16W-0D-0L (100.0%)** | 1575.3 vs 98.1 (**+1477.2**) |
+| `shover:hard` [TREASURE / GAUNTLET] (16g) | P25 81.2% / 100% | **87.5% / 100.0%** | +851.9 / +608.1 |
+| `bombscreen:hard` [TREASURE] (16g) | P25 56.2% (+105) | **12W-0D-4L (75.0%)** | 1592.5 vs 1165.3 (**+427.2**) |
+
+Regression gates (mirrored): `SMALL 1v1` **54.2%** vs P25 / **50.0%** vs STD, `SMALL 2v2` **50.0% (+126.5)** vs P25, `TINY 1v1` **50.0% (+25.4)** vs P25 / **56.2%** vs STD, `187` (96g across 4 maps) **47W-4D-45L (51.0%)**, existing gauntlet (`rusher` 16-0, `aggressor` 16-0, `saboteur` 16-0, `gang` 14-2). Verification: strict GCC 15 (0 warnings), `test_ai` **902/902** (`P26.1`–`P26.15`), `test_ai_islands` **3/3**, `test_fog_bots` **9/9**, `bot_arena --selftest` **193/193**, `league.py --smoke` **11/11**, hygiene/size/portable/library_guard & LF mutant specs all PASS.
+
 ## Phase 26 Tier-1 Survival & Recovery (Refs #724)
 
 **TL;DR** Seven opt-in survival and recovery pillars for Hard `CommanderBot` (`commander_survival.cpp` plus targeted fixes across `commander_bot.cpp`, `commander_reflex.cpp`, `commander_squad.cpp`, `commander_steps.cpp`, `commander_steps_bridged.cpp`, `commander_steps_open.cpp`, `commander_strategy.cpp`, `commander_team.cpp`, `commander_economy.cpp`, `commander_dispatch.cpp`, `commander_ring.cpp`, `commander_roles.cpp`, `commander_vault.cpp`, `commander_bomber.cpp`, `commander_drown.cpp`, `bot_view.cpp`, and `island_swarm.cpp`). Every pillar is gated behind a `0..1` `CommanderParams` knob enabled on Hard; setting all seven to `0` preserves bit-for-bit Phase 25 parity, and `StandardBot` self-play remains byte-identical. Hard APM, selection limits, and reaction delay are unchanged.
