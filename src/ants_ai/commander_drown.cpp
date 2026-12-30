@@ -40,12 +40,16 @@ CommanderBot::State::Tile CommanderBot::State::drown_stand(const BotView& v, con
         if (!drowns(grid, e, s, a.type)) continue;
         // Never stand where another enemy's blow would throw this ant into water.
         bool exposed = false;
-        for (const AntView* hostile : enemies(v)) {
-            const auto& o = *hostile;
-            if (a.type == Type::Swimmer || o.id == e.id || o.tile.chebyshev_dist(s) != 1) continue;
-            const auto flight = knock_flight(grid, s, o.tile, knock_range(o.type));
-            exposed = exposed || (flight.flies && grid.terrain_class_at(flight.land) == sim::movement::kTerrainWater &&
-                !grid.get_cell(flight.land).has_completed_bridge());
+        if (params.shore_safety) {
+            exposed = self_drown_exposed(v, a, s, 4);
+        } else {
+            for (const AntView* hostile : enemies(v)) {
+                const auto& o = *hostile;
+                if (a.type == Type::Swimmer || o.id == e.id || o.tile.chebyshev_dist(s) != 1) continue;
+                const auto flight = knock_flight(grid, s, o.tile, knock_range(o.type));
+                exposed = exposed || (flight.flies && grid.terrain_class_at(flight.land) == sim::movement::kTerrainWater &&
+                    !grid.get_cell(flight.land).has_completed_bridge());
+            }
         }
         if (exposed) continue;
         const int dist = a.tile.chebyshev_dist(s);

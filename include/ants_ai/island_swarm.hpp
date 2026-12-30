@@ -28,6 +28,7 @@ public:
         uint32_t take_wait{240};             // a pick-up that has not ended in a Swimmer after this long is given up (the walk from the place is a tile or two)
         uint32_t max_walk_ticks{1500};       // an ant that is farther than this from a strip (by the walk) is not sent
         int32_t shut_radius{6};              // with the bridge rules on, an ant whose way is shut and that stands within this many tiles of a retired bridge tile is let go and stopped
+        uint32_t max_stage_ticks{0};         // 0: unlimited (StandardBot parity); >0: cap waiting at a flower strip before releasing (Phase 26)
     };
 
     SwarmTask(TaskId id, Tactics& tactics) : SwarmTask(id, tactics, Params{}) {}
@@ -66,6 +67,7 @@ private:
         sim::TileCoord spot{-1, -1};         // the tile beside the drop tile that the ant waits on
         uint64_t ordered{0};                 // the look of the last walk order (0: none yet)
         uint64_t picking{0};                 // the look at which a pick-up of the drop was ordered (0: none)
+        uint64_t staged_at{0};               // the look at which this ant was first staged (for max_stage_ticks)
         sim::AntType before{sim::AntType::Worker};
     };
     const std::vector<int32_t>& field_for(TaskContext& context, size_t link);
@@ -76,6 +78,7 @@ private:
     Params params_;
     const IslandTask* islands_{nullptr};
     std::map<uint32_t, Place> staged_;       // ant -> where it waits
+    std::map<uint32_t, uint64_t> backoff_;   // ant -> do not re-stage until this tick after max_stage_ticks release
     std::vector<std::vector<int32_t>> fields_;   // by link: the walking cost onto the drop tile from every tile, searched at fields_tick_
     std::vector<uint8_t> fields_mask_;       // the mask that fields_ were searched over (a refresh that finds the same mask and context keeps them: the walks are a function of it)
     WalkContext fields_ctx_;

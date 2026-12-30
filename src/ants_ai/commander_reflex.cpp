@@ -29,7 +29,18 @@ void CommanderBot::State::observe_hits(const BotView& v) {
             if (e->tile.chebyshev_dist(prev->second) > 2) continue;
             if (!best || rank(*e) < rank(*best)) best = e;
         }
-        if (best) struck[hit.ant] = {best->id, v.tick() + 40 + profile.reaction_delay};
+        if (best) {
+            struck[hit.ant] = {best->id, v.tick() + 40 + profile.reaction_delay};
+            if (params.peel_defense) {
+                auto& mem = members[hit.ant].memory;
+                if (mem.last_hit_tick && v.tick() <= mem.last_hit_tick + 60) {
+                    if (mem.recent_hits < 255) ++mem.recent_hits;
+                } else {
+                    mem.recent_hits = 1;
+                }
+                mem.last_hit_tick = v.tick();
+            }
+        }
     }
     previous_tiles.clear();
     for (const auto& a : v.mine()) previous_tiles.emplace(a.id, a.tile);
@@ -43,25 +54,86 @@ bool CommanderBot::State::attacking_squad(uint32_t enemy, const std::vector<cons
 }
 
 bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
+    const auto& home = v.map()->hill(v.seat());
     for (const auto& a : v.mine()) {
         const auto it = struck.find(a.id);
-        if (it == struck.end() || a.holding || a.carried_points || pilot(a.id) || a.id == reset_ant ||
-            !a.takes_orders() || members[a.id].recovering || members[a.id].action == Action::Heal) continue;
+        if (it == struck.end() || pilot(a.id) || a.id == reset_ant || !a.takes_orders()) continue;
+        auto& m = members[a.id];
+        const bool carrying = a.holding || a.carried_points > 0;
+        const bool dribble_break = params.peel_defense && m.memory.recent_hits >= 2;
+        // Never re-click an ant that is already actively walking away in a protected retreat (prevents APM loop).
+        if ((params.peel_defense || params.chase_leash) && !a.idle() && v.tick() < m.memory.retreat_until && !dribble_break)
+            continue;
+        if (!params.peel_defense) {
+            if (carrying || m.recovering || m.action == Action::Heal) continue;
+        } else {
+            if (m.action == Action::Heal && !dribble_break) continue;
+            if (m.recovering && !dribble_break) continue;
+            if (carrying) {
+                const bool bank_now = home.present && !fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4;
+                const bool multi_rush = rushing(v) && rushers.size() >= 2u;
+                const bool emergency = multi_rush || fire_caged || dribble_break || a.hp <= m.retreat_hp;
+                if (bank_now || !emergency) continue;
+            }
+        }
         for (const AntView* hostile : enemies(v)) {
             const auto& e = *hostile;
             if (e.id != it->second.enemy) continue;
+            const int32_t helper_r = params.peel_defense ? 2 : 1;
+            const bool include_carriers = params.peel_defense && (rushing(v) || fire_caged);
             int odds = power(a);
-            for (const auto& m : v.mine())
-                if (m.id != a.id && !m.holding && !m.carried_points && m.tile.chebyshev_dist(e.tile) <= 1) odds += power(m);
-            for (const auto& m : v.others()) {
-                const int gap = m.tile.chebyshev_dist(e.tile);
-                if (m.team != v.ally() && gap <= 2) odds -= power(m);
-                if (m.team == v.ally() && !m.holding && !m.carried_points && gap <= 1) odds += power(m);
+            for (const auto& mate : v.mine()) {
+                const int32_t dm = mate.tile.chebyshev_dist(e.tile);
+                if (mate.id == a.id || dm > helper_r) continue;
+                if (dm == 2 && mate.type != Type::Combat && mate.state != sim::UnitState::Attacking && !rushing(v)) continue;
+                if (!include_carriers && (mate.holding || mate.carried_points)) continue;
+                odds += power(mate);
             }
+            for (const auto& other : v.others()) {
+                const int gap = other.tile.chebyshev_dist(e.tile);
+                if (other.team != v.ally() && gap <= 2) odds -= power(other);
+                if (other.team == v.ally() && gap <= 1 && (include_carriers || (!other.holding && !other.carried_points)))
+                    odds += power(other);
+            }
+            const bool single_or_kill = e.hp <= blow_damage(a.type) ||
+                (a.hp >= 4 && enemy_strength(v, a.tile, 2) <= power(a) + 6);
+            const bool counter_dribble = dribble_break && single_or_kill && a.tile.chebyshev_dist(e.tile) <= 1 &&
+                                         (!home.present || a.tile.chebyshev_dist(home.entrance) > 5) &&
+                                         !on_mound(v.grid(), e.tile) && !v.powerup_at(e.tile);
+            const bool shore_bad = params.shore_safety && a.type != Type::Swimmer && e.hp > blow_damage(a.type) &&
+                                   odds <= 4 && self_drown_exposed(v, a, a.tile, 2);
+            const bool hill_bad = params.chase_leash &&
+                ((m.memory.shun_enemy == e.id && v.tick() < m.memory.shun_until) ||
+                 near_enemy_hill_danger(v, a, &e));
             Orders reply;
-            if (odds >= 0 && !on_mound(v.grid(), e.tile)) reply.attack({a.id}, e.tile, Priority::Urgent);
-            else reply.move({a.id}, queue_of(v), Priority::Urgent);
-            if (issue(v, out, reply.intents().front())) return true;
+            bool retreating = false;
+            const bool deep_retreat = a.type != Type::Combat || a.hp <= 6;
+            if (!hill_bad && (counter_dribble || (odds >= 0 && !shore_bad)) && !on_mound(v.grid(), e.tile) && !v.powerup_at(e.tile)) {
+                reply.attack({a.id}, e.tile, Priority::Urgent);
+            } else {
+                retreating = true;
+                Tile dest = queue_of(v);
+                if (params.peel_defense) {
+                    if (deep_retreat && home.present && v.hill_enterable() && !fire_caged && can_reach_home(v, a))
+                        dest = home.entrance;
+                    else if (params.shore_safety && shore_bad) {
+                        const Tile safe = safe_shore_tile(v, a);
+                        if (safe.x >= 0) dest = safe;
+                    }
+                }
+                reply.move({a.id}, dest, Priority::Urgent);
+            }
+            if (issue(v, out, reply.intents().front())) {
+                if (retreating && params.peel_defense && deep_retreat) {
+                    m.memory.retreat_until = v.tick() + 40;
+                    struck.erase(it);
+                }
+                if (counter_dribble) {
+                    m.recovering = false;
+                    m.memory.recent_hits = 0;
+                }
+                return true;
+            }
         }
     }
     return false;
@@ -88,6 +160,7 @@ bool CommanderBot::State::contact(const BotView& v, Orders& out) {
         for (const auto& a : v.mine()) {
             if (members[a.id].role != Role::Economy || a.tile.chebyshev_dist(e->tile) > 1 || a.holding || a.carried_points ||
                 ledger.rank(ledger.owner(a.id)) > 1 || !a.idle() || v.has_pending_path(a.id)) continue;
+            if (params.chase_leash && members[a.id].memory.shun_enemy == e->id && v.tick() < members[a.id].memory.shun_until) continue;
             if (ids.size() >= profile.max_ants_per_command) break;
             ids.push_back(a.id);
             odds += power(a);
@@ -176,7 +249,17 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
                 members[a.id].action == Action::Harvest && v.tick() >= members[a.id].memory.peel_until &&
                 (e.holding || e.carried_points || e.type != Type::Worker);
             if (a.holding || a.carried_points || (!a.idle() && !((intercept || peel) && a.takes_orders())) || v.has_pending_path(a.id) ||
-                members[a.id].action == Action::Heal || ready.size() >= profile.max_ants_per_command) continue;
+                members[a.id].action == Action::Heal ||
+                (params.chase_leash && members[a.id].memory.shun_enemy == e.id && v.tick() < members[a.id].memory.shun_until) ||
+                (params.peel_defense && v.tick() < members[a.id].memory.retreat_until) ||
+                (params.colony_hygiene && sole_fire_vip(v, a) && d > 1) ||
+                ready.size() >= profile.max_ants_per_command) continue;
+            if (params.shore_safety && a.type != Type::Swimmer && e.hp > blow_damage(a.type)) {
+                const int32_t sx = a.tile.x > e.tile.x ? 1 : (a.tile.x < e.tile.x ? -1 : 0);
+                const int32_t sy = a.tile.y > e.tile.y ? 1 : (a.tile.y < e.tile.y ? -1 : 0);
+                const Tile app = d <= 1 ? a.tile : Tile{e.tile.x + sx, e.tile.y + sy};
+                if (self_drown_exposed(v, a, app, 2)) continue;
+            }
             ready.push_back(&a);
             friendly += power(a);
             adjacent |= d <= 1;

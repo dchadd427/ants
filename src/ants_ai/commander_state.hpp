@@ -66,6 +66,20 @@ struct CommanderBot::State {
             uint64_t forage_until{};       // ... and it may be sent elsewhere from then on
             Tile ring_stand{-1, -1};       // Phase 25: the tile beside a hole ring this Fire Ant was sent to
             bool ring_sync{};              // Phase 25: it began refreshing a hole ring: it refreshes every tired wall
+            // Phase 26 (#724): persistent per-ant chase, retreat, and dribble-break memory.
+            uint32_t chase_target{};       // enemy ant id currently being chased (0 = none)
+            Tile chase_anchor{-1, -1};     // anchor tile when chase began
+            int32_t chase_leash{};         // max distance from anchor (8 Workers, 12 guards, 14 Combat)
+            uint64_t chase_started{};      // tick when chase began
+            uint64_t chase_last_hit{};     // tick target last took damage (or chase_started)
+            uint8_t chase_target_hp{};     // last observed HP of chase_target
+            uint64_t retreat_until{};      // protected retreat lock (40 ticks) against pursue()/combat()/harvest
+            uint64_t last_hit_tick{};      // last tick this ant took a melee hit
+            uint8_t recent_hits{};         // adjacent hits taken within 60 ticks (dribble-break)
+            uint32_t shun_enemy{};         // per-ant recently leashed enemy id (anti ping-pong)
+            uint64_t shun_until{};         // per-ant shun expiry tick
+            uint64_t leash_until{};        // cooldown after a leash recall so Part 2 never re-clicks retreating ants
+            uint64_t ordered_move_until{}; // tick until which Walking is an explicit GroupMove, not an engine 0x0F auto-engage
         } memory;
     };
     struct Budget {
@@ -228,6 +242,7 @@ struct CommanderBot::State {
     Budget demand{};
     void allocate(const BotView& v, Budget budget);
     bool valid_click(const BotView& v, const Intent& intent) const;
+    bool resolve_click(const BotView& v, Intent& intent, bool* detoured = nullptr) const;
     bool issue(const BotView& v, Orders& out, Intent intent, const Orders* batch = nullptr);
     void run(const BotView& v, Orders& out);
     Role assignment(uint32_t id) const;
@@ -479,6 +494,37 @@ struct CommanderBot::State {
     bool ring_work(const BotView& v, Orders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre);
     bool keep_ring(const BotView& v, Orders& out);
     bool step_ring(const BotView& v, Orders& out);
+
+    // Phase 26 (#724): Tier-1 Survival & Recovery (commander_survival.cpp).
+    bool static_map_open{};                                      // tick-0 map has >=1 statically reachable pile
+    bool fire_caged{};                                           // live fire walls cut off home.starts (distinct from static sealed)
+    bool cage_alert{};                                           // enemy Fire Ant actively lighting walls near home.entrance
+    uint32_t cage_caster{};                                      // enemy Fire Ant building a cage near home
+    Tile cage_breach_tile{-1, -1};                               // best blocking fire tile to extinguish to open home
+    std::set<std::pair<int32_t, int32_t>> known_home_fires;      // non-east fire walls seen within 6 tiles of home
+    std::vector<std::pair<uint64_t, Tile>> recent_home_fires;    // newly lit non-east fire walls near home in last 300 ticks
+    bool last_issue_detoured{};                                  // true when issue() substituted a BombDetour waypoint
+    uint32_t pending_attack_target{};                            // enemy id targeted by the in-flight GroupAttack
+    uint8_t pending_attack_hp{};                                 // its HP at issue() time
+    Tile pending_attack_anchor{-1, -1};                          // optional caller-supplied chase anchor
+    int32_t pending_attack_leash{};                              // optional caller-supplied chase leash
+    uint64_t rush_peel_after{};                                  // brief anti-spam throttle on rally moves
+    uint64_t shore_dodge_after{};                                // brief anti-spam throttle on shoreline dodges
+    uint64_t cage_attack_after{};                                // brief anti-spam throttle on cage-alert focus-fire
+    bool has_walkable_neighbor(const BotView& v, Tile t) const;
+    bool can_reach_home(const BotView& v, const AntView& a) const;
+    bool has_tight_home_fire_cage(const BotView& v) const;
+    void update_fire_cage(const BotView& v);
+    bool step_cage_breach(const BotView& v, Orders& out);
+    bool step_leash_chases(const BotView& v, Orders& out);
+    bool step_rush_peel(const BotView& v, Orders& out);
+    bool self_drown_exposed(const BotView& v, const AntView& a, Tile pos, int32_t enemy_radius = 4) const;
+    Tile safe_shore_tile(const BotView& v, const AntView& a) const;
+    bool near_enemy_hill_danger(const BotView& v, const AntView& a, const AntView* foe) const;
+    bool sole_fire_vip(const BotView& v, const AntView& a) const;
+    bool strategic_hatch(const BotView& v) const;
+    bool ally_cage_rescue(const BotView& v, Orders& out);
+    bool issue_recall_or_stop(const BotView& v, Orders& out, const AntView& a, Tile preferred);
 };
 
 }  // namespace ants::ai

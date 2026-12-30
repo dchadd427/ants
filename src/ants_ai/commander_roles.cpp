@@ -40,6 +40,11 @@ bool CommanderBot::State::cast(const BotView& v, Orders& out, const AntView& a, 
     Orders order;
     order.special(a.id, site);
     if (!issue(v, out, order.intents().front())) return false;
+    if (last_issue_detoured) {
+        m.action = Action::Harvest;
+        m.retry = v.tick() + 15;
+        return true;
+    }
     m.action = action;
     m.site = site;
     m.retry = v.tick() + profile.reaction_delay + 40;
@@ -204,10 +209,12 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
         if (long_haul && std::any_of(members.begin(), members.end(), [&](const auto& m) {
             return m.second.retry > v.tick() && m.second.site.chebyshev_dist(p.tile) <= 2;
         })) continue;
+        const bool urgent_fire_hat = params.cage_breach && fire_caged && p.kind == Type::Fire;
         for (const auto& a : v.mine()) {
             if ((long_haul || crossing.active()) && (v.has_pending_path(a.id) || v.tick() < members[a.id].retry)) continue;
-            if (assignment(a.id) != Role::Economy || a.type != Type::Worker || !a.idle() || a.holding || members[a.id].role != Role::Economy ||
-                members[a.id].action != Action::Harvest || a.tile.chebyshev_dist(p.tile) >= distance) continue;
+            const bool type_ok = a.type == Type::Worker || (urgent_fire_hat && a.type != Type::Fire);
+            if (!urgent_fire_hat && (assignment(a.id) != Role::Economy || members[a.id].role != Role::Economy || members[a.id].action != Action::Harvest)) continue;
+            if (!type_ok || !a.idle() || a.holding || a.tile.chebyshev_dist(p.tile) >= distance) continue;
             distance = a.tile.chebyshev_dist(p.tile);
             worker = &a;
             choice = &p;

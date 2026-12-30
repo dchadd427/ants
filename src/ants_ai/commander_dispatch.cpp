@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "ants_ai/bomb_detour.hpp"
+
 namespace ants::ai {
 
 std::vector<const AntView*> CommanderBot::State::drown_fighters(const BotView& v) {
@@ -66,6 +68,29 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
     }
     tactics.island_play = true;
     if (connected) {
+        if (params.island_survival) {
+            const size_t swimmers = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+                return a.type == Type::Swimmer && a.hp > 0;
+            }));
+            // Keep early flower staging uncapped until our core Swimmer fleet is built, then cap surplus staging at 400 ticks.
+            {
+                auto sp = recruits.params();
+                sp.max_stage_ticks = swimmers >= 4u ? 400u : 0u;
+                recruits.set_params(sp);
+            }
+            const bool has_walkers = swimmers < v.mine().size();
+            tactics.wants[static_cast<size_t>(Type::Swimmer)] = has_walkers ? 4u : 0u;
+            const bool swimmers_staffed = swimmers >= 2u;
+            // Gate endraid on connected maps until Swimmers are staffed, while preserving Phase 25's proven task order.
+            tactics.endraid = swimmers_staffed && v.tick() >= tactics.plan.endraid_from;
+            tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2u : 0u;
+            tactics.plan.bridge_loaded = has_walkers && staffed && ferrying;
+            raiders.set_launching(true);
+            if (dispatch_task(raiders, v, out) || dispatch_task(tokens, v, out) || dispatch_task(link, v, out)) return true;
+            if (dispatch_task(crew, v, out) || dispatch_task(miners, v, out)) return true;
+            if ((has_walkers || tactics.endraid) && dispatch_task(recruits, v, out)) return true;
+            return dispatch_task(traps, v, out);
+        }
         tactics.wants[static_cast<size_t>(Type::Swimmer)] = 4;
         tactics.endraid = v.tick() >= tactics.plan.endraid_from;
         tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
@@ -147,14 +172,45 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     uint32_t accepted = 0;
     for (const auto& in : candidates.intents()) {
         if (in.chain && in.chain == accepted) continue;
-        const bool answer = &task == &team_brawl && !in.command.ants.empty() && team_brawl.answering(in.command.ants.front());
-        const bool split = !answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
-            v.mine().size() > 1 && in.command.type == sim::CommandType::GroupAttack && in.command.ants.size() == 1;
-        if (!split && issue(v, out, in, &candidates)) {
-            accepted = in.chain;
-            if (answer) reflex = response = true;
+        Intent prop = in;
+        bool filtered_walk = false;
+        // Phase 26: on connected island maps, filter non-Swimmer harvest intents by ant_component / live walk so
+        // HarvestTask rotates cleanly instead of looping "no_walk" rejections.
+        if (params.island_survival && connected && &task == &harvest && prop.command.type == sim::CommandType::GroupMove &&
+            !prop.chain && !prop.pickup && !prop.command.ants.empty()) {
+            const Tile target_tile{prop.command.tile_x, prop.command.tile_y};
+            if (target_tile != v.map()->hill(v.seat()).entrance && !v.grid().has_bomb_at(target_tile)) {
+                const int32_t target_comp = v.map()->ant_component(v.seat(), target_tile);
+                std::vector<uint32_t> ok_ants;
+                ok_ants.reserve(prop.command.ants.size());
+                for (const uint32_t id : prop.command.ants) {
+                    const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
+                    if (it == v.mine().end() || it->type == Type::Swimmer) {
+                        ok_ants.push_back(id);
+                        continue;
+                    }
+                    const int32_t ant_comp = v.map()->ant_component(v.seat(), it->tile);
+                    if ((target_comp >= 0 && ant_comp == target_comp) ||
+                        EngineWalks(v).click(*it, target_tile) != EngineWalks::Walk::None) {
+                        ok_ants.push_back(id);
+                    }
+                }
+                if (ok_ants.empty()) {
+                    filtered_walk = true;
+                } else {
+                    prop.command.ants = std::move(ok_ants);
+                }
+            }
         }
-        else task.on_command(in.command, &task == &doorway ? Fate::Filtered : Fate::Expired, v.tick());
+        const bool answer = &task == &team_brawl && !prop.command.ants.empty() && team_brawl.answering(prop.command.ants.front());
+        const bool split = !answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
+            v.mine().size() > 1 && prop.command.type == sim::CommandType::GroupAttack && prop.command.ants.size() == 1;
+        if (!filtered_walk && !split && issue(v, out, prop, &candidates)) {
+            accepted = prop.chain;
+            if (answer) reflex = response = true;
+        } else {
+            task.on_command(in.command, (&task == &doorway || filtered_walk) ? Fate::Filtered : Fate::Expired, v.tick());
+        }
     }
     return !out.intents().empty();
 }

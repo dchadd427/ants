@@ -57,6 +57,18 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             member.retry = 0;
             member.waiting = false;
         }
+        if (a.idle() && !v.has_pending_path(a.id)) {
+            member.memory.chase_target = 0;
+        } else if (params.chase_leash && member.memory.chase_target != 0) {
+            for (const AntView* foe : enemies(v)) {
+                if (foe->id != member.memory.chase_target) continue;
+                if (member.memory.chase_target_hp && foe->hp < member.memory.chase_target_hp) {
+                    member.memory.chase_last_hit = v.tick();
+                }
+                member.memory.chase_target_hp = foe->hp;
+                break;
+            }
+        }
         if (a.type == Type::Bomber) {
             ++stats.bomber_samples;
             if (a.idle() && !a.holding && !v.has_pending_path(a.id)) ++stats.bomber_idle;
@@ -71,6 +83,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             }
         }
     }
+    update_fire_cage(v);
     update_defense(v);
     // Phase 20: an early rush replans at once (next_plan = 0).
     watch_rush(v);
@@ -102,13 +115,16 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     static constexpr StepRow kLook[] = {
         {"heal", &State::step_heal},                         // hurt ants walk home or bite a Cheerio
         {"lost_target", &State::step_lost_target},           // the squad's victim is gone: step off a hazard edge
+        {"leash_chases", &State::step_leash_chases},         // Phase 26: recall stale/deep chases, 0x0F auto-engages, shore danger
         {"brawl", &State::step_brawl},                       // 187: the brawl owns the look
         {"hop", &State::step_hop},                           // finish an armed Bomber hop before anything else
+        {"cage_breach", &State::step_cage_breach},           // Phase 26: prevent & breach dynamic fire cages before anything else
         {"repair_first", &State::step_repair_first},         // after two thefts the wall keeper goes first
         {"escort_pickup", &State::step_escort_pickup},
         {"repair", &State::step_repair},
         {"ring", &State::step_ring},                         // Phase 25: keep our (or the ally's) hole ring alive
         {"reflexes", &State::step_reflexes},                 // retaliation, then (2v2) adjacent contact
+        {"rush_peel", &State::step_rush_peel},               // Phase 26: Score-mode all-hands anti-rush peel & rally
         {"punish_rush", &State::step_punish_rush},
         {"guard_hill", &State::step_guard_hill},             // Phase 22: swarm a Thief closing on our hill
         {"claim_adjacent", &State::step_claim_adjacent},
@@ -161,19 +177,25 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
             params.bomber_meta) m.action = Action::Harvest;
         if (escort_opening) m.retreat_hp = 3;
         else if (!m.retreat_hp) m.retreat_hp = 2 + static_cast<int>(rng.below(3));
+        const int effective_retreat_hp = (params.colony_hygiene && sole_fire_vip(v, a) && enemy_near(v, a.tile, 4) &&
+                                          escorts_near(v, a) == 0) ? std::max(m.retreat_hp, 6) : m.retreat_hp;
         const bool finish_hit = !m.recovering && !escort_opening && any_enemy(v, [&](const AntView& e) {
             return e.hp <= 2 && a.tile.chebyshev_dist(e.tile) <= 1;
         });
-        const bool retreat = m.recovering || (a.hp <= m.retreat_hp && !finish_hit);
+        const bool retreat = m.recovering || (a.hp <= effective_retreat_hp && !finish_hit);
         if (!retreat && m.action == Action::Heal) m.action = Action::Harvest;
-        if (!retreat || !a.takes_orders() || a.holding || !home.present || !v.hill_enterable()) continue;
+        const bool hurt_carrier = params.peel_defense && a.holding && a.hp <= effective_retreat_hp && !finish_hit &&
+            home.present && a.tile.chebyshev_dist(home.entrance) > 5 && v.tick() >= m.retry &&
+            (a.idle() || enemy_near(v, a.tile, 4));
+        if (!retreat || !a.takes_orders() || (a.holding && !hurt_carrier) || !home.present || !v.hill_enterable()) continue;
+        if (params.cage_breach && fire_caged && !can_reach_home(v, a)) continue;
         const bool chased = enemy_near(v, a.tile, 4);
-        const bool regroup = m.recovering && a.hp == 10;
+        const bool regroup = !hurt_carrier && m.recovering && a.hp == 10;
         if (regroup && a.tile.chebyshev_dist(queue_of(v)) <= 3) continue;
         if (m.action == Action::Heal && !a.idle() && !(m.heal_bite && chased)) continue;
         Tile destination = regroup ? queue_of(v) : home.entrance;
         if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
-        if (!m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
+        if (!hurt_carrier && !m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
             const auto bite = heal_food(v, a);
             if (bite.x >= 0) {
                 Orders nibble;
@@ -187,7 +209,7 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
             }
         }
         std::vector<uint32_t> patients{a.id};
-        if (m.recovering && v.bombs().empty()) {
+        if (!hurt_carrier && m.recovering && v.bombs().empty()) {
             for (const auto& partner : v.mine()) {
                 const auto& other = members[partner.id];
                 if (partner.id == a.id || !other.recovering || other.action == Action::Heal ||
@@ -202,6 +224,7 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
             for (auto id : patients) {
                 members[id].action = Action::Heal;
                 members[id].heal_bite = false;
+                if (params.peel_defense && hurt_carrier) members[id].retry = v.tick() + 60;
             }
             return true;
         }

@@ -58,17 +58,34 @@ void CommanderBot::State::update_defense(const BotView& v) {
         }
         if (a.type != Type::Combat) continue;
         if (a.hp == 10) m.recovering = false;
-        if (a.hp < 10 && v.hill_enterable()) {
+        const bool home_ok = !params.peel_defense || can_reach_home(v, a);
+        if (params.peel_defense && m.recovering && !home_ok) m.recovering = false;
+        if (a.hp < 10 && v.hill_enterable() && home_ok) {
             int opponents = 0;
-            for (const AntView* e : enemies(v))
-                if (a.tile.chebyshev_dist(e->tile) <= 3) opponents += power(*e);
+            int enemy_count = 0;
+            int32_t nearest_enemy_d = 100;
+            for (const AntView* e : enemies(v)) {
+                const int32_t d = a.tile.chebyshev_dist(e->tile);
+                if (d <= 3) {
+                    opponents += power(*e);
+                    ++enemy_count;
+                    nearest_enemy_d = std::min(nearest_enemy_d, d);
+                }
+            }
             int backup = 0;
             for (const auto& ally : v.mine()) {
                 if (ally.id != a.id && ally.type == Type::Combat && ally.tile.chebyshev_dist(a.tile) <= 2)
                     backup += power(ally) / 3;
             }
-            const bool edge = opponents && on_hazard_edge(v.grid(), a.tile, a.type);
-            m.recovering |= a.hp <= 3 || (a.hp <= 6 && opponents >= power(a) + backup) || (edge && a.hp <= 8);
+            const bool edge = opponents && (on_hazard_edge(v.grid(), a.tile, a.type) ||
+                (params.shore_safety && self_drown_exposed(v, a, a.tile, 2)));
+            const bool winning_1v1 = params.peel_defense && a.hp >= 5 && enemy_count == 1 && nearest_enemy_d <= 1 &&
+                power(a) > enemy_strength(v, a.tile, 5) && !(params.shore_safety && self_drown_exposed(v, a, a.tile, 2));
+            if (winning_1v1) {
+                m.recovering = false;
+            } else {
+                m.recovering |= a.hp <= 3 || (a.hp <= 6 && opponents >= power(a) + backup) || (edge && a.hp <= 8);
+            }
         }
         regroup |= m.recovering && m.role == Role::Assault;
         if (!m.recovering && !a.holding && !a.carried_points && a.takes_orders()) ++ready;
@@ -78,7 +95,8 @@ void CommanderBot::State::update_defense(const BotView& v) {
         target = 0;
         for (const auto& a : v.mine()) {
             auto& m = members[a.id];
-            if (a.type == Type::Combat && m.role == Role::Assault) m.recovering = true;
+            if (a.type == Type::Combat && m.role == Role::Assault && (!params.peel_defense || can_reach_home(v, a)))
+                m.recovering = true;
         }
     }
     if (can_escort && ready < 2 && (v.ally() >= sim::MAX_PLAYERS || opening_crew > 4)) next_plan = 0;
@@ -95,7 +113,13 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         if (e.state == sim::UnitState::Knockback || e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
         if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(v.map()->hill(v.seat()).raid) > 14) continue;
         // Phase 23.1: on the leash an enemy on a power-up hat (it cannot be hurt there) is no prey.
-        if (leash && !threat_ok(v, e, kSkipMound | kSkipHats)) continue;
+        // Phase 26: make kSkipMound | kSkipHats unconditional when smart_clicks is on.
+        if ((leash || params.smart_clicks) && !threat_ok(v, e, kSkipMound | kSkipHats)) continue;
+        if (params.chase_leash && !fighters.empty() &&
+            std::all_of(fighters.begin(), fighters.end(), [&](const AntView* f) {
+                const auto it = members.find(f->id);
+                return it != members.end() && it->second.memory.shun_enemy == e.id && v.tick() < it->second.memory.shun_until;
+            })) continue;
         // Knockback can split the formation. Retarget from the nearest
         // available escort, giving a carrier a six-tile head start.
         int distance = 10000;
@@ -120,6 +144,13 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     // opponents while the ready group focuses a fresh target.
     for (const auto* a : fighters) {
         if (!a->takes_orders() || (!a->idle() && a->tile.chebyshev_dist(prey->tile) > 5)) continue;
+        if (params.peel_defense && v.tick() < members[a->id].memory.retreat_until) continue;
+        if (params.shore_safety && a->type != Type::Swimmer && prey->hp > blow_damage(a->type)) {
+            const int32_t dx = a->tile.x > prey->tile.x ? 1 : (a->tile.x < prey->tile.x ? -1 : 0);
+            const int32_t dy = a->tile.y > prey->tile.y ? 1 : (a->tile.y < prey->tile.y ? -1 : 0);
+            const Tile app = a->tile.chebyshev_dist(prey->tile) <= 1 ? a->tile : Tile{prey->tile.x + dx, prey->tile.y + dy};
+            if (self_drown_exposed(v, *a, app, 2)) continue;
+        }
         // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
         if (leash && a->tile.chebyshev_dist(prey->tile) > static_cast<int>(params.combat_leash)) continue;
         pack.push_back(a->id);
@@ -171,6 +202,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     for (const auto& a : v.mine()) {
         if (members[a.id].role != Role::Assault) continue;
         if (members[a.id].recovering) continue;
+        if (params.peel_defense && v.tick() < members[a.id].memory.retreat_until) continue;
         if (members[a.id].action == Action::Heal || a.holding || a.carried_points) {
             continue;
         }
@@ -194,6 +226,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     if (!brawl && plan.goal == ColonyGoal::Defend && pack.size() == 1 && phase != SquadPhase::Withdraw) {
         for (const AntView* hostile : enemies(v)) {
             const auto& e = *hostile;
+            if (params.smart_clicks && !threat_ok(v, e, kSkipHats | kSkipMound)) continue;
             if (e.tile.chebyshev_dist(home.raid) > 8 || (e.type != Type::Thief && lead.chebyshev_dist(e.tile) > 3)) continue;
             if (target == e.id && !fighters.front()->idle() && lead.chebyshev_dist(e.tile) > 1) return false;
             Orders strike;

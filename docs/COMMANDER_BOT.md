@@ -2,6 +2,40 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 26 Tier-1 Survival & Recovery (Refs #724)
+
+**TL;DR** Seven opt-in survival and recovery pillars for Hard `CommanderBot` (`commander_survival.cpp` plus targeted fixes across `commander_bot.cpp`, `commander_reflex.cpp`, `commander_squad.cpp`, `commander_steps.cpp`, `commander_steps_bridged.cpp`, `commander_steps_open.cpp`, `commander_strategy.cpp`, `commander_team.cpp`, `commander_economy.cpp`, `commander_dispatch.cpp`, `commander_ring.cpp`, `commander_roles.cpp`, `commander_vault.cpp`, `commander_bomber.cpp`, `commander_drown.cpp`, `bot_view.cpp`, and `island_swarm.cpp`). Every pillar is gated behind a `0..1` `CommanderParams` knob enabled on Hard; setting all seven to `0` preserves bit-for-bit Phase 25 parity, and `StandardBot` self-play remains byte-identical. Hard APM, selection limits, and reaction delay are unchanged.
+
+### Pillars
+
+1. **Dynamic fire-cage separation, prevention, and breach (`cage_breach`):** Separates live `fire_caged` (map had reachable food without fire, but live walls seal `home.starts`) from tick-0 static `sealed` islands so `Budget{}` is never zeroed and `step_sealed` never starves combat/breaching/hatching. `step_cage_breach` focus-fires an enemy Fire Ant lighting `>= 2` hostile walls near `home.entrance`, extinguishes blocking/fresh cage walls with a living Fire Ant, breaks the Worker-only hat lock when `living_fire == 0` (also fixing hardcoded `Type::Bomber` in `vault_orders`), suppresses futile non-Fire banking while caged, and allows hatching while caged.
+2. **Smarter click validation (`smart_clicks`):** Allows legal `GroupAttack` onto fire-wall tiles that have a walkable adjacent tile, substitutes safe `BombDetour` waypoints instead of dropping as `bomb_route`, filters emergency `GroupAttack` packs per member so one ineligible ant does not drop the whole pack, enforces `kSkipHats | kSkipMound` unconditionally in `pursue()` and single-defender `Defend`, and uses fast bomber perimeter sweep retries.
+3. **Persistent chase memory & smart leash (`chase_leash`):** Tracks `{chase_target, chase_anchor, chase_leash, chase_started, chase_last_hit, retreat_until, shun_enemy, leash_until, ordered_move_until}` per ant on `Member::Memory`. `step_leash_chases` recalls bad targets, outnumbered deep chases `<= 7` tiles of an enemy hill (including untracked engine `0x0F` auto-engages), long kited chases, and 160-tick stale chases with a `Stop` fallback when `valid_click()` rejects a move.
+4. **Anti-rush peel, carrier combat, symmetric `retaliate()`, and `m.recovering` fixes (`peel_defense`):** Expands `watch_rush()` to all ant types and all-game multi-ant rushes without needlessly flipping macro `ColonyGoal::Defend` on midfield skirmishes; adds Score-mode `step_rush_peel` mobilizing nearby Workers/carriers (`> 4` tiles from entrance) while letting close carriers bank first; heals wounded carriers in `step_heal()`; counts own helpers symmetrically within 2 tiles in `retaliate()` with `home.entrance` retreat + 40-tick lock (preserving healthy Assault pairs); clears `m.recovering` when home is unreachable or in a winning 1v1; and adds a dribble-break counter-punch.
+5. **Four-tile self-drowning safety (`shore_safety`):** Reuses reverse `knock_flight()` at range 4 so non-Swimmers avoid shoreline knockback lines, dodge exposed edges to verified reachable safe tiles, and skip suicidal shoreline chases.
+6. **ISLANDS survival & zero ghost bridges (`island_survival`):** Runs hatching, doorstep `cargo_guard` (expanded to all hostile intruder types on the home island), and `drown` alongside bridged-map ferry/economy without stalling Swimmer recruitment; early-outs `widen()`/`extend_crossing()` when zero non-Swimmers exist; gates `endraid` until Swimmers are staffed; caps surplus `SwarmTask` staging at 400 ticks once the Swimmer fleet is built; and filters unreachable non-Swimmer harvests cleanly.
+7. **2v2 colony hygiene, individual score, Sole Fire VIP, and strategic hatching (`colony_hygiene`):** Adds `TeamRow::individual_score` / `BotView::individual_score()` so Thieves skip 0-point hills and `ally_ring` never abandons our own open/rich hill for a 0-point ally; detects enemy Fire siegers in `ally_defense()` + ally cage rescue; yields clearly closer safe ally home piles; keeps an unescorted sole living Fire Ant on safe home food (without aborting active enemy-hill locks/playbooks); and allows strategic replacement hatching down to 2,400 ticks left while respecting `team_hatch_cap` and `hatch_pays()`.
+
+### Knobs (`CommanderParams`, `bot_arena commander+K=V`, `tools/league.py`)
+
+| Knob | Default | Max | Off | Pillar |
+| --- | ---: | ---: | ---: | --- |
+| `cage_breach` | 1 | 1 | 0 | Dynamic fire-cage separation, prevention, breach, non-Worker Fire recovery |
+| `smart_clicks` | 1 | 1 | 0 | Fire-tile `GroupAttack`, `BombDetour` waypoint emit, per-member filtering |
+| `chase_leash` | 1 | 1 | 0 | Per-ant chase memory, `<= 7`-tile enemy-hill guard, anchor & 160-tick leash |
+| `peel_defense` | 1 | 1 | 0 | All-game rush watch, `step_rush_peel`, symmetric `retaliate()`, `m.recovering` fixes |
+| `shore_safety` | 1 | 1 | 0 | 4-tile directional water knockback exposure & safe-tile shore dodge |
+| `island_survival` | 1 | 1 | 0 | Bridged-map hatching/combat, zero ghost bridges, `SwarmTask` staging cap |
+| `colony_hygiene` | 1 | 1 | 0 | Individual hill score, ally Fire defense/yield, Sole Fire VIP, strategic hatching |
+
+### Verification Summary
+
+- **Benchmarks (`bot_arena`, Hard, mirrored seats):**
+  - Phase 26 Hard vs Phase 25 Hard: TREASURE 1v1 **16W-0D-8L (66.7%, avg 2472 vs 2315)**, TREASURE 2v2 **8W-0D-12L (40.0%)**, ISLANDS 1v1 **10W-0D-14L (avg 2410 vs 2417)**, TINY 1v1 **12W-0D-12L (50.0%, avg 1474 vs 1448)**, SMALL 1v1 **13W-0D-11L (54.2%)**, SMALL 2v2 **10W-0D-10L (50.0%, avg 1944 vs 1884)**, 187 (4 maps) **23W-0D-25L (47.9%)**.
+  - Adversarial survival gauntlet (TREASURE 1v1, 16 mirrored games): **16-0 vs `rusher:hard` (+1402)**, **16-0 vs `aggressor:hard` (+1780)**, **16-0 vs `saboteur:hard` (+2075)**, **14-2 vs `gang:hard` (+885)**.
+  - Phase 26 Hard vs `standard:hard`: TREASURE 2v2 **7W-1D-4L (62.5%, avg 4522 vs 3774)**, TINY 1v1 **9W-0D-7L (56.2%)**, SMALL 1v1 **8W-0D-8L (50.0%)**.
+- **Tests & checks:** 12 new `Commander P26.1`–`P26.12` unit/scenario tests (147/147 Commander tests passing), full `test_ai`, `test_fog_bots`, `test_ai_islands`, `tools/league.py --smoke`, strict GCC 15 (`-Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -Woverlength-strings -Werror`, 0 warnings), and LF-normalized `tools/mutate.py --check` across all 6 touching mutant specs (0 inapplicable).
+
 ## Phase 25 hole rings kept alive: own hill, ally hill and lock (Issue #711)
 
 **TL;DR** Three Fire Ant habits from David's 2v2 replay review, in `commander_ring.cpp`. (1) **Own hole ring**: a wall about to burn out is put out and lit again at once by the Fire Ant standing beside it. The hole is open for a single look instead of a burn-out plus the walk back. (2) **Ally hole ring** (2v2): when the ally has no Fire Ant near its hill, ours lights the ally's hole ring and keeps it. (3) The same put-out-and-relight keeps a **shut enemy-hill lock** from opening. Benchmarks against `standard:hard` showed that keeping a hole shut all the time *loses*. The burn-out gaps are bait: enemy Thieves walk in, `thief_guard` kills them, and the Thief hats they drop feed our own raids. So both hole rings are kept only after `ring_thefts` (4) thefts at that hole, when the bait has stopped working. TRUE 2v2 (`--teams 0+3`, 480 games): **342.5 = 342.5** (Phase 24.1), with the rings active in about one game in ten. 1v1 Score (240) and 187 (120) are hash-identical to Phase 24.1. Every knob at 0 is hash-identical to Phase 24.1. Also fixes the Clang `-Wc++20-extensions` warning in `commander_bomb_sites.cpp` (a lambda captured a structured binding).

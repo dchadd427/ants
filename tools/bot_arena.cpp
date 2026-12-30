@@ -1364,6 +1364,12 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.ring_refreshes) j.field("ring_refreshes", c.ring_refreshes);
                 if (c.ring_lights) j.field("ring_lights", c.ring_lights);
                 if (c.ally_ring_plans) j.field("ally_ring_plans", c.ally_ring_plans);
+                if (c.cage_breaches) j.field("cage_breaches", c.cage_breaches);
+                if (c.bomb_detour_emits) j.field("bomb_detour_emits", c.bomb_detour_emits);
+                if (c.chase_leashes) j.field("chase_leashes", c.chase_leashes);
+                if (c.rush_peels) j.field("rush_peels", c.rush_peels);
+                if (c.drown_dodges) j.field("drown_dodges", c.drown_dodges);
+                if (c.island_hatches) j.field("island_hatches", c.island_hatches);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

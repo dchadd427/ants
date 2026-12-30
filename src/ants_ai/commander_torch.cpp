@@ -321,7 +321,8 @@ bool CommanderBot::State::torch_opening(const BotView& v, uint8_t enemy) const {
     // 2v2 MEDIUM, seeds 31-90: 114 of 120 without the mid-game lock, 109.5 with it (our Thieves need those doors open).
     if (v.ally() < sim::MAX_PLAYERS && params.torch_opportunist < 2) return false;
     // A team that never had a Fire Ant counts once it banks after torch_open_tick.
-    if (!torch_lost[enemy] && (!params.torch_open_tick || v.tick() < params.torch_open_tick || v.rows()[enemy].score <= 0))
+    const int32_t enemy_score = params.colony_hygiene ? v.rows()[enemy].individual_score : v.rows()[enemy].score;
+    if (!torch_lost[enemy] && (!params.torch_open_tick || v.tick() < params.torch_open_tick || enemy_score <= 0))
         return false;
     const auto& their = v.map()->hill(enemy);
     const auto hats = static_cast<int32_t>(params.torch_hat_radius);

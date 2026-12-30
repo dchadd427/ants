@@ -109,6 +109,12 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     crew.attach(&crossing);
     link.attach(&crossing);
     recruits.attach(&crossing);
+    if (params.island_survival) {
+        auto sp = recruits.params();
+        // Keep initial flower staging uncapped until the Swimmer fleet is built; capped to 400 once staffed (>=4).
+        sp.max_stage_ticks = 0;
+        recruits.set_params(sp);
+    }
     ledger.set_rank(raiders.id(), 6);
     ledger.set_rank(breach.id(), 7);
     ledger.set_rank(link.id(), 5);
@@ -142,7 +148,13 @@ bool CommanderBot::State::on_mound(const sim::Grid& grid, Tile t) {
 }
 
 bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) const {
-    const auto& c = intent.command;
+    Intent copy = intent;
+    return resolve_click(v, copy, nullptr);
+}
+
+bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* detoured) const {
+    if (detoured) *detoured = false;
+    auto& c = intent.command;
     const auto reject = [&](const char* why) {
         if (trace) emit_bot_trace_suppress(*trace, v.tick(), v.seat(), why, c);
         return false;
@@ -168,60 +180,133 @@ bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) co
             })) return reject("lost_target");
             if (on_mound(v.grid(), t)) return reject("mound");
         }
+        const bool filter_members = params.smart_clicks && !intent.chain && c.type == Kind::GroupAttack &&
+                                    intent.priority == Priority::Urgent && c.ants.size() > 1;
+        const bool fire_tile_ok = params.smart_clicks && c.type == Kind::GroupAttack &&
+                                  v.grid().has_fire_at(t) && !v.grid().has_bomb_at(t) &&
+                                  (v.grid().terrain_class_at(t) != sim::movement::kTerrainWater ||
+                                   v.grid().get_cell(t).has_completed_bridge());
         bool close_attack = c.type == Kind::GroupAttack;
         bool launch = false;
+        std::vector<uint32_t> kept_ants;
+        if (filter_members) kept_ants.reserve(c.ants.size());
+        const char* last_why = "unavailable";
         for (const auto id : c.ants) {
-            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
-            if (it == v.mine().end() || !it->takes_orders()) return reject("unavailable");
-            const auto member = members.find(id);
-            if (member != members.end()) {
-                const auto& m = member->second;
-                if (m.recovering && (c.type != Kind::GroupMove || intent.priority != Priority::Urgent)) return reject("recovering");
-                if (repairing && m.role == Role::Fire && !it->holding && !it->carried_points &&
-                    t != v.map()->hill(v.seat()).entrance) {
-                    const auto ring = east_tiles(v.map()->hill(v.seat()));
-                    const bool ignite = c.type == Kind::GroupSpecial && std::find(ring.begin(), ring.end(), t) != ring.end();
-                    const bool aside = c.type == Kind::GroupMove && intent.priority == Priority::Urgent;
-                    if (!ignite && !aside) return reject("wall");
+            const auto check_ant = [&](const char*& why) -> bool {
+                const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
+                if (it == v.mine().end() || !it->takes_orders()) { why = "unavailable"; return false; }
+                const auto member = members.find(id);
+                if (member != members.end()) {
+                    const auto& m = member->second;
+                    const bool dribble_ok = params.peel_defense && c.type == Kind::GroupAttack &&
+                        intent.priority == Priority::Urgent && m.memory.recent_hits >= 2 && it->tile.chebyshev_dist(t) <= 1;
+                    if (m.recovering && !dribble_ok && (c.type != Kind::GroupMove || intent.priority != Priority::Urgent)) {
+                        why = "recovering"; return false;
+                    }
+                    if (repairing && m.role == Role::Fire && !it->holding && !it->carried_points &&
+                        t != v.map()->hill(v.seat()).entrance && !(params.cage_breach && (fire_caged || cage_alert))) {
+                        const auto ring = east_tiles(v.map()->hill(v.seat()));
+                        const bool ignite = c.type == Kind::GroupSpecial && std::find(ring.begin(), ring.end(), t) != ring.end();
+                        const bool aside = c.type == Kind::GroupMove && intent.priority == Priority::Urgent;
+                        if (!ignite && !aside) { why = "wall"; return false; }
+                    }
                 }
+                if (id != active_pilot && pilot(id)) { why = "pilot"; return false; }
+                if (connected && (it->holding || it->carried_points) && it->state == sim::UnitState::Walking &&
+                    !(params.peel_defense && c.type == Kind::GroupAttack && intent.priority == Priority::Urgent)) {
+                    why = "returning"; return false;
+                }
+                if (it->tile.chebyshev_dist(t) > 2) close_attack = false;
+                if (connected && return_lane && it->type != Type::Swimmer && !it->holding && !it->carried_points &&
+                    c.type == Kind::GroupMove && v.map()->ant_component(v.seat(), it->tile) == v.map()->hill_component(v.seat()) &&
+                    v.map()->ant_component(v.seat(), t) != v.map()->hill_component(v.seat()) && outbound + c.ants.size() > 2) {
+                    why = "return_lane"; return false;
+                }
+                if (connected && it->type != Type::Swimmer && c.type == Kind::GroupMove && !intent.chain &&
+                    !v.grid().has_bomb_at(t) && !v.powerup_at(t) && t != v.map()->hill(v.seat()).entrance &&
+                    EngineWalks(v).click(*it, t) != EngineWalks::Walk::Clear) {
+                    why = "no_walk"; return false;
+                }
+                if (refusals.is_blocked(id, c.type, t, v.tick())) { why = "refusal"; return false; }
+                if (c.type == Kind::GroupMove && v.grid().has_bomb_at(t)) {
+                    const bool reset = reset_ant == id && !reset_sent && t == reset_bomb &&
+                        v.game_mode() == sim::GameMode::HighestScore && it->hp <= GateInfo::kBombHp;
+                    if (c.ants.size() != 1 || (!reset && !safe_launch(v, *it, t))) { why = "unsafe_launch"; return false; }
+                    launch = true;
+                }
+                const bool allow_fire = fire_tile_ok && (it->type == Type::Fire || has_walkable_neighbor(v, t));
+                if (!launch && c.type != Kind::GroupSpecial && !allow_fire && is_hazard_tile(v.grid(), t, it->type) &&
+                    !v.grid().get_cell(t).has_completed_bridge()) {
+                    why = "hazard"; return false;
+                }
+                return true;
+            };
+            const char* why = nullptr;
+            if (check_ant(why)) {
+                if (filter_members) kept_ants.push_back(id);
+            } else {
+                if (!filter_members) return reject(why);
+                last_why = why;
             }
-            if (id != active_pilot && pilot(id)) return reject("pilot");
-            if (connected && (it->holding || it->carried_points) && it->state == sim::UnitState::Walking)
-                return reject("returning");
-            if (it->tile.chebyshev_dist(t) > 2) close_attack = false;
-            if (connected && return_lane && it->type != Type::Swimmer && !it->holding && !it->carried_points &&
-                c.type == Kind::GroupMove && v.map()->ant_component(v.seat(), it->tile) == v.map()->hill_component(v.seat()) &&
-                v.map()->ant_component(v.seat(), t) != v.map()->hill_component(v.seat()) && outbound + c.ants.size() > 2)
-                return reject("return_lane");
-            if (connected && it->type != Type::Swimmer && c.type == Kind::GroupMove && !intent.chain &&
-                !v.grid().has_bomb_at(t) && !v.powerup_at(t) && t != v.map()->hill(v.seat()).entrance &&
-                EngineWalks(v).click(*it, t) != EngineWalks::Walk::Clear) return reject("no_walk");
-            if (refusals.is_blocked(id, c.type, t, v.tick())) return reject("refusal");
-            if (c.type == Kind::GroupMove && v.grid().has_bomb_at(t)) {
-                const bool reset = reset_ant == id && !reset_sent && t == reset_bomb &&
-                    v.game_mode() == sim::GameMode::HighestScore && it->hp <= GateInfo::kBombHp;
-                if (c.ants.size() != 1 || (!reset && !safe_launch(v, *it, t))) return reject("unsafe_launch");
-                launch = true;
-            }
-            if (!launch && c.type != Kind::GroupSpecial && is_hazard_tile(v.grid(), t, it->type) &&
-                !v.grid().get_cell(t).has_completed_bridge()) return reject("hazard");
         }
-        // Ask the detour planner about just this click. A split or waypoint is
-        // not acceptance of the requested action. Let its owner replan.
+        if (filter_members) {
+            if (kept_ants.empty()) return reject(last_why);
+            c.ants = std::move(kept_ants);
+        }
+        // Ask the detour planner about just this click.
         Orders probe;
         probe.edit().push_back(intent);
-        if (!ReachGuard::filter(v, v.seat(), probe).empty()) return reject("unreachable");
+        const auto gone = ReachGuard::filter(v, v.seat(), probe);
+        if (!gone.empty()) {
+            if (!filter_members || probe.intents().empty() || probe.intents().front().command.ants.empty())
+                return reject("unreachable");
+            c.ants = probe.intents().front().command.ants;
+        }
         if (!launch && !close_attack && !v.bombs().empty()) {
             BombDetour detour;
             detour.apply(v, tactics.plan, profile, probe);
-            if (detour.refused_long() || detour.detours() || probe.intents().size() != 1) return reject("bomb_route");
+            if (detour.refused_long()) return reject("bomb_route");
+            if (detour.detours() || probe.intents().size() != 1) {
+                if (!params.smart_clicks || intent.chain) return reject("bomb_route");
+                // Do not detour doorway entrance clicks or live attacks (avoid pulling fighters onto empty waypoints).
+                const bool to_entrance = v.map()->hill(v.seat()).present && t == v.map()->hill(v.seat()).entrance;
+                if (to_entrance || c.type == Kind::GroupAttack) return reject("bomb_route");
+                const Intent* chosen = nullptr;
+                for (const auto& cand : probe.intents()) {
+                    if (cand.command.type != Kind::GroupMove || cand.command.ants.empty()) continue;
+                    const Tile wt{cand.command.tile_x, cand.command.tile_y};
+                    if (wt == t || !v.grid().in_bounds(wt) || v.powerup_at(wt) || v.grid().has_bomb_at(wt) ||
+                        v.grid().has_fire_at(wt) || on_mound(v.grid(), wt)) continue;
+                    bool bad = false;
+                    for (const auto aid : cand.command.ants) {
+                        if (refusals.is_blocked(aid, Kind::GroupMove, wt, v.tick())) { bad = true; break; }
+                        const auto ait = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
+                        if (ait == v.mine().end() || ait->tile.chebyshev_dist(wt) < 2) { bad = true; break; }
+                    }
+                    if (bad) continue;
+                    Orders check;
+                    check.edit().push_back(cand);
+                    if (!ReachGuard::filter(v, v.seat(), check).empty()) continue;
+                    chosen = &cand;
+                    break;
+                }
+                if (!chosen) return reject("bomb_route");
+                intent = *chosen;
+                if (detoured) *detoured = true;
+            }
         }
     }
     return true;
 }
 
 bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, const Orders* batch) {
-    if (!out.intents().empty() || !valid_click(v, intent)) return false;
+    last_issue_detoured = false;
+    bool detoured = false;
+    const Tile req_anchor = pending_attack_anchor;
+    const int32_t req_leash = pending_attack_leash;
+    pending_attack_anchor = Tile{-1, -1};
+    pending_attack_leash = 0;
+    if (!out.intents().empty() || !resolve_click(v, intent, &detoured)) return false;
     const auto& c = intent.command;
     if (intent.chain) {
         if (!batch || intent.step || c.ants.size() != 1) return false;
@@ -240,6 +325,33 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
         chain_left = clicks.size();
     } else {
         out.edit().push_back(intent);
+    }
+    if (detoured) {
+        last_issue_detoured = true;
+        ++stats.bomb_detour_emits;
+    }
+    if (c.type == sim::CommandType::GroupAttack) {
+        pending_attack_target = 0;
+        pending_attack_hp = 0;
+        const Tile at{c.tile_x, c.tile_y};
+        for (const AntView* e : enemies(v)) {
+            if (e->tile == at) {
+                pending_attack_target = e->id;
+                pending_attack_hp = e->hp;
+                break;
+            }
+        }
+        if (req_anchor.x >= 0) {
+            pending_attack_anchor = req_anchor;
+        } else {
+            // Anchor chases at the target's initial tile so normal marches to a stationary foe are never recalled,
+            // while enemies that kite our ant far beyond its leash trigger a clean break.
+            pending_attack_anchor = at;
+        }
+        pending_attack_leash = req_leash;
+    } else {
+        pending_attack_target = 0;
+        pending_attack_hp = 0;
     }
     focus = c.ants;
     pending = true;
@@ -282,6 +394,37 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
         return;
     }
     s.refusals.sent(c, tick);
+    if (s.params.chase_leash) {
+        if (c.type == sim::CommandType::GroupAttack) {
+            for (const auto id : c.ants) {
+                auto& mem = s.members[id].memory;
+                if (mem.chase_target == 0 || mem.chase_target != s.pending_attack_target) {
+                    mem.chase_target = s.pending_attack_target;
+                    mem.chase_started = tick;
+                    mem.chase_last_hit = tick;
+                    mem.chase_target_hp = s.pending_attack_hp;
+                    mem.chase_leash = s.pending_attack_leash;
+                } else if (s.pending_attack_leash > 0) {
+                    mem.chase_leash = s.pending_attack_leash;
+                }
+                if (s.pending_attack_anchor.x >= 0) mem.chase_anchor = s.pending_attack_anchor;
+            }
+        } else if (c.type == sim::CommandType::GroupMove || c.type == sim::CommandType::GroupSpecial ||
+                   c.type == sim::CommandType::Stop) {
+            for (const auto id : c.ants) {
+                auto& mem = s.members[id].memory;
+                mem.chase_target = 0;
+                mem.chase_started = 0;
+                mem.chase_last_hit = 0;
+                mem.chase_anchor = State::Tile{-1, -1};
+                mem.chase_leash = 0;
+                mem.chase_target_hp = 0;
+                if (c.type == sim::CommandType::GroupMove) mem.ordered_move_until = tick + 100;
+            }
+        }
+    }
+    s.pending_attack_anchor = State::Tile{-1, -1};
+    s.pending_attack_leash = 0;
     while (!s.releases.empty() && tick - s.releases.front() >= 1200) s.releases.pop_front();
     s.releases.push_back(tick);
     s.stats.peak_releases_1200 = std::max<uint64_t>(s.stats.peak_releases_1200, s.releases.size());

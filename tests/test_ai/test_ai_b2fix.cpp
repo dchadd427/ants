@@ -141,7 +141,7 @@ void build_rich_world(sim::SimulationEngine& sim, uint32_t seed) {
 
 // Adding a field to one of these structs changes its size and stops the build here: put the field into same_view / the dump below, then change the number.
 static_assert(sizeof(AntView) == 24, "AntView changed: extend view_text() and AI1.25");
-static_assert(sizeof(TeamRow) == 12, "TeamRow changed: extend view_text() and AI1.25");
+static_assert(sizeof(TeamRow) == 16, "TeamRow changed: extend view_text() and AI1.25");
 static_assert(sizeof(PileView) == 20, "PileView changed: extend view_text() and AI1.25");
 static_assert(sizeof(PowerUpView) == 16, "PowerUpView changed: extend view_text() and AI1.25");
 static_assert(sizeof(BombView) == 12, "BombView changed: extend view_text() and AI1.25");
@@ -154,6 +154,7 @@ std::string view_text(const BotView& v) {
     put(v.ticks_left());
     put(v.seat());
     put(v.score());
+    put(v.individual_score());
     put(v.ally());
     put(v.invite_from());
     put(v.eggs());
@@ -162,6 +163,7 @@ std::string view_text(const BotView& v) {
         put(r.present);
         put(r.dropped);
         put(r.score);
+        put(r.individual_score);
         put(r.ally);
         s += ";";
     }

@@ -135,6 +135,14 @@ struct CommanderParams {
     uint32_t ring_thefts{4};                // our (the ally's) hole ring is kept only after this many thefts at that hole, 0 at once
     uint32_t ally_ring{1};                  // 2v2: our Fire Ant lights and keeps the ally's hole ring while the ally has none near it
     uint32_t ally_ring_far{12};             // an ally Fire Ant this close to its own hill keeps that ring itself
+    // Phase 26 (#724): Hard CommanderBot Tier-1 survival & recovery. All 7 off = Phase 25 parity.
+    uint32_t cage_breach{1};                // 1: split dynamic fire_caged from static sealed, prevent/breach cages, non-Worker Fire hat grab
+    uint32_t smart_clicks{1};               // 1: allow fire-tile GroupAttack, emit BombDetour waypoints, per-member urgent attack filter, fast defuse retry
+    uint32_t chase_leash{1};                // 1: per-ant chase memory & smart leash recall with Stop fallback (<=7 enemy hill, anchor leash, 160t stall, 0x0F guard)
+    uint32_t peel_defense{1};               // 1: all-type all-game rush watch, carrier emergency combat, symmetric retaliate, m.recovering fixes, Score-mode step_rush_peel
+    uint32_t shore_safety{1};               // 1: 4-tile self-drowning knockback awareness for non-Swimmers
+    uint32_t island_survival{1};            // 1: ISLANDS survival/hatch prefix in step_connected, 0 ghost bridges, Swimmer-first endraid, 400t SwarmTask cap, all-type cargo_guard
+    uint32_t colony_hygiene{1};             // 1: individual hill score for raids/ally_ring, Fire siegers in ally_defense, ally home-pile exclusion, Sole Fire VIP, strategic hatch
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -208,6 +216,9 @@ struct CommanderStats {
     // Phase 25: hole-ring walls put out to be lit again fresh, ring walls lit (after a put-out or a burn-out, or
     // built), and strategy looks that sent our Fire Ant to the ally's hole ring.
     uint64_t ring_refreshes{}, ring_lights{}, ally_ring_plans{};
+    // Phase 26 (#724): cage preventions/breaches, BombDetour waypoints emitted, chases recalled/stopped,
+    // Score-mode rush peels, 4-tile self-drowning dodges, and island/emergency hatches.
+    uint64_t cage_breaches{}, bomb_detour_emits{}, chase_leashes{}, rush_peels{}, drown_dodges{}, island_hatches{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -218,7 +229,8 @@ struct CommanderStats {
                         thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
                         raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
                         combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips,
-                        torch_standbys, torch_relights, ring_refreshes, ring_lights, ally_ring_plans);
+                        torch_standbys, torch_relights, ring_refreshes, ring_lights, ally_ring_plans,
+                        cage_breaches, bomb_detour_emits, chase_leashes, rush_peels, drown_dodges, island_hatches);
     }
 };
 

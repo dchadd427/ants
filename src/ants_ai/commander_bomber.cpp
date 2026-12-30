@@ -78,7 +78,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
     // A Bomber already walking to this very site keeps its order: a fresh click would cost an order and
     // restart its path (`busy`, and the meta stops there without an order this look).
     bool busy = false;
-    const auto send = [&](Tile t, Priority priority) {
+    const auto send = [&](Tile t, Priority priority, bool fast_retry = false) {
         if (m.action == Action::Plant && m.site == t && a.state == sim::UnitState::Walking) {
             busy = true;
             return false;
@@ -87,9 +87,14 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
         Orders order;
         order.special(a.id, t, priority);
         if (!issue(v, out, order.intents().front())) return false;
+        if (last_issue_detoured) {
+            m.action = Action::Harvest;
+            m.retry = v.tick() + 15;
+            return true;
+        }
         m.action = Action::Plant;
         m.site = t;
-        m.retry = v.tick() + profile.reaction_delay + 60;
+        m.retry = (params.smart_clicks && fast_retry) ? v.tick() + profile.reaction_delay + 12 : v.tick() + profile.reaction_delay + 60;
         return true;
     };
     // 1. Counter-bomber defusal: enemy bombs at our hill, at our ally's hill or on our lanes, nearest first.
@@ -114,7 +119,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
         for (const auto& [d, t] : hostile_mines) {
             (void)d;
             if (cast_threatened(v, a, t)) continue;
-            if (send(t, Priority::Normal)) {
+            if (send(t, Priority::Normal, true)) {
                 ++stats.defusals;
                 return true;
             }
