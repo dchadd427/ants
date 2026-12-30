@@ -1557,6 +1557,7 @@
       return true;
     },
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
+    launchBotChallenge: (opts) => challengeBot(opts),
     openNameSheet: (opts) => { if (nameSheetCtrl) nameSheetCtrl.open(opts); },
     launchTutorial: () => { launchTutorial(); },
     triggerDiscordLogin: () => handleDiscordLogin(),
@@ -5109,7 +5110,7 @@
     return true;
   }
 
-  async function challengeBot() {
+  async function challengeBot(opts) {
     if (state.activeView === 'lobby' && (!state.lobby.connected || state.lobby.isLeader)) {
       return toggleRatedChallenge(true);
     }
@@ -5123,7 +5124,14 @@
     }
     const maps = challengeMaps();
     if (!maps.length) return showToast('Waiting for challenge maps. Try again shortly.', true);
-    openUnifiedLobby({ visibility: 'public', title: challengeTitle, bot_challenge: true, map: maps[0] });
+    const slotNumber = opts && Number.isInteger(opts.slotNumber) && opts.slotNumber >= 1 ? opts.slotNumber : null;
+    openUnifiedLobby({
+      visibility: 'public',
+      ...(slotNumber ? { slotNumber } : {}),
+      title: challengeTitle,
+      bot_challenge: true,
+      map: maps[0],
+    });
   }
 
   async function showSlayers() {
@@ -10577,7 +10585,7 @@
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
     $('challengeOptions')?.addEventListener('click', configureChallenge);
-    $('btnChallenge')?.addEventListener('click', challengeBot);
+    $('btnChallenge')?.addEventListener('click', () => challengeBot());
     $('btnToggleRatedChallenge')?.addEventListener('click', () => toggleRatedChallenge());
     $('btnSlayers')?.addEventListener('click', showSlayers);
     $('btnRoomSlayers')?.addEventListener('click', showSlayers);

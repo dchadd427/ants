@@ -1092,6 +1092,20 @@
   border-color: var(--border-gold);
 }
 
+[data-theme] .host-choice-challenge {
+  background:
+    radial-gradient(ellipse 260px 110px at 4% 0%, rgba(200, 82, 36, 0.22), transparent),
+    linear-gradient(125deg, var(--accent-soft) 0%, var(--glass-card) 78%);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .host-choice-challenge:hover {
+  background:
+    radial-gradient(ellipse 260px 110px at 4% 0%, rgba(200, 82, 36, 0.28), transparent),
+    linear-gradient(125deg, var(--accent-soft) 0%, var(--glass-hover) 78%);
+  border-color: var(--gold);
+}
+
 [data-theme] .host-choice-tutorial {
   background: var(--accent-soft);
   border-color: var(--border-gold);
@@ -1730,6 +1744,7 @@
 
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .tutorial-nav-btn,
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-btn-tutorial,
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-choice-challenge .host-choice-title,
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-choice-tutorial .host-choice-title {
   color: var(--lt-accent-text);
 }
@@ -1742,6 +1757,16 @@
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .tutorial-nav-hide:hover {
   background: var(--lt-tint-hover);
   color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-choice-challenge {
+  background: linear-gradient(125deg, rgba(186, 84, 34, 0.14) 0%, var(--lt-accent-bg-soft) 68%);
+  border-color: var(--lt-accent-border);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-choice-challenge:hover {
+  background: linear-gradient(125deg, rgba(186, 84, 34, 0.2) 0%, var(--lt-accent-bg) 68%);
+  border-color: var(--gold);
 }
 
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-choice-tutorial {

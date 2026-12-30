@@ -2922,6 +2922,21 @@ dialog.moderation-dialog::backdrop { background: rgba(4, 7, 11, 0.82); backdrop-
   display: flex; flex-direction: column; gap: 3px; transition: border-color 0.14s ease, background 0.14s ease;
 }
 .host-choice-card:hover { border-color: var(--gold); background: rgba(24, 36, 52, 0.95); }
+.host-choice-challenge {
+  border-color: var(--border-gold);
+  background:
+    radial-gradient(ellipse 260px 110px at 4% 0%, rgba(200, 82, 36, 0.22), transparent),
+    linear-gradient(125deg, rgba(240, 188, 86, 0.14) 0%, rgba(16, 24, 35, 0.92) 72%);
+}
+.host-choice-challenge .host-choice-title {
+  display: flex; align-items: center; gap: 7px; color: var(--gold);
+}
+.host-choice-challenge:hover {
+  border-color: var(--gold);
+  background:
+    radial-gradient(ellipse 260px 110px at 4% 0%, rgba(200, 82, 36, 0.28), transparent),
+    linear-gradient(125deg, rgba(240, 188, 86, 0.22) 0%, rgba(24, 36, 52, 0.96) 72%);
+}
 .host-choice-tutorial {
   border-color: var(--border-gold);
   background: linear-gradient(135deg, rgba(240, 188, 86, 0.12) 0%, rgba(16, 24, 35, 0.9) 100%);
