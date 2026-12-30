@@ -1964,10 +1964,49 @@
         });
       },
       async logoutDiscord() {
-        try {
-          await fetch(`${WEB_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
-        } catch (_err) {}
-        return { ok: true };
+        const postLogout = async () => {
+          try {
+            const res = await fetch(`${WEB_SERVER_URL}/hub/logout`, {
+              method: 'POST',
+              credentials: 'include',
+              cache: 'no-store',
+            });
+            return { res, err: null };
+          } catch (err) {
+            return { res: null, err };
+          }
+        };
+        let attempt = await postLogout();
+        if (attempt.res && attempt.res.ok) {
+          return { ok: true, status: attempt.res.status };
+        }
+        const firstStatus = attempt.res ? Number(attempt.res.status) || 0 : 0;
+        const isTransient = !attempt.res || firstStatus === 429 || firstStatus >= 500;
+        if (isTransient) {
+          let delayMs = 350;
+          try {
+            const ra = attempt.res && attempt.res.headers && typeof attempt.res.headers.get === 'function'
+              ? attempt.res.headers.get('Retry-After')
+              : null;
+            const sec = ra !== null ? Number(ra) : NaN;
+            if (Number.isFinite(sec) && sec > 0) {
+              delayMs = Math.min(1500, Math.max(250, Math.round(sec * 1000)));
+            }
+          } catch (_err) {}
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          attempt = await postLogout();
+          if (attempt.res && attempt.res.ok) {
+            return { ok: true, status: attempt.res.status, retried: true };
+          }
+        }
+        const finalStatus = attempt.res ? Number(attempt.res.status) || 0 : 0;
+        return {
+          ok: false,
+          status: finalStatus,
+          error: finalStatus === 429
+            ? 'Sign out was rate-limited. Please try again in a moment.'
+            : 'Could not sign out right now. Please try again.',
+        };
       },
       async openAdminPage() {
         const adminUrl = `${WEB_SERVER_URL}/admin`;

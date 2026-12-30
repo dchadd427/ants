@@ -2655,7 +2655,7 @@
       }
     }
     let statusText = signedIn
-      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : 'Discord')
+      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : 'Online')
       : 'Guest';
     if (state.gameRunning) {
       statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
@@ -10105,7 +10105,11 @@
   }
 
   async function handleDiscordLogout() {
-    await platform.logoutDiscord();
+    const res = await platform.logoutDiscord();
+    if (res && typeof res === 'object' && res.ok === false) {
+      showToast(res.error || 'Could not sign out right now. Please try again.', true);
+      return false;
+    }
     state.devUser = '';
     state.wsAuthenticated = false;
     state.cloudSettingsSyncedFor = '';

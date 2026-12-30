@@ -200,6 +200,7 @@ class DiscordLogin(session.Sessions):
         self.rate_login = limitmod.RateByAddress(self.limits.login_burst, self.limits.login_refill_seconds)
         self.rate_callback = limitmod.RateByAddress(self.limits.login_burst, self.limits.login_refill_seconds)
         self.rate_session = limitmod.RateByAddress(self.limits.session_burst, self.limits.session_refill_seconds)
+        self.rate_logout = limitmod.RateByAddress(self.limits.logout_burst, self.limits.logout_refill_seconds)
         self.rate_desktop_start = limitmod.RateByAddress(self.limits.desktop_start_burst, self.limits.desktop_start_refill_seconds)
         self.rate_desktop_poll = limitmod.RateByAddress(self.limits.desktop_poll_burst, self.limits.desktop_poll_refill_seconds)
 
@@ -221,14 +222,14 @@ class DiscordLogin(session.Sessions):
 
     def forget_idle(self, now, wall):
         """Called by the hub's clock once a minute: the buckets that are full again, and the logins that were started and never finished."""
-        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
+        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_logout, self.rate_desktop_start, self.rate_desktop_poll):
             rate.forget_idle(now)
         self.sweep(wall)
         self.sweep_desktop(wall)
         self.pictures.forget_idle(now)
 
     async def forget_idle_async(self, now, wall):
-        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
+        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_logout, self.rate_desktop_start, self.rate_desktop_poll):
             rate.forget_idle(now)
         self.sweep(wall)
         await self.sweep_desktop_async(wall)
@@ -645,8 +646,20 @@ class DiscordLogin(session.Sessions):
             body["play"] = await self.hub.run_db(self.hub.chat.nicknames.play, who)                  # (the name that the account plays under and its pass for the game server: the page tells both in its Hello)
         return http.response(200, body)
 
+    def logout_guard(self, request, address):
+        """Same method, query and origin checks as guard(), using a dedicated rate bucket so /hub/me polling never blocks Sign Out."""
+        if request.method != "POST":
+            return self.fail(405, "method", {"Allow": "POST"})
+        if request.split()[1]:
+            return self.fail(404, "not_found")
+        if not self.rate_logout.take(address, self.hub.clock()):
+            return self.fail(429, "rate", {"Retry-After": "5"})
+        if not self.same_origin(request, True):
+            return self.fail(403, "origin")
+        return None
+
     async def logout(self, request, address):
-        refused = self.guard(request, address, "POST")
+        refused = self.logout_guard(request, address)
         if refused:
             return refused
         value = cookies_of(request.headers.get("cookie", "")).get(COOKIE)
@@ -866,7 +879,7 @@ class DiscordLogin(session.Sessions):
             return refused
         if request.headers.get("content-length", "0") != "0":
             return self.fail(400, "body")
-        if not self.rate_session.take(address, self.hub.clock()):
+        if not self.rate_logout.take(address, self.hub.clock()):
             return self.fail(429, "rate", {"Retry-After": "5"})
         token = self.bearer_of(request.headers)
         if not token:

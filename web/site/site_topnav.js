@@ -840,7 +840,7 @@
                         avatarEl.textContent = initial;
                     }
                 }
-                if (isSiteMode && profileSub) profileSub.textContent = 'Signed in';
+                if (isSiteMode && profileSub) profileSub.textContent = 'Online';
                 if (isSiteMode && profilePill) {
                     profilePill.setAttribute('title', 'Edit Name & Clan Tag');
                     profilePill.setAttribute('aria-label', 'Edit Name & Clan Tag');
@@ -985,9 +985,28 @@
                 };
                 var doLogout = function () {
                     if (typeof win.fetch === 'function') {
-                        win.fetch('/hub/logout', { method: 'POST', credentials: 'same-origin' })
-                            .catch(function () {})
-                            .then(afterLogout);
+                        var attempt = function (retry) {
+                            return win.fetch('/hub/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
+                                .then(function (r) {
+                                    if (r && r.ok) return true;
+                                    var status = r && typeof r.status === 'number' ? r.status : 0;
+                                    if (retry && (!r || status === 429 || status >= 500)) {
+                                        return new Promise(function (resolve) { win.setTimeout(resolve, 350); })
+                                            .then(function () { return attempt(false); });
+                                    }
+                                    return false;
+                                })
+                                .catch(function () {
+                                    if (retry) {
+                                        return new Promise(function (resolve) { win.setTimeout(resolve, 350); })
+                                            .then(function () { return attempt(false); });
+                                    }
+                                    return false;
+                                });
+                        };
+                        attempt(true).then(function (ok) {
+                            if (ok) afterLogout();
+                        });
                     } else {
                         afterLogout();
                     }

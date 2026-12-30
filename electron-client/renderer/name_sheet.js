@@ -1194,10 +1194,10 @@
       if (subEl) {
         clearNode(subEl);
         if (mode === 'signed') {
-          subEl.appendChild(doc.createTextNode('Signed in with '));
+          subEl.appendChild(doc.createTextNode('Signed in '));
           const pill = doc.createElement('span');
           pill.className = 'ns-discord-pill';
-          pill.textContent = 'Discord';
+          pill.textContent = 'Account';
           subEl.appendChild(pill);
         } else {
           subEl.textContent = 'Guest profile \u00b7 Saved locally on this device';
