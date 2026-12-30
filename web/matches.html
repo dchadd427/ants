@@ -175,7 +175,7 @@
         var li = el('li', 'm' + (s.kind === 'watch' ? '' : ' dim'));
         var tv = pics.node(rec.map, 'list'); li.appendChild(tv);
         var info = el('div', 'info'), h = el('h3'), a = el('a', '', R.mapTitle(rec.map)); a.href = href; h.appendChild(a); info.appendChild(h);
-        var tags = el('span', 'tags'); tags.appendChild(el('span', 'pill fmt', H.formatText(rec.format)));
+        var tags = el('span', 'tags'); tags.appendChild(el('span', 'pill fmt', rec.bot_challenge ? rec.format : H.formatText(rec.format)));
         if (rec.mode !== 'highest-score') tags.appendChild(el('span', 'pill mode', H.modeText(rec.mode)));
         if (rec.draw === true) tags.appendChild(el('span', 'pill draw', 'Draw')); else if (rec.result === 'cut') tags.appendChild(el('span', 'pill cut', 'Cut short'));
         var key = H.sortKeyOf(rec, state.sort);

@@ -30,6 +30,7 @@ constexpr uint32_t kFieldHeavyOrders = 18;            // the seats that went ove
 constexpr uint32_t kFieldSeatTeams = 19;              // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2), one byte; written when explicit/2v1v1 teams cannot be represented by legacy kFieldTeams alone
 constexpr uint32_t kFieldCustomColors = 20;           // protocol 35: custom colony RGB colors ([mask: u8][r,g,b]...); written only when at least one seat has a custom color
 constexpr uint32_t kFieldLighting = 21;               // protocol 35: shared match ambience preset (0=Day .. 6=Snow), one byte; written only when not 0 (Day)
+constexpr uint32_t kFieldBotChallenge = 24;
 constexpr uint32_t kFieldExploredStart = 23;
 constexpr uint32_t kFieldFogMode = 22;                // optional: 0 = Classic 2-State (legacy replays without field 22), 1 = Tactical 3-State; written only when fog && fog_mode != 0
 
@@ -226,6 +227,7 @@ std::vector<uint8_t> head_payload(const Header& h) {
             put_field(p, kFieldCustomColors, cbytes.data(), cbytes.size());
         }
     }
+    if (h.bot_challenge) put_byte_field(p, kFieldBotChallenge, 1);
     if (h.lighting != 0) put_byte_field(p, kFieldLighting, h.lighting);
     if (h.explored_start) put_byte_field(p, kFieldExploredStart, 1);
     if (h.fog && h.fog_mode != 0) put_byte_field(p, kFieldFogMode, h.fog_mode);
@@ -407,6 +409,10 @@ bool read_head(const uint8_t* payload, size_t size, Header& h, std::string& erro
                 }
                 break;
             }
+            case kFieldBotChallenge:
+                if (length != 1 || bytes[0] != 1) { error = field + " is not a bot challenge flag"; return false; }
+                h.bot_challenge = true;
+                break;
             case kFieldLighting:
                 if (length != 1 || bytes[0] == 0 || bytes[0] > 6u) { error = field + " is not a valid ambience preset"; return false; }
                 h.lighting = bytes[0];

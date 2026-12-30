@@ -377,5 +377,11 @@ class Nicknames:
         name = self.play_name(who)
         out = {"name": name}
         if name and self.pass_maker is not None:
+            from .bot_challenge import remember_name
             out["pass"] = self.pass_maker.make(name, self.wall())
+            try:
+                remember_name(self.chat.store, who.account_id, name, self.wall())
+            except StoreError as e:
+                if self.chat.on_store_error:
+                    self.chat.on_store_error(e)
         return out

@@ -559,7 +559,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
     def test_hub_table_specs_match_live_sqlite_store_all_33_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 33)
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 36)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -568,6 +568,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
             try:
                 # Materialize every lazy additive table through the real public Store API.
                 st.ensure_accounts()
+                st.ensure_challenges()
                 ref_a = st.ref("1001")
                 ref_b = st.ref("1002")
                 line = st.add_line("1001", "alice", "hello", False)
@@ -614,7 +615,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
         expected = {spec.name: (spec.columns, spec.primary_key) for spec in mariadb_ddl.ANALYTICS_TABLE_SPECS}
         self.assertEqual(live, expected)
 
-    def test_server_table_specs_match_live_sqlite_v12_migrations_all_17_tables(self):
+    def test_server_table_specs_match_live_sqlite_v14_migrations_all_17_tables(self):
         self.assertEqual(len(mariadb_ddl.SERVER_TABLE_SPECS), 17)
         migrations = _parse_server_migrations_cpp()
         self.assertEqual(len(migrations), mariadb_ddl.SCHEMA_VERSIONS["server"])

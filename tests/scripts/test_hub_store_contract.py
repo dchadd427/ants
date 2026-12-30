@@ -50,6 +50,21 @@ class Contract(unittest.TestCase):
         self.store.max_lines = 10 ** 9                  # (out of the way, so that the checks that need many lines have them: the checks of the limit lower it)
         self.addCleanup(self.store.close)
 
+    def test_rated_bot_duel_is_atomic_and_survives_a_name_change(self):
+        from hub import bot_challenge as challenge
+        challenge.remember_name(self.store, "1001", "Alice", 100)
+        match = dict(id="a", ended=200, bot_challenge=True, result="decided", format="1v1",
+                     mode="highest-score", map="TREASURE.LVL", human_won=True, bot_tier="Hard",
+                     seats=[dict(name="Alice", bot="", winner=True), dict(bot="Hard", winner=False)])
+        self.assertTrue(challenge.record(self.store, match))
+        self.assertFalse(challenge.record(self.store, match))
+        challenge.remember_name(self.store, "1001", "Bea", 201)
+        match["seats"][0]["name"] = "Bea"
+        self.assertTrue(challenge.record(self.store, dict(match, id="b", ended=300)))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Bea", bot_challenge_rating=1224, wins=2, losses=0, streak=2)])
+        self.assertEqual(board["bots"][0]["losses"], 2)
+
     def say(self, n, account="1001", name="alice", mod=False):
         return self.store.add_line(account, name, "line %d" % n, mod)
 

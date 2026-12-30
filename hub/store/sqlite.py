@@ -495,6 +495,9 @@ class Store(StoreBase):
                 self.db.execute("DELETE FROM email_accounts WHERE account = ?", (account,))
                 self.db.execute("DELETE FROM email_tokens WHERE account = ?", (account,))
                 self.db.execute("DELETE FROM discord_links WHERE account = ?", (account,))
+            if self.has_challenges():
+                self.db.execute("DELETE FROM challenge_names WHERE account = ?", (account,))
+                self.db.execute("DELETE FROM challenge_players WHERE account = ?", (account,))
             self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)
@@ -1822,6 +1825,37 @@ class Store(StoreBase):
         return row[0] if row else 0
 
     # ---- account-tied active match rejoin records (hub/activematch.py) -------------------------------------------------------------------
+
+    def has_challenges(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'challenge_matches'").fetchone() is not None
+
+    def ensure_challenges(self):
+        if self.has_challenges():
+            if not any(row[1] == "match_format" for row in self.db.execute("PRAGMA table_info(challenge_matches)")):
+                self.db.execute("ALTER TABLE challenge_matches ADD COLUMN match_format VARCHAR(3) NOT NULL DEFAULT '1v1'")
+            return
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_names (
+            name VARCHAR(64) NOT NULL,
+            account VARCHAR(64) NOT NULL,
+            issued BIGINT NOT NULL,
+            PRIMARY KEY (name))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_players (
+            account VARCHAR(64) NOT NULL,
+            name VARCHAR(64) NOT NULL,
+            bot_challenge_rating INTEGER NOT NULL,
+            wins INTEGER NOT NULL,
+            losses INTEGER NOT NULL,
+            streak INTEGER NOT NULL,
+            PRIMARY KEY (account))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_matches (
+            match_id VARCHAR(128) NOT NULL,
+            bot_tier VARCHAR(32) NOT NULL,
+            map_name VARCHAR(128) NOT NULL,
+            mode VARCHAR(32) NOT NULL,
+            human_won INTEGER NOT NULL,
+            ended BIGINT NOT NULL,
+            match_format VARCHAR(3) NOT NULL DEFAULT '1v1',
+            PRIMARY KEY (match_id))""")
 
     def has_active_matches(self):
         if not self.active_match_tables:

@@ -1542,6 +1542,7 @@
         return { ok: true };
       },
       async fetchMatchHistory(options) {
+        if (options?.action === 'slayers') return fetchJson(WEB_SERVER_URL + '/hub/bot-challenge/leaderboard', 6000);
         const baseUrl = WEB_SERVER_URL;
         const limit = options && Number.isInteger(options.limit) && options.limit >= 1 && options.limit <= 100 ? options.limit : 50;
         const params = new URLSearchParams();
@@ -1550,7 +1551,8 @@
           if (Number.isInteger(options.offset) && options.offset >= 0 && options.offset <= 1000000) {
             params.set('offset', String(options.offset));
           }
-          if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
+          if (options.who === 'challenge') params.set('bot_challenge', '1');
+        if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
           if (options.mode === 'highest-score' || options.mode === '187') params.set('mode', options.mode);
           if (options.format === '1v1' || options.format === 'team' || options.format === 'ffa') params.set('format', options.format);
           if (options.result === 'decided' || options.result === 'draw' || options.result === 'cut') params.set('result', options.result);

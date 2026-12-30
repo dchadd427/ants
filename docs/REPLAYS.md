@@ -130,3 +130,25 @@ Play of the Game follows the selected fight at a fixed 2.8x zoom. The tactical H
 Playback holds 0.35x for one recorded second on each side of the peak, about 5.7 seconds on screen. The speed eases in and out over a quarter of a recorded second on either side. Near the start or end of a recording, the hold shifts toward the available footage to keep as much of the two seconds as possible. The SLOW-MO badge follows the slowdown. The camera and world use the same fractional tick. Space and Esc skip directly to the scorecard.
 
 The match report tests cover zoom, map edges, banner clearance, fractional playback speed, turns advanced per second and skipping. The scorecard tests check badge visibility.
+
+## Rated Bot Challenge
+
+Choose **Challenge the Bot (Rated)** while signed in. The private room defaults to 1v1 on TREASURE. Hosts can switch between TREASURE and ISLANDS and choose a format before starting. The room title `Rated Bot Challenge` carries the opt-in through the existing lobby plan. Renaming the room opts out.
+
+| Format | Human side | Hard bot side | Opponent Elo |
+|---|---|---|---:|
+| 1v1 | One player | One bot | 1200 |
+| 2v2 Co-op | Two signed-in teammates | Two allies | 1200 |
+| 1v2 (Solo vs 2 Bots) | One player | Two allies | 1350 |
+
+The referee checks the map, signed names and starting sides. Optional replay HEAD field 24 carries the flag through history rebuilds. Match History checks the final sides and exposes `bot_challenge`, `bot_tier`, `human_won` and `format`. Use **Bot Challenge** in Matches or request `GET /history?bot_challenge=1`. The filter runs before pagination.
+
+The hub polls referee history every 15 seconds and rechecks the past hour for delayed indexing. Only decided challenges affect the ladder. Each issued game name must identify a distinct account. The hub records the match once and updates all human ratings in one transaction. Challenge Elo starts at 1200 with K = 24 and stays separate from PvP. A loss resets the consecutive-win streak. Forgetting an account removes its name bindings and standings. Anonymous match totals remain.
+
+`GET /hub/bot-challenge/leaderboard` returns the top 50 `players` with rating, wins, losses and streak, plus `bots` grouped by tier, format, map and mode. Bot win rates count each decided match once.
+
+### Mining wins
+
+Run `py tools/mine_human_replays.py history.json` on one or more history pages or individual match records. For raw recordings build the native helper with `cmake --build build --target replay_history` and run `py tools/mine_human_replays.py recordings --engine build/replay_history`. Pass `--maps` for a different map directory. The helper verifies recordings and ranks them with the same engine as Match History. Incomplete or incompatible files are skipped with a diagnostic.
+
+The Markdown report counts all decided human versus bot matches by map, mode and format in the inputs and lists human wins only. Margins are the sum of human scores minus the sum of bot scores, using kills in 187. The winner comes from the game rules, so a winning margin can be negative. Use filtered history for rated games only.

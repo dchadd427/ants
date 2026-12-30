@@ -303,6 +303,18 @@ int main() {
 
     // ---- the list ---------------------------------------------------------------------------------------------------------------------
 
+    TEST_CASE("Challenge filter survives persistence and runs before pagination") {
+        Db d;
+        auto records = eight_records();
+        records[0].bot_challenge = true;
+        ASSERT_TRUE(d.fill(records));
+        HistoryQuery q;
+        q.bot_challenge = true;
+        q.limit = 1;
+        const auto page = d.store.query(q, kNoRecordings, HistoryStore::Door::Owner);
+        ASSERT_TRUE(page.ok && page.count == 1 && page.items.size() == 1 && page.items.front().bot_challenge);
+    } TEST_END();
+
     TEST_CASE("HS2.1 The list is filtered by format, result, who, color, mode and text, alone and together, newest first, with the count of what fits") {
         Db d;
         ASSERT_TRUE(d.ok);

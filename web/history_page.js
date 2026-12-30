@@ -15,7 +15,7 @@
     var ID_RE = /^ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?$/;
     var FILE_RE = /^ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?\.antsrep$/;
     var COLORS = ['Green', 'Red', 'Blue', 'Black'];
-    var FORMATS = { '1v1': '1 v 1', '2v1': '2 v 1', '2v1v1': '2 v 1 v 1', '2v2': '2 v 2', 'ffa3': 'Free for all', 'ffa4': 'Free for all', 'solo': 'Alone' };
+    var FORMATS = { '1v1': '1 v 1', '1v2': '1v2', '2v1': '2 v 1', '2v1v1': '2 v 1 v 1', '2v2': '2 v 2', 'ffa3': 'Free for all', 'ffa4': 'Free for all', 'solo': 'Alone' };
     var MODES = { 'highest-score': 'Highest score', '187': '187' };
 
     // The id that an address asks for (?id=<id>): the id when it has the shape above, else null
@@ -162,7 +162,7 @@
     }
 
     // ---- the list: its state, the words of the server and the address of a page ----
-    var WHO = [['all', 'All matches', 'All'], ['people', 'With people', 'People'], ['computers', 'Computers only', 'Computers']];
+    var WHO = [['all', 'All matches', 'All'], ['people', 'With people', 'People'], ['computers', 'Computers only', 'Computers'], ['challenge', 'Bot Challenge', 'Challenge']];
     var FILTERS = [
         { key: 'format', label: 'Format', options: [['all', 'Any format'], ['1v1', '1 v 1'], ['team', 'Teams'], ['ffa', 'Free for all']] },
         { key: 'result', label: 'Result', options: [['all', 'Any result'], ['decided', 'Decided'], ['draw', 'Draw'], ['cut', 'Cut short']] },
@@ -188,6 +188,7 @@
         var st = defaults(), q;
         try { q = new URLSearchParams(search); } catch (e) { return st; }
         if (has(WHO, q.get('who'))) st.who = q.get('who');
+        if (q.get('bot_challenge') === '1') st.who = 'challenge';
         // (an old bookmark says colour=: the older spelling of color=, read when color= is not there)
         FILTERS.forEach(function (f) { var v = q.get(f.key); if (v === null && f.key === 'color') v = q.get('colour'); if (has(f.options, v)) st[f.key] = v; });
         if (has(SORTS, q.get('sort'))) st.sort = q.get('sort');
@@ -215,6 +216,7 @@
         var d = defaults(), plain = ['who', 'format', 'result', 'rec', 'color', 'mode', 'sort', 'q'].every(function (k) { return st[k] === d[k]; }) && st.page <= 2;
         if (plain) return { query: '', skip: (st.page - 1) * PAGE, take: PAGE };
         var parts = [];
+        if (st.who === 'challenge') parts.push('bot_challenge=1');
         if (st.who === 'people') parts.push('who=people'); else if (st.who === 'computers') parts.push('who=computers');
         ['format', 'result', 'rec', 'color', 'mode'].forEach(function (k) { if (st[k] !== 'all') parts.push(k + '=' + st[k]); });
         if (st.sort !== 'new') parts.push('sort=' + st.sort);

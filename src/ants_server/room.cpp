@@ -1,4 +1,5 @@
 #include "ants_server/room.hpp"
+#include "bot_challenge.hpp"
 
 #include "ants_ai/bot_names.hpp"
 
@@ -1013,7 +1014,23 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
         if ((start.roster & (1u << seat)) == 0) continue;
         head.names[seat] = lobby_.room().slots[seat].state == net::SlotState::Bot ? ascii_text(start.names[seat], replay::kMaxTextBytes / 2) : replay_person_name(start.names[seat]);
     }
+    // The preset opts in via the existing plan. Only a gated room can attest a human name.
     head.teams = start.teams();
+    if (spec_.name_gate && lobby_.room_title() == "Rated Bot Challenge") {
+        unsigned bots = 0;
+        bool eligible = true;
+        for (const auto& bot : bot_specs_) {
+            bots |= 1u << bot.seat;
+            if (bot.level != ai::Level::Hard) eligible = false;
+        }
+        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+            if ((start.roster & ~bots & (1u << seat)) == 0) continue;
+            const auto& name = head.names[seat];
+            if (name.empty() || name.find(net::kGuestSuffix) != std::string::npos) eligible = false;
+        }
+        head.bot_challenge = eligible && challenge_sides(head.map_name, start.roster, bots,
+                                                         sim::plan_start_teams(head.teams, start.roster));
+    }
     head.recorder_seat = replay::kNoSeat;                        // (the server plays nobody)
     recorder_ = std::make_unique<replay::Recorder>(std::move(head), spec_.max_recording_bytes);
     session_->runner().set_on_executed([this](const net::TurnMsg& turn) {

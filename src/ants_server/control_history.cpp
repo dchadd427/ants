@@ -125,6 +125,9 @@ bool parse_history_query(const std::string& raw, HistoryQuery& q, std::string& e
             else if (value == "draw") q.result = HistoryQuery::Result::Draw;
             else if (value == "cut") q.result = HistoryQuery::Result::Cut;
             else return bad("all, decided, draw or cut");
+        } else if (key == "bot_challenge") {
+            if (value != "1") return bad("1");
+            q.bot_challenge = true;
         } else if (key == "who") {
             if (value == "all") q.who = HistoryQuery::Who::Anyone;
             else if (value == "people") q.who = HistoryQuery::Who::People;

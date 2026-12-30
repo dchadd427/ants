@@ -7,6 +7,10 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(src/ants_db)         # the database layer of the game server (SQLite behind a thin wrapper, schema migrations): no SDL, no sockets, no threads
     add_subdirectory(src/ants_ctl)        # control interface of the game server (strict JSON, authenticated HTTP on the loopback address): sockets, native only
     add_subdirectory(src/ants_server)     # the dedicated game server (rooms, a referee per room): native only
+    if(ANTS_BUILD_TOOLS)
+        add_executable(replay_history EXCLUDE_FROM_ALL tools/replay_history.cpp)
+        target_link_libraries(replay_history PRIVATE ants_server_core ants_test_paths)
+    endif()
     add_subdirectory(src/ants_history)    # the history service (the match history of the recordings, counted on a thread of its own, and its public pages): native only
     if(BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
         add_subdirectory(tests/test_db)

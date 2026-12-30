@@ -38,6 +38,7 @@ same('no id for what is not a file', [H.idOfFile('ants-TREASURE-20261015-051557Z
 // ---- numbers and words ----
 same('numbers with thousands', [H.numberText(0), H.numberText(7), H.numberText(1290), H.numberText(14405), H.numberText(1234567)], ['0', '7', '1,290', '14,405', '1,234,567']);
 same('a number that is not one is 0', [H.numberText('9'), H.numberText(-3), H.numberText(NaN), H.numberText(null), H.numberText(Infinity)], ['0', '0', '0', '0', '0']);
+same('solo challenge badge', H.formatText('1v2'), '1v2');
 same('formats and modes', [H.formatText('1v1'), H.formatText('2v2'), H.formatText('ffa4'), H.formatText('solo'), H.formatText('weird'), H.modeText('highest-score'), H.modeText('187'), H.modeText('x')], ['1 v 1', '2 v 2', 'Free for all', 'Alone', 'weird', 'Highest score', '187', 'x']);
 same('a format that is not text is nothing', [H.formatText(5), H.formatText(null), H.formatText({})], ['', '', '']);
 
@@ -119,6 +120,7 @@ same('the details are a plain object or nothing', [H.detailsOf({ details: { a: 1
 
 // ---- the state of the list: the address, the words of the server, the page ----
 const D = H.defaults();
+same('Bot Challenge queries the rated list', H.planOf(H.stateOf('?bot_challenge=1')).query.includes('bot_challenge=1'), true);
 same('the default state', D, { who: 'all', format: 'all', result: 'all', rec: 'all', color: 'all', mode: 'all', sort: 'new', q: '', page: 1 });
 same('an address with nothing is the default', [H.stateOf(''), H.stateOf('?')], [D, D]);
 same('every key is read', H.stateOf('?who=people&format=team&result=cut&rec=old&color=blue&mode=187&sort=kills&q=Ann&page=4'),
