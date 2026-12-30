@@ -2,6 +2,7 @@
 // of the ?h0 clip), the waiting ring (ANTHILLQ), hatching (8000 ms, one egg at a time) and the thief's raid (atcr501).
 // Numbers come from the clip tables of ants.chd and the decoded routines (docs/GAME_REVERSE_ENGINEERING.md 5.35).
 #include "ants_sim/sim_engine.hpp"
+#include "ants_sim/game_strings.hpp"
 #include "ants_sim/movement_tables.hpp"
 
 #include <cstdint>
@@ -181,6 +182,103 @@ int main() {
             ASSERT_TRUE(sim.get_unit(passer).pos != (TileCoord{20, 19}));
         }
         ASSERT_EQ(sim.get_unit(passer).pos, (TileCoord{26, 19}));
+    } TEST_END();
+
+    TEST_CASE("Continuous harvest shares the last north doorway with exiting workers") {
+        const auto harvest = [](bool north_queue) {
+            constexpr int x = 18, y = 14;
+            SimulationEngine sim;
+            make_world(sim);
+            sim.set_locomotion_trace_enabled(true);
+            const auto left = sim.spawn_unit(0, AntType::Worker, {20, 19});
+            const auto middle = sim.spawn_unit(0, AntType::Worker, {21, 19});
+            Command cmd;
+            cmd.issuer = 0;
+            cmd.type = CommandType::SetRallyPoint;
+            cmd.tile_x = 22;
+            cmd.tile_y = 19;
+            sim.apply_command(cmd);
+            ASSERT_EQ(sim.get_world_state().hill_orders[0].rally, (TileCoord{22, 19}));
+            // Also queue immediately north so the two workers meet head-on.
+            if (north_queue) {
+                cmd.type = CommandType::SetQueuePoint;
+                cmd.tile_y = 18;
+                sim.apply_command(cmd);
+            }
+            FoodObject pile;
+            pile.col = static_cast<uint16_t>(x);
+            pile.row = static_cast<uint16_t>(y);
+            pile.units = pile.remaining = 100;
+            pile.value = 25;
+            pile.thresholds = {100, 0};
+            pile.stage_tiles = {369, 0x7FFE};
+            sim.grid_mut().add_food_object(std::move(pile));
+            sim.grid_mut().set_food_tile({x, y}, 369);
+            std::vector<uint32_t> workers;
+            for (int i = 0; i < 2; ++i) {
+                const auto id = sim.spawn_unit(0, AntType::Worker, {19 + i, 7});
+                workers.push_back(id);
+                sim.issue_move_order(id, {x, y});
+            }
+            bool waited = false;
+            bool crossed = false;
+            bool entered = false;
+            uint32_t returning = 0;
+            for (int tick = 0; tick < 1200; ++tick) {
+                sim.tick();
+                const auto& first = sim.get_unit(workers[0]);
+                const auto& second = sim.get_unit(workers[1]);
+                ASSERT_TRUE(first.pos != second.pos);
+                for (const auto id : workers) {
+                    const auto& in = sim.get_unit(id);
+                    const auto& out = id == workers[0] ? second : first;
+                    if (!waited && in.orig_order == AntUnit::kOrderHome && in.pause_active &&
+                        in.pos == TileCoord{22, 18} && out.pos == TileCoord{22, 19} &&
+                        out.orig_order == AntUnit::kOrderHarvest) {
+                        waited = true;
+                        returning = id;
+                    }
+                    if (id != returning) continue;
+                    if (!crossed && out.pos == TileCoord{22, 19}) ASSERT_TRUE(in.pause_active);
+                    if (in.pos == TileCoord{22, 19}) crossed = true;
+                    if (crossed && in.state == UnitState::EnteringBase) entered = true;
+                }
+                ASSERT_TRUE(!news_has(sim, 0, strings::kCantGoThere));
+            }
+            for (const auto& event : sim.locomotion_trace()) {
+                ASSERT_TRUE(event.kind != LocoTraceEvent::Kind::PathFailed);
+            }
+            ASSERT_TRUE(sim.get_player_score(0) >= 8 * 25);
+            ASSERT_EQ(sim.get_unit(left).pos, (TileCoord{20, 19}));
+            ASSERT_EQ(sim.get_unit(middle).pos, (TileCoord{21, 19}));
+            if (north_queue) ASSERT_TRUE(waited && crossed && entered);
+        };
+        harvest(false);
+        harvest(true);
+    } TEST_END();
+
+    TEST_CASE("A stalled exit cannot hold a returning worker indefinitely") {
+        SimulationEngine sim;
+        make_world(sim);
+        sim.spawn_unit(0, AntType::Worker, {20, 19});
+        sim.spawn_unit(0, AntType::Worker, {21, 19});
+        const auto exiting = sim.spawn_unit(0, AntType::Worker, {22, 19});
+        sim.issue_move_order(exiting, {23, 15});
+        sim.tick();
+        auto& out = sim.get_unit(exiting);
+        ASSERT_TRUE(!out.waypoints.empty());
+        out.pause_active = true;
+        out.pause_fire_ms = 10000;
+        const auto returning = sim.spawn_unit(0, AntType::Worker, {22, 18});
+        sim.join_base_queue(returning);
+        bool waited = false;
+        for (int tick = 0; tick < 70; ++tick) {
+            sim.tick();
+            if (sim.get_unit(returning).pause_active) waited = true;
+            if (news_has(sim, 0, strings::kCantGoThere)) break;
+        }
+        ASSERT_TRUE(waited);
+        ASSERT_TRUE(news_has(sim, 0, strings::kCantGoThere));
     } TEST_END();
 
     TEST_CASE("An exiting worker clears the last doorway tile before a returning worker enters") {

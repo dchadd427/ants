@@ -217,6 +217,7 @@ public:
     bool        dive_flag{false};           // +0x88: swimmer dive-in / climb-out animation running
     bool        pause_active{false};        // +0x60: ANTPAUSE wait (blocked by a moving ant)
     uint32_t    pause_fire_ms{0};
+    uint32_t    doorway_wait_until_ms{0};
     uint8_t     pause_saved_action{0};
     uint8_t     pause_saved_dir{0};
     uint8_t     orig_order{kOrderNone};     // +0xa8

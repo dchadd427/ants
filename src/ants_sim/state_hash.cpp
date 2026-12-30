@@ -148,6 +148,7 @@ void hash_ant(Fnv& h, const AntUnit& a, uint16_t rules) {
     h.boolean(a.dive_flag);
     h.boolean(a.pause_active);
     h.u32(a.pause_fire_ms);
+    if (a.doorway_wait_until_ms) h.u32(a.doorway_wait_until_ms);
     h.u8(a.pause_saved_action);
     h.u8(a.pause_saved_dir);
     h.u8(a.orig_order);
