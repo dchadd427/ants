@@ -3870,6 +3870,11 @@ body > .lobby-kick-notice {
     height: 36px;
     font-size: 13px;
   }
+  /* Let the stacked room scroll instead of clipping the square preview and title. */
+  .selected-map-card {
+    flex: none;
+    min-height: min-content;
+  }
   .selected-map-media {
     flex: 0 0 auto;
     width: min(100%, 208px);
