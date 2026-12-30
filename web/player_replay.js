@@ -122,17 +122,21 @@
         if (all) press(all, curFollow === -1);
     }
 
+    function hasVisionFog() { return !!(info && info.fog === true); }
+
     function syncVisionNames() {
         var colors = ['Green', 'Red', 'Blue', 'Black'];
         var roster = info ? info.roster : 0;
-        var title = info && info.fog === false ? 'Solo Vision (Simulated FoW): ' : 'Solo Vision: ';
+        var fog = hasVisionFog();
+        var bar = $('vision-bar');
+        if (bar) bar.hidden = !fog;
         [].forEach.call(document.querySelectorAll('#vision-bar button'), function (btn) {
             var seat = Number(btn.dataset.v);
             if (seat < 0) return;
-            btn.hidden = !(roster & (1 << seat));
+            btn.hidden = !fog || !(roster & (1 << seat));
             var name = info && info.names && info.names[seat] || colors[seat];
             btn.querySelector('.vision-name').textContent = name;
-            btn.title = title + name + ' (Shift+' + (seat + 1) + ')';
+            btn.title = 'Solo Vision: ' + name + ' (Shift+' + (seat + 1) + ')';
         });
     }
 
@@ -350,8 +354,9 @@
         waitingNow = liveOn && !startingNow && playing && gap < 0.5 && (feedFailed || stalled);
         var waitS = stalled ? Math.max(0, (nextFeedAt - Date.now()) / 1000) : undefined;
         var behindS = liveOn ? R.liveBehind(liveInfo, sinceMs, seconds * TPS) : null;
-        var visionSeat = ready ? get(VALUE.vision) : -1;
-        var key = [ready, state, speed, visionSeat, Math.floor(seconds * 4), total, jumping ? get(VALUE.jump) : '', dragging, liveOn, atNow, waitingNow, feedFailed, Math.floor(limit), overNote, startingNow, startingNow ? Math.floor(sinceMs / 500) : '', Math.floor(behindS === null ? -1 : behindS), waitS === undefined ? '' : Math.ceil(waitS)].join('|');
+        var fogOn = hasVisionFog();
+        var visionSeat = ready && fogOn ? get(VALUE.vision) : -1;
+        var key = [ready, state, speed, fogOn, visionSeat, Math.floor(seconds * 4), total, jumping ? get(VALUE.jump) : '', dragging, liveOn, atNow, waitingNow, feedFailed, Math.floor(limit), overNote, startingNow, startingNow ? Math.floor(sinceMs / 500) : '', Math.floor(behindS === null ? -1 : behindS), waitS === undefined ? '' : Math.ceil(waitS)].join('|');
         if (key === lastKey) return;
         lastKey = key;
         paint(seconds, total, limit);
@@ -386,7 +391,8 @@
         });
         syncFollowUi(ready ? get(VALUE.follow) : -1);
         if (visionBar) {
-            visionBar.dataset.solo = visionSeat >= 0 ? String(visionSeat) : '';
+            visionBar.hidden = !fogOn;
+            visionBar.dataset.solo = fogOn && visionSeat >= 0 ? String(visionSeat) : '';
             [].forEach.call(visionBar.querySelectorAll('button[data-v]'), function (btn) {
                 btn.setAttribute('aria-checked', String(Number(btn.dataset.v) === visionSeat));
             });
@@ -647,43 +653,45 @@
         if (!shown && isReadyToPlay && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
             !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || '')) {
             var roster = info ? info.roster : 0;
-            if (ev.shiftKey) {
-                var digit = /^(?:Digit|Numpad)[0-4]$/.test(ev.code || '') ? Number(ev.code.slice(-1)) :
-                    /^[0-4]$/.test(ev.key) ? Number(ev.key) : [')', '!', '@', '#', '$'].indexOf(ev.key);
-                if (digit >= 0) {
-                    if (digit === 0 || (roster & (1 << (digit - 1)))) {
-                        ev.preventDefault();
-                        ev.stopImmediatePropagation();
-                        if (!ev.repeat) selectVision(digit - 1);
+            if (hasVisionFog()) {
+                if (ev.shiftKey) {
+                    var digit = /^(?:Digit|Numpad)[0-4]$/.test(ev.code || '') ? Number(ev.code.slice(-1)) :
+                        /^[0-4]$/.test(ev.key) ? Number(ev.key) : [')', '!', '@', '#', '$'].indexOf(ev.key);
+                    if (digit >= 0) {
+                        if (digit === 0 || (roster & (1 << (digit - 1)))) {
+                            ev.preventDefault();
+                            ev.stopImmediatePropagation();
+                            if (!ev.repeat) selectVision(digit - 1);
+                        }
+                        return;
+                    }
+                }
+                if (ev.key === 'v' || ev.key === 'V') {
+                    ev.preventDefault();
+                    ev.stopImmediatePropagation();
+                    if (!ev.repeat) {
+                        var curV = get(VALUE.vision), curF = get(VALUE.follow);
+                        var target = curF >= 0 && curF !== curV ? curF : -1;
+                        if (curV < 0 && curF < 0) {
+                            for (var seat = 0; seat < 4; seat++) {
+                                if (roster & (1 << seat)) { target = seat; break; }
+                            }
+                        }
+                        setVision(target);
                     }
                     return;
                 }
-            }
-            if (ev.key === 'v' || ev.key === 'V') {
-                ev.preventDefault();
-                ev.stopImmediatePropagation();
-                if (!ev.repeat) {
-                    var curV = get(VALUE.vision), curF = get(VALUE.follow);
-                    var target = curF >= 0 && curF !== curV ? curF : -1;
-                    if (curV < 0 && curF < 0) {
-                        for (var seat = 0; seat < 4; seat++) {
-                            if (roster & (1 << seat)) { target = seat; break; }
-                        }
-                    }
-                    setVision(target);
-                }
-                return;
             }
             if (/^(BUTTON|A|SUMMARY)$/.test((ev.target && ev.target.tagName) || '')) return;
             if (ev.key === ' ') {
                 ev.preventDefault();
                 ev.stopImmediatePropagation();
                 toggle();
-            } else if (ev.key >= '1' && ev.key <= '4') {
+            } else if (!ev.shiftKey && ev.key >= '1' && ev.key <= '4') {
                 command(DO.follow, parseInt(ev.key, 10) - 1);
                 lastKey = '';
                 tick();
-            } else if (ev.key === '0') {
+            } else if (!ev.shiftKey && ev.key === '0') {
                 command(DO.follow, -1);
                 lastKey = '';
                 tick();
@@ -713,22 +721,28 @@
     });
 
     function setVision(target) {
+        if (!hasVisionFog()) return;
         command(DO.vision, target);
         lastKey = '';
         tick();
     }
 
     function selectVision(targetSeat) {
+        if (!hasVisionFog()) return;
         setVision(targetSeat < 0 || targetSeat === get(VALUE.vision) ? -1 : targetSeat);
     }
 
     var visionBar = $('vision-bar');
-    if (visionBar) visionBar.addEventListener('click', function (ev) {
-        var b = ev.target.closest('button[data-v]');
-        if (!b || b.hidden || !isReadyToPlay || shown) return;
-        var targetSeat = parseInt(b.dataset.v, 10);
-        selectVision(targetSeat);
-    });
+    if (visionBar) {
+        visionBar.hidden = !hasVisionFog();
+        visionBar.addEventListener('click', function (ev) {
+            if (!hasVisionFog()) return;
+            var b = ev.target.closest('button[data-v]');
+            if (!b || b.hidden || !isReadyToPlay || shown) return;
+            var targetSeat = parseInt(b.dataset.v, 10);
+            selectVision(targetSeat);
+        });
+    }
 
     ['pointermove', 'pointerdown', 'touchstart'].forEach(function (name) {
         document.addEventListener(name, function (ev) {

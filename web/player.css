@@ -871,7 +871,7 @@ body.pseudo-fullscreen {
 body:not(.replay) .rep-only { display: none !important; }
 .rtag[hidden], .endnote[hidden], .veil[hidden], .rbar[hidden], .rm-modal[hidden],
 .toast[hidden], .livenow[hidden], .jtl[hidden], .rew[hidden], .redge[hidden],
-.rhandle[hidden], .rnote[hidden] { display: none !important; }
+.rhandle[hidden], .rnote[hidden], #vision-bar[hidden] { display: none !important; }
 
 .replay-strip {
   width: 100%;
@@ -1312,6 +1312,7 @@ body.embed { padding: 0; }
   text-shadow: 0 0 9px var(--border-gold);
 }
 #vision-bar button { gap: 4px; padding: 0 7px; font-size: 11px; min-width: 0; max-width: 100%; }
+#vision-bar[hidden] { display: none !important; }
 #vision-bar button[hidden] { display: none; }
 #vision-bar .vision-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #vision-bar button:not([data-v="-1"])[aria-checked="true"] {

@@ -1748,6 +1748,15 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(hud3d.replay_dock_state().show_vision_controls());
         ASSERT_EQ(hud3d.layout().replay_dock.h, 100);
         ASSERT_EQ(hud3d.replay_dock().layout().btn_vision_all.w, 0);
+        ASSERT_EQ(hud3d.replay_dock().layout().btn_vision_players[0].w, 0);
+        {
+            hud_3d::ReplayDockCommand nofog_cmd{};
+            const LayoutRect& pr0 = hud3d.replay_dock().layout().btn_players[0];
+            ASSERT_GT(pr0.w, 0);
+            hud3d.handle_replay_mouse_down(pr0.x + pr0.w / 2, pr0.y + pr0.h + 8, SDL_BUTTON_LEFT, nofog_cmd);
+            hud3d.handle_replay_mouse_up(pr0.x + pr0.w / 2, pr0.y + pr0.h + 8, SDL_BUTTON_LEFT, nofog_cmd);
+            ASSERT_TRUE(nofog_cmd.kind != hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        }
 
         world_sync.fog_of_war_enabled = true;
         hud3d.sync_world(full, world_sync, 0u, 0u, {}, -1, false, false, 60, 60, 0x0Fu, true);

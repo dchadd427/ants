@@ -2906,13 +2906,13 @@ int main(int argc, char* argv[]) {
             v.app.shutdown();
         }
 
-        // 3. Non-FoW replay simulates Tactical3State Solo Vision AND honors allied shared vision
+        // 3. FoW-ON 2v2 replay honors allied shared vision under Solo Vision
         {
             sim::StartTeams teams{};
             teams.set = true;
             teams.a = 0;
             teams.b = 1;
-            const Handmade rec = build_fow_replay(sim::FogMode::Classic2State, false, 0x0F, &teams);
+            const Handmade rec = build_fow_replay(sim::FogMode::Tactical3State, true, 0x0F, &teams);
             ASSERT_FALSE(rec.bytes.empty());
             Viewer v(rec.bytes);
             ASSERT_TRUE(v.ok);
@@ -2925,7 +2925,7 @@ int main(int argc, char* argv[]) {
             const auto [h3x, h3y] = hill_center(v.app.sim().get_world_state(), 3u);
             ASSERT_TRUE(h0x >= 0 && h1x >= 0 && h2x >= 0 && h3x >= 0);
 
-            // Solo Seat 0 on non-FoW replay -> simulates Tactical3State and shares vision with allied Seat 1
+            // Solo Seat 0 -> sees Seat 0 & allied Seat 1, hides Seat 2 & Seat 3
             v.app.replay_control(ReplayControl::SetVisionSeat, 0);
             {
                 const auto& w0 = v.app.sim().get_world_state();
@@ -2949,43 +2949,106 @@ int main(int argc, char* argv[]) {
             }
             v.app.shutdown();
         }
+
+        // 4. Non-FoW replay keeps Vision disabled and ignores SetVisionSeat (#756)
+        {
+            const Handmade rec = build_fow_replay(sim::FogMode::Classic2State, false, 0x03, nullptr);
+            ASSERT_FALSE(rec.bytes.empty());
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            v.frames(10);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(v.app.sim().is_fog_of_war_enabled());
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+            ASSERT_FALSE(v.app.hud().hud_3d().replay_dock_state().show_vision_controls());
+
+            v.app.replay_control(ReplayControl::SetVisionSeat, 0);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(v.app.sim().is_fog_of_war_enabled());
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+            ASSERT_FALSE(v.app.hud().hud_3d().replay_dock_state().show_vision_controls());
+            v.app.shutdown();
+        }
     } TEST_END();
 
-    TEST_CASE("RA11.2 Spectator Solo Vision hotkeys (Shift+1..4, Shift+0, V) toggle POV cleanly without colliding with Follow Player (1..4, 0)") {
-        const Handmade rec = make_handmade(40, false);
-        ASSERT_FALSE(rec.bytes.empty());
-        Viewer v(rec.bytes);
-        ASSERT_TRUE(v.ok);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+    TEST_CASE("RA11.2 Spectator Solo Vision hotkeys (Shift+1..4, Shift+0, V) work on FoW replays and are ignored on non-FoW replays (#756)") {
+        // 1. FoW-ON replay (make_handmade sets head.fog = true): Vision hotkeys toggle POV cleanly without colliding with Follow Player (1..4, 0)
+        {
+            const Handmade rec = make_handmade(40, false);
+            ASSERT_FALSE(rec.bytes.empty());
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
-        // Plain '1' follows Seat 0 without changing VisionSeat
-        press(v.app, SDLK_1);
-        ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            press(v.app, SDLK_1);
+            ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
-        // Shift+2 switches Solo Vision to Seat 1 without disturbing FollowPlayer
-        press(v.app, SDLK_2, KMOD_LSHIFT);
-        ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
+            press(v.app, SDLK_2, KMOD_LSHIFT);
+            ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
 
-        // Pressing Shift+2 again toggles back to All Vision
-        press(v.app, SDLK_2, KMOD_LSHIFT);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            press(v.app, SDLK_2, KMOD_LSHIFT);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
-        // Pressing V while following Seat 0 activates Solo Vision for Seat 0; V again restores All Vision
-        press(v.app, SDLK_v);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_v);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            press(v.app, SDLK_v);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+            press(v.app, SDLK_v);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
 
-        // Shift+1 -> Seat 0; Shift+0 -> All Vision; absent Seat 3 (Shift+4 on 0x03 roster) -> ignored
-        press(v.app, SDLK_1, KMOD_RSHIFT);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_4, KMOD_LSHIFT);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
-        press(v.app, SDLK_0, KMOD_LSHIFT);
-        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
-        v.app.shutdown();
+            press(v.app, SDLK_1, KMOD_RSHIFT);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+            press(v.app, SDLK_4, KMOD_LSHIFT);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+            press(v.app, SDLK_0, KMOD_LSHIFT);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            v.app.shutdown();
+        }
+
+        // 2. Non-FoW replay (head.fog = false): Shift+0..4 and V are completely ignored (no FoW toggle, no FollowPlayer collision)
+        {
+            Handmade rec;
+            assets::LevelData level;
+            const std::string path = maps_dir() + "/TINY.LVL";
+            uint64_t map_hash = 0;
+            ASSERT_TRUE(level.load_from_file(path) && net::hash_file(path, map_hash));
+            level = level.for_roster(0x03);
+            replay::Header head;
+            head.game_version = "v0.0.0";
+            head.build_id = "test";
+            head.venue = "local game";
+            head.map_name = "TINY.LVL";
+            head.map_hash = map_hash;
+            head.seed = 21;
+            head.roster = 0x03;
+            head.fog = false;
+            head.names = {"Green", "Red", "", ""};
+            sim::SimulationEngine engine;
+            engine.set_fog_of_war_enabled(false);
+            engine.init(level, head.seed, head.roster);
+            replay::Recorder r(head);
+            for (uint32_t t = 0; t < 40; ++t) { engine.tick(); r.on_tick(engine); }
+            std::string err;
+            rec.bytes = r.finish(engine, err);
+            ASSERT_FALSE(rec.bytes.empty());
+
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+
+            press(v.app, SDLK_1);
+            ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+            press(v.app, SDLK_2, KMOD_LSHIFT);
+            press(v.app, SDLK_1, KMOD_RSHIFT);
+            press(v.app, SDLK_0, KMOD_LSHIFT);
+            press(v.app, SDLK_v);
+            ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(v.app.sim().is_fog_of_war_enabled());
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+            ASSERT_FALSE(v.app.hud().hud_3d().replay_dock_state().show_vision_controls());
+            v.app.shutdown();
+        }
     } TEST_END();
 
     std::cout << "\nreplay application tests: " << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";
