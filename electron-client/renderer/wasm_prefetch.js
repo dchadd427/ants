@@ -19,12 +19,21 @@
     if (typeof html !== 'string' || !html) return null;
     const bodyMatch = html.match(/<body\b[^>]*>/i);
     if (!bodyMatch) return null;
-    const tag = bodyMatch[0];
-    const readAttr = (name) => {
-      const re = new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"', 'i');
-      const m = tag.match(re);
-      return m ? m[1].trim() : '';
-    };
+    const attrSrc = bodyMatch[0].replace(/^<body\b/i, '').replace(/>$/, '');
+    const attrs = Object.create(null);
+    // Support double-quoted, single-quoted, unquoted, and empty unquoted
+    // minified attributes (e.g. `data-asset-origin= data-build-ver=123`)
+    // without bleeding into the following attribute.
+    const attrRe = /([^\s"'=<>`/]+)(?:\s*=(?:\s*"([^"]*)"|\s*'([^']*)'|([^\s"'=<>`]*)))?/g;
+    let m;
+    while ((m = attrRe.exec(attrSrc)) !== null) {
+      const key = m[1].toLowerCase();
+      if (!(key in attrs)) {
+        const val = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+        attrs[key] = (val || '').trim();
+      }
+    }
+    const readAttr = (name) => attrs[name.toLowerCase()] || '';
     const jsHash = readAttr('data-js-hash');
     const wasmHash = readAttr('data-wasm-hash');
     const dataHash = readAttr('data-data-hash');
