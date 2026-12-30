@@ -1,0 +1,162 @@
+// Task dispatch: the ledger's role of an ant, island orders, the doorway and Task proposals.
+#include "commander_state.hpp"
+
+#include <algorithm>
+
+namespace ants::ai {
+
+std::vector<const AntView*> CommanderBot::State::drown_fighters(const BotView& v) {
+    std::vector<const AntView*> fighters;
+    for (const auto& a : v.mine()) {
+        if ((members[a.id].role == Role::Assault || a.type == Type::Combat) && !members[a.id].recovering &&
+            members[a.id].action != Action::Heal) fighters.push_back(&a);
+    }
+    return fighters;
+}
+
+CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
+    const auto owner = ledger.owner(id);
+    if (owner == raiders.id()) return Role::Thief;
+    if (owner == field_work.id() || owner == breach.id() || flights.count(id)) return Role::Vault;
+    if (owner == miners.id() || owner == traps.id()) return Role::Bomber;
+    if (owner == crew.id()) return Role::Expedition;
+    if (owner == ferry.id()) return Role::Ferry;
+    if (owner == link.id()) return Role::Link;
+    if (owner == tokens.id() || owner == recruits.id()) return Role::Recruit;
+    const auto it = members.find(id);
+    return it == members.end() ? Role::Economy : it->second.role;
+}
+
+bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
+    Orders scratch;
+    TaskContext context{v, scratch, ledger, profile, *v.map(), v.seat()};
+    if (!crossing.probe(context)) {
+        staffed = ferrying = false;
+        return false;
+    }
+    staffed = std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+        return a.type == Type::Swimmer && a.hp;
+    }) >= 2;
+    ferrying = serving(v, -1);
+    const bool across = std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+        const auto* info = v.map()->pile(p.index);
+        return info && !info->approach[v.seat()].reachable();
+    });
+    tactics.wants[static_cast<size_t>(Type::Swimmer)] = across ? 3 : 2;
+    if (!connected && dispatch_task(headon, v, out)) return true;
+    if (!sealed && !connected) {
+        if (dispatch_task(strip, v, out)) return true;
+        // Contest the exposed land pile before committing to the lake.
+        if (!ferrying && !staffed) {
+            for (const auto& p : v.piles()) {
+                const auto* pile = v.map()->pile(p.index);
+                if (!pile || (limits.count(p.index) && !limits.at(p.index))) continue;
+                const auto& path = pile->approach[v.seat()];
+                if (!path.reachable()) continue;
+                if (!enemy_near(v, p.anchor, 13)) continue;   // an enemy within 13 tiles threatens the pile
+                std::vector<uint32_t> ids;
+                for (const auto& a : v.mine()) if (a.idle() && !a.holding && !v.has_pending_path(a.id)) ids.push_back(a.id);
+                if (ids.empty()) continue;
+                Orders rush;
+                rush.move(ids, path.click);
+                if (issue(v, out, rush.intents().front())) return true;
+            }
+        }
+        return dispatch_task(ferry, v, out);
+    }
+    tactics.island_play = true;
+    if (connected) {
+        tactics.wants[static_cast<size_t>(Type::Swimmer)] = 4;
+        tactics.endraid = v.tick() >= tactics.plan.endraid_from;
+        tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
+        tactics.plan.bridge_loaded = staffed && ferrying;
+        raiders.set_launching(true);
+        if (dispatch_task(raiders, v, out) || dispatch_task(tokens, v, out) || dispatch_task(link, v, out)) return true;
+        return dispatch_task(crew, v, out) || dispatch_task(miners, v, out) ||
+               dispatch_task(recruits, v, out) || dispatch_task(traps, v, out);
+    }
+    tactics.surplus = harvest.unplaced();
+    tactics.plan.bridge_loaded = staffed && ferrying && std::any_of(v.mine().begin(), v.mine().end(),
+        [](const AntView& a) { return a.holding && a.type != Type::Swimmer && a.idle(); });
+    raiders.set_launching(true);
+    tactics.endraid = raid.x >= 0 && (scarce || (staffed && ferrying));
+    tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
+    if (staffed && defend_until > v.tick() && raid.x >= 0) {
+        const auto site = choke(v);
+        for (const auto& a : v.mine()) {
+            if (a.type != Type::Bomber || a.holding || !a.idle() || v.has_pending_path(a.id) ||
+                v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat()) ||
+                members[a.id].retry > v.tick() || ledger.owner(a.id) == crew.id()) continue;
+            if (cast(v, out, a, members[a.id], site, Action::Plant)) return true;
+        }
+    }
+    // Fly the initial crew to the token row. Spare ants can then
+    // recruit at flower drops while Swimmers maintain links and ferry.
+    return dispatch_task(crew, v, out) || dispatch_task(strip, v, out) || dispatch_task(miners, v, out) ||
+           dispatch_task(recruits, v, out) || dispatch_task(link, v, out) || dispatch_task(raiders, v, out) ||
+           dispatch_task(ferry, v, out) || dispatch_task(traps, v, out);
+}
+
+bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
+    if (!v.hill_enterable()) return false;
+    if (guide) {
+        if (v.tick() < next_focus) return false;
+        if (crossing.active() && std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.holding && a.tile.chebyshev_dist(queue_of(v)) <= 8;
+        })) return false;
+        return dispatch_task(doorway, v, out);
+    }
+    for (const auto& a : v.mine()) {
+        if (!a.holding || !ready_after_blast(a) || v.has_pending_path(a.id)) continue;
+        Orders bank;
+        bank.move({a.id}, v.map()->hill(v.seat()).entrance, Priority::Urgent);
+        if (issue(v, out, bank.intents().front())) return true;
+    }
+    return false;
+}
+
+bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& out) {
+    Orders candidates;
+    TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
+    task.step(context);
+    if (&task == &team_brawl) {
+        // One adjacent fighter outweighs a short approach. Answering
+        // damage is worth two adjacent fighters. Stable ties preserve order.
+        auto rank = [&](const Intent& in) {
+            const auto& c = in.command;
+            if (c.type != sim::CommandType::GroupAttack) return -1;
+            const Tile t{c.tile_x, c.tile_y};
+            int score = 0;
+            for (const auto& a : v.mine()) {
+                if (std::find(c.ants.begin(), c.ants.end(), a.id) == c.ants.end()) continue;
+                const int d = a.tile.chebyshev_dist(t);
+                score += d <= 1 ? 100 : d <= 3 ? 50 : 1;
+                if (team_brawl.answering(a.id)) score += 200;
+            }
+            return score;
+        };
+        auto& offers = candidates.edit();
+        std::stable_sort(offers.begin(), offers.end(), [&](const Intent& a, const Intent& b) { return rank(a) > rank(b); });
+        for (auto& in : offers) if (in.command.type == sim::CommandType::GroupAttack) in.follow_up = true;
+    }
+    // GateTask emits takeovers before entry. With one click, admit the
+    // entrance first and let the task re-evaluate unissued slots.
+    if (&task == &doorway) std::reverse(candidates.edit().begin(), candidates.edit().end());
+    // Release unissued proposals without teaching the task that the
+    // destination was bad. Only issue() can consume the current click.
+    uint32_t accepted = 0;
+    for (const auto& in : candidates.intents()) {
+        if (in.chain && in.chain == accepted) continue;
+        const bool answer = &task == &team_brawl && !in.command.ants.empty() && team_brawl.answering(in.command.ants.front());
+        const bool split = !answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
+            v.mine().size() > 1 && in.command.type == sim::CommandType::GroupAttack && in.command.ants.size() == 1;
+        if (!split && issue(v, out, in, &candidates)) {
+            accepted = in.chain;
+            if (answer) reflex = response = true;
+        }
+        else task.on_command(in.command, &task == &doorway ? Fate::Filtered : Fate::Expired, v.tick());
+    }
+    return !out.intents().empty();
+}
+
+}  // namespace ants::ai

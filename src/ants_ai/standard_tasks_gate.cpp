@@ -135,6 +135,17 @@ bool GateTask::blocked(sim::TileCoord t, uint64_t tick) const noexcept {
     return it != blocked_.end() && it->second > tick;
 }
 
+std::vector<uint32_t> GateTask::queued() const {
+    std::vector<std::pair<uint32_t, Queued>> order(queued_.begin(), queued_.end());
+    std::stable_sort(order.begin(), order.end(), [](const auto& x, const auto& y) {
+        if (x.second.priority != y.second.priority) return x.second.priority;
+        return x.second.since < y.second.since;
+    });
+    std::vector<uint32_t> out;
+    for (const auto& q : order) out.push_back(q.first);
+    return out;
+}
+
 void GateTask::on_command(const sim::Command& command, Bot::Fate fate, uint64_t tick) {
     if ((fate != Bot::Fate::Sent && fate != Bot::Fate::Filtered) || command.type != sim::CommandType::GroupMove) return;
     for (const uint32_t id : command.ants) {
@@ -366,6 +377,55 @@ void GateTask::step(TaskContext& c) {
         return nullptr;
     };
 
+    // 0. (honor_queue) the engine's hill queue: carriers that stand at the waiting ring were queued by the engine (or put there with priority by a click onto a busy entrance). The
+    // engine lets the one that waited longest in when the entrance is free, the clicked ones first: that ant goes in before any other, and one that leaves the ring on its own was sent in
+    std::vector<const AntView*> queued;
+    bool engine_busy = false;
+    if (params_.honor_queue) {
+        const sim::TileCoord ring = (v.rally_rules() && v.hill_orders().queue.x >= 0) ? v.hill_orders().queue : sim::TileCoord{g.hill.x - 1, g.hill.y + 3};
+        for (auto it = queued_.begin(); it != queued_.end();) {
+            const AntView* a = find_mine(it->first);
+            bool carrier = false;
+            for (const AntView* k : carriers) carrier = carrier || k->id == it->first;
+            if (a == nullptr || !carrier) {
+                it = queued_.erase(it);
+                continue;
+            }
+            if (!a->idle()) {                                                         // it left the ring: the engine sent it in unless this task clicked it
+                if (a->id != user_ && a->state == sim::UnitState::Walking) {
+                    engine_user_ = a->id;
+                    engine_since_ = now;
+                }
+                it = queued_.erase(it);
+                continue;
+            }
+            ++it;
+        }
+        for (const AntView* a : carriers) {
+            if (!a->idle() || in_mound(g, a->tile) || in_queue_row(g, a->tile) || a->tile.chebyshev_dist(ring) > 2 || queued_.count(a->id) != 0) continue;     // (the ring and the tiles the engine fills round it)
+            const auto it = cmd_.find(a->id);
+            if (it != cmd_.end() && it->second.tile != g.entrance) continue;              // staged by this task: not in the engine's queue
+            Queued q;
+            q.since = now;
+            q.priority = it != cmd_.end();
+            queued_[a->id] = q;
+        }
+        if (engine_user_ != 0) {
+            const AntView* e = find_mine(engine_user_);
+            if (e == nullptr || !e->holding || e->tile == g.entrance || e->state == sim::UnitState::EnteringBase || e->idle() || now > engine_since_ + 80) engine_user_ = 0;
+            else engine_busy = true;
+        }
+        for (const auto& q : queued_) {
+            if (const AntView* a = find_mine(q.first)) queued.push_back(a);
+        }
+        std::stable_sort(queued.begin(), queued.end(), [&](const AntView* x, const AntView* y) {
+            const Queued& qx = queued_.at(x->id);
+            const Queued& qy = queued_.at(y->id);
+            if (qx.priority != qy.priority) return qx.priority;
+            return qx.since < qy.since;
+        });
+    }
+
     // 1. the gate user: the ant that was clicked onto the entrance
     bool user_active = false;
     if (user_ != 0) {
@@ -402,7 +462,7 @@ void GateTask::step(TaskContext& c) {
         }
     }
     if (!entrance_occupied) pending_free_at_ = 0;
-    const bool gate_free = !entrance_occupied && !ramp_held && !user_active;
+    const bool gate_free = !entrance_occupied && !ramp_held && !user_active && !engine_busy;
     const bool predicted = params_.predictive && pending_free_at_ > 0 && !gate_free && static_cast<int64_t>(now) + params_.latency_ticks >= pending_free_at_;
 
     // 2. the queue row as the engine counts it: occupied tiles (any own ant) and own orders onto its tiles that are still on their way
@@ -440,6 +500,7 @@ void GateTask::step(TaskContext& c) {
             best = a;
         }
     }
+    if (!queued.empty()) best = queued.front();                                          // (honor_queue) the ant that holds the queue goes in first
     uint32_t click = 0;
     const bool door_hold = params_.door_yield && door_wanted(v, hill);                    // (#457) a critically hurt ant waits at the hill: it goes in first
     if ((gate_free || predicted) && !leaver_hold && !door_hold && best != nullptr) {
@@ -474,6 +535,7 @@ void GateTask::step(TaskContext& c) {
     for (const AntView* a : carriers) {
         if (a->id == click) continue;
         if (a->id == user_ && user_active) continue;
+        if ((engine_user_ != 0 && a->id == engine_user_) || queued_.count(a->id) != 0) continue;                // (honor_queue) moving it would cost its place in the queue
         auto it = cmd_.find(a->id);
         const bool at_doorstep = in_doorstep(g, a->tile);
         if (it != cmd_.end() && it->second.parked) {
@@ -590,6 +652,7 @@ void GateTask::step(TaskContext& c) {
             int pick_cost = 1 << 30;
             for (const AntView* a : carriers) {
                 if (a->id == user_ && user_active) continue;
+                if (queued_.count(a->id) != 0) continue;
                 if (!a->idle() || !in_doorstep(g, a->tile) || in_queue_row(g, a->tile)) continue;
                 const int cost = cost_of(g, a->tile);
                 if (cost >= 0 && cost < pick_cost) {

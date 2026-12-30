@@ -51,6 +51,7 @@ struct Options {
     bool ally_standard{false};                     // the first two standard bots of a match team up (the lower seat invites)
     bool ally_pairs{false};                        // every two seats with the same standard spec team up (2 + 2 with [A, A, B, B]; the lower seat of a pair invites)
     bool help{false};
+    bool print_commander_params{false};            // --print-commander-params: the Hard CommanderParams (with --params) as JSON, then exit
 };
 
 struct LoadedMap {

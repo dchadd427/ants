@@ -102,12 +102,12 @@ inline void empty_field(sim::SimulationEngine& sim, uint32_t seed = 1, uint32_t 
 // with a given look interval and delay and no jitter.
 class Rig {
 public:
-    Rig(sim::SimulationEngine& sim, uint8_t seat, Level level, std::unique_ptr<Bot> bot, uint32_t interval = 0, uint32_t delay = 0)
+    Rig(sim::SimulationEngine& sim, uint8_t seat, Level level, std::unique_ptr<Bot> bot, uint32_t interval = 0, uint32_t delay = 0, uint64_t rng_seed = 1)
         : sim_(sim), seat_(seat), profile_(profile_for(level)), map_(sim), bot_(std::move(bot)) {
         profile_.jitter_percent = 0;
         if (interval != 0) profile_.decision_interval = interval;
         if (delay != 0) profile_.reaction_delay = delay;
-        bot_->start(BotContext{seat, profile_, 1, &map_});
+        bot_->start(BotContext{seat, profile_, rng_seed, &map_});
     }
     /// Counts the run's can't-go reactions and refused orders (the arena's CantGoTally): the news items are read at every tick, after the commands of the tick were applied, instead of dropped
     void count_with(CantGoTally* tally) { tally_ = tally; }

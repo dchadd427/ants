@@ -240,6 +240,13 @@ public:
         bool deny_fade{true};
         /// With the denial order: a pile of the class Hopeless is no candidate while any other pile has food (the ants that would have gone there stay in the pool and are ordered at a later look).
         bool skip_hopeless{false};
+        /// (Commander) contested food first: with the denial order, a pile that enemies compete for (One or Multi) and that is worth at least as much a unit as every other pile goes
+        /// before all of them while its trip is at most this percentage of the shortest trip among the others: equal food is drained where the rival can take it, and the food
+        /// that nobody else reaches waits (0: off)
+        uint32_t contested_trip_percent{0};
+        /// (Commander) the reserve: a pile that nobody competes for (Safe) and that is worth at least this much a unit (the Cheerios next to the own hill) is no candidate while
+        /// another pile has food. The bot clears it for a heal, a hatch or the end of the match (0: off)
+        uint16_t reserve_value{0};
         /// Fire-aware piles (the standard bot; false for the worker): a pile with a fire wall within fire_radius tiles of its anchor is asked again with the map as it is now (the
         /// start analysis does not know the walls): a pile that the walls have cut off is no candidate (no ant is sent into fire), one that they only made longer is ranked by its
         /// real cost. The engine's own path finder goes round a wall that leaves a way.
@@ -287,6 +294,9 @@ public:
     /// At most this many ants of the task are sent to the pile (the island task: two ants that meet head-on on a one-wide bridge stop for good, so a pile over a bridge gets one ant at a
     /// time); a pile that is not in the map has no limit of its own. Replaced at every look by the bot, empty by default
     void set_pile_limits(const std::map<uint32_t, uint32_t>& limits) { limits_ = limits; }
+    /// (Commander Phase 24, #703) piles that go before every other pile, whatever their tier (the midfield food that the rival also eats); the rest keep their order after them. An
+    /// ordering only: a priority pile that is full, limited or excluded for an ant leaves the ant to the next pile at the same look. Replaced at every look by the bot, empty by default
+    void set_priority_piles(const std::set<uint32_t>& piles) { priority_ = piles; }
     /// The map as it is now is asked again at the next look, not after reask_ticks (the island task finished a bridge)
     void reask_soon() noexcept { next_reask_ = 0; }
     /// The pile that the ant works at for this task (its order is pending, on its way or at work, the engine's harvest loop included); false when it has none: the island task asks
@@ -325,6 +335,9 @@ private:
         uint8_t tier{0};                     // contest-aware: the PileClass (always 0 when the option is off)
         uint8_t cls{static_cast<uint8_t>(PileClass::Safe)};   // the race and the denial order: the pile's class
         bool race{false};                    // the race: a race is open at this pile (see Params::race)
+        bool reserve{false};                 // (reserve_value) a reserve pile
+        bool contest{false};                 // (contested_trip_percent) enemies compete for it
+        uint16_t value{0};                   // points per unit
     };
     struct Watch {
         sim::TileCoord tile{};               // where an ordered ant that walks (or waits for a path) stood at the last look ...
@@ -348,6 +361,7 @@ private:
     std::map<uint32_t, uint64_t> black_;     // pile index -> the tick until which it is left alone
     std::set<uint32_t> closed_;              // piles that are not sent to now (set_closed_piles)
     std::map<uint32_t, uint32_t> limits_;    // pile index -> the most ants sent to it (set_pile_limits)
+    std::set<uint32_t> priority_;            // (set_priority_piles) piles that go first
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> excluded_;   // (ant id, pile index) -> the tick until which the ant is not sent to the pile
     std::map<uint32_t, std::map<uint32_t, uint64_t>> failers_;     // pile index -> the ants whose orders to it failed lately, and when
     std::map<uint32_t, Watch> watch_;        // ordered ants that walk or wait for a path: the watchdog's memory

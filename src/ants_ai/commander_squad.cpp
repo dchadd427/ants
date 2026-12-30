@@ -1,0 +1,329 @@
+// The Combat squad: damage and recovery (update_defense), pursuit and the squad fight.
+#include "commander_state.hpp"
+
+#include <algorithm>
+
+#include "ants_ai/fight_plan.hpp"
+#include "ants_ai/group_fight.hpp"
+#include "ants_ai/hazard_safety.hpp"
+#include "commander_util.hpp"
+
+namespace ants::ai {
+
+using commander_util::centroid;
+using commander_util::power;
+
+void CommanderBot::State::update_defense(const BotView& v) {
+    const auto& home = v.map()->hill(v.seat());
+    if (!home.present || v.game_mode() == sim::GameMode::Kills187) return;
+    if (v.score() < last_score && any_enemy(v, [&](const AntView& e) {
+        return e.type == Type::Thief && e.tile.chebyshev_dist(home.raid) <= 2;
+    })) {
+        ++thefts;
+        defend_until = v.tick() + (thefts >= 2 ? 900 : 300);
+        next_plan = 0;
+    }
+    last_score = v.score();
+
+    // Evaluate damage even while another selection owns the next click.
+    // Recovery stays latched through knockback and the walk home.
+    bool regroup = false;
+    int ready = 0;
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (m.action == Action::Ignite && m.playbook && v.grid().has_fire_at(m.site)) {
+            ++stats.enemy_fires;
+            m.playbook = false;
+        }
+        if (m.action == Action::Plant && m.playbook && v.grid().has_bomb_at(m.site)) {
+            ++stats.cutoff_bombs;
+            m.playbook = false;
+        }
+        // Phase 23: the doorway mine is in the ground.
+        if (m.action == Action::Plant && base_target.x >= 0 && m.site == base_target && v.grid().has_bomb_at(m.site)) {
+            ++stats.base_bombs;
+            base_target = Tile{-1, -1};
+        }
+        if (m.action == Action::Ignite && (v.grid().has_fire_at(m.site) ||
+            a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo ||
+            (!pending && !v.has_pending_path(a.id) && a.state != sim::UnitState::Walking &&
+             a.state != sim::UnitState::PlacingFire))) {
+            m.action = Action::Harvest;
+            m.retry = next_plan = 0;
+        }
+        // Phase 21: a meta Bomber thrown or blocked on its way gives the plant up instead of freezing beside a melee.
+        if (m.action == Action::Plant && m.role == Role::Economy && params.bomber_meta &&
+            (a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo)) {
+            m.action = Action::Harvest;
+        }
+        if (a.type != Type::Combat) continue;
+        if (a.hp == 10) m.recovering = false;
+        if (a.hp < 10 && v.hill_enterable()) {
+            int opponents = 0;
+            for (const AntView* e : enemies(v))
+                if (a.tile.chebyshev_dist(e->tile) <= 3) opponents += power(*e);
+            int backup = 0;
+            for (const auto& ally : v.mine()) {
+                if (ally.id != a.id && ally.type == Type::Combat && ally.tile.chebyshev_dist(a.tile) <= 2)
+                    backup += power(ally) / 3;
+            }
+            const bool edge = opponents && on_hazard_edge(v.grid(), a.tile, a.type);
+            m.recovering |= a.hp <= 3 || (a.hp <= 6 && opponents >= power(a) + backup) || (edge && a.hp <= 8);
+        }
+        regroup |= m.recovering && m.role == Role::Assault;
+        if (!m.recovering && !a.holding && !a.carried_points && a.takes_orders()) ++ready;
+    }
+    if (regroup && ready < 2) {
+        phase = SquadPhase::Withdraw;
+        target = 0;
+        for (const auto& a : v.mine()) {
+            auto& m = members[a.id];
+            if (a.type == Type::Combat && m.role == Role::Assault) m.recovering = true;
+        }
+    }
+    if (can_escort && ready < 2 && (v.ally() >= sim::MAX_PLAYERS || opening_crew > 4)) next_plan = 0;
+    can_escort = ready >= 2;
+}
+
+bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
+    const AntView* prey = nullptr;
+    int32_t best = 100000;
+    // Phase 23: on the leash the squad only strikes what came near it.
+    const bool leash = leash_on(v) && v.tick() >= defend_until;
+    for (const AntView* hostile : enemies(v)) {
+        const auto& e = *hostile;
+        if (e.state == sim::UnitState::Knockback || e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
+        if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(v.map()->hill(v.seat()).raid) > 14) continue;
+        // Phase 23.1: on the leash an enemy on a power-up hat (it cannot be hurt there) is no prey.
+        if (leash && !threat_ok(v, e, kSkipMound | kSkipHats)) continue;
+        // Knockback can split the formation. Retarget from the nearest
+        // available escort, giving a carrier a six-tile head start.
+        int distance = 10000;
+        for (const auto* a : fighters) {
+            if (a->takes_orders()) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
+        }
+        if (leash && distance > static_cast<int>(params.combat_leash)) continue;
+        const int joint = team_on(v) && ally_strength(v, e.tile, 1) > 0 ? 40 : 0;   // Phase 20: the ally's victim first
+        const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0) - joint;
+        if (cost < best) {
+            best = cost;
+            prey = &e;
+        }
+    }
+    if (!prey) {
+        if (leash) phase = SquadPhase::Assemble;
+        else if (v.others().empty() || plan.goal == ColonyGoal::Defend) phase = SquadPhase::Withdraw;
+        return false;
+    }
+    std::vector<uint32_t> pack;
+    // A blow interrupts the victim. Leave moving ants on their current
+    // opponents while the ready group focuses a fresh target.
+    for (const auto* a : fighters) {
+        if (!a->takes_orders() || (!a->idle() && a->tile.chebyshev_dist(prey->tile) > 5)) continue;
+        // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
+        if (leash && a->tile.chebyshev_dist(prey->tile) > static_cast<int>(params.combat_leash)) continue;
+        pack.push_back(a->id);
+    }
+    if (pack.size() < 2) {
+        // Phase 16: a ready fighter never stands while the rest of the squad works.
+        // It strikes the nearest enemy close to it, otherwise it joins the busiest mate.
+        const AntView* spare = nullptr;
+        for (const auto* a : fighters) if (a->takes_orders() && a->idle() && !spare) spare = a;
+        if (!spare) return false;
+        const AntView* foe = nullptr;
+        int reach = static_cast<int>(leash ? std::min(params.rejoin_reach, params.combat_leash) : params.rejoin_reach) + 1;
+        for (const AntView* e : enemies(v)) {
+            if (e->state == sim::UnitState::Knockback || e->state == sim::UnitState::Drowning || !threat_ok(v, *e, kTargetable)) continue;
+            const int d = spare->tile.chebyshev_dist(e->tile);
+            if (d < reach) {
+                reach = d;
+                foe = e;
+            }
+        }
+        Orders order;
+        if (foe) order.attack({spare->id}, foe->tile, Priority::Urgent, true);
+        else {
+            const AntView* mate = nullptr;
+            for (const auto* a : fighters) if (!a->idle() && (!mate || a->tile.chebyshev_dist(prey->tile) < mate->tile.chebyshev_dist(prey->tile))) mate = a;
+            if (!mate || mate->tile.chebyshev_dist(spare->tile) <= 3) return false;
+            order.move({spare->id}, mate->tile);
+        }
+        if (!issue(v, out, order.intents().front())) return false;
+        if (foe) target = foe->id;
+        ++stats.idle_rejoins;
+        return true;
+    }
+    // Phase 23: on the leash a pack already walking at this prey keeps its walk; the clicks go to food instead.
+    if (leash && prey->id == target && std::none_of(fighters.begin(), fighters.end(), [&](const AntView* a) {
+        return std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->idle();
+    })) return false;
+    Orders follow;
+    follow.attack(pack, prey->tile, Priority::Urgent, true);
+    if (!issue(v, out, follow.intents().front())) return false;
+    target = prey->id;
+    return true;
+}
+
+bool CommanderBot::State::combat(const BotView& v, Orders& out) {
+    std::vector<uint32_t> pack;
+    std::vector<const AntView*> fighters;
+    const bool brawl = v.game_mode() == sim::GameMode::Kills187;
+    for (const auto& a : v.mine()) {
+        if (members[a.id].role != Role::Assault) continue;
+        if (members[a.id].recovering) continue;
+        if (members[a.id].action == Action::Heal || a.holding || a.carried_points) {
+            continue;
+        }
+        // Phase 23: a Combat Ant with no enemy on its leash is on food, not in the squad.
+        if (squad_free(v, a)) continue;
+        fighters.push_back(&a);
+        pack.push_back(a.id);
+    }
+    if (pack.empty()) {
+        phase = SquadPhase::Assemble;
+        return false;
+    }
+    // A fighter walking to its knockback tile keeps that walk.
+    if (aim.ant && v.tick() < aim.until) {
+        fighters.erase(std::remove_if(fighters.begin(), fighters.end(), [&](const AntView* a) { return a->id == aim.ant; }), fighters.end());
+        pack.erase(std::remove(pack.begin(), pack.end(), aim.ant), pack.end());
+        if (pack.empty()) return false;
+    }
+    const auto& home = v.map()->hill(v.seat());
+    const Tile lead = fighters.front()->tile;
+    if (!brawl && plan.goal == ColonyGoal::Defend && pack.size() == 1 && phase != SquadPhase::Withdraw) {
+        for (const AntView* hostile : enemies(v)) {
+            const auto& e = *hostile;
+            if (e.tile.chebyshev_dist(home.raid) > 8 || (e.type != Type::Thief && lead.chebyshev_dist(e.tile) > 3)) continue;
+            if (target == e.id && !fighters.front()->idle() && lead.chebyshev_dist(e.tile) > 1) return false;
+            Orders strike;
+            strike.attack(pack, e.tile, Priority::Urgent, true);
+            if (issue(v, out, strike.intents().front())) {
+                target = e.id;
+                return true;
+            }
+        }
+    }
+    // Phase 23 (combat_harvest): the squad is only the Combat Ants an enemy came near. They strike it where they stand
+    // (no rally walk, no walk home); a lone one is left to the hunt and the engine's reflex, and goes back to food after.
+    if (!brawl && leash_on(v) && fighters.front()->type == Type::Combat && v.tick() >= defend_until) {
+        if (pack.size() < 2) {
+            phase = SquadPhase::Assemble;
+            return false;
+        }
+        phase = SquadPhase::Engage;
+        return pursue(v, out, fighters);
+    }
+    const bool duel = brawl && fighters.size() == 1;
+    if (pack.size() < 2 && !duel) phase = SquadPhase::Withdraw;
+    if (v.tick() < march_again && (phase != SquadPhase::Move ||
+        !enemy_near(v, lead, 4))) return false;
+    const auto move = [&](Tile t) {
+        Orders order;
+        order.move(pack, t);
+        if (!issue(v, out, order.intents().front())) return false;
+        march_again = v.tick() + 60;
+        return true;
+    };
+    if (phase == SquadPhase::Withdraw) {
+        if (home.present && lead.chebyshev_dist(queue_of(v)) > 4 && !move(queue_of(v))) return false;
+        phase = SquadPhase::Assemble;
+        target = 0;
+        return !out.intents().empty();
+    }
+
+    const FightPlanTask::Params fight;
+    if (!brawl && fighters.front()->type != Type::Combat && !v.piles().empty() && !any_enemy(v, [&](const AntView& e) {
+        return e.tile.chebyshev_dist(lead) <= recruit_reach(tactics.plan) || (escort.x >= 0 && escort.chebyshev_dist(e.tile) <= 5);
+    })) return false;
+    if (!brawl && fighters.front()->type == Type::Combat && phase == SquadPhase::Engage) {
+        return pursue(v, out, fighters);
+    }
+    for (const auto* a : fighters) {
+        if (a->tile.chebyshev_dist(lead) > fight.contact) {
+            if (phase != SquadPhase::Assemble || rally.x < 0) rally = lead;
+            phase = SquadPhase::Assemble;
+            return move(rally);
+        }
+    }
+    rally = Tile{-1, -1};
+    if (phase == SquadPhase::Assemble) phase = SquadPhase::Move;
+    const AntView* victim = nullptr;
+    const auto center = centroid(fighters);
+    int best = 100000;
+    for (const AntView* hostile : enemies(v)) {
+        const auto& e = *hostile;
+        if (v.powerup_at(e.tile) || v.grid().get_cell(e.tile).base_owner_team != 255) continue;
+        if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(home.entrance) > recruit_reach(tactics.plan)) continue;
+        const Tile anchor = plan.goal == ColonyGoal::Defend ? home.entrance : lead;
+        if (attacking_squad(e.id, fighters)) {
+            victim = &e;
+            break;
+        }
+        int cost = brawl ? 10 * center.chebyshev_dist(e.tile) + 30 * e.hp : anchor.chebyshev_dist(e.tile);
+        if (!brawl && team_on(v) && ally_strength(v, e.tile, 1) > 0) cost -= 3;   // Phase 20: the ally's victim first
+        if (!brawl && e.id == target && cost <= fight.contact) {
+            victim = &e;
+            best = -1;
+            continue;
+        }
+        if (cost < best) {
+            victim = &e;
+            best = cost;
+        }
+    }
+    if (!victim) {
+        phase = SquadPhase::Withdraw;
+        return false;
+    }
+    // Phase 20: never dive one against two while an allied fighter is near; fight beside it.
+    if (!brawl && team_on(v) && team_focus(v, out, fighters, *victim)) return true;
+    const int32_t distance = lead.chebyshev_dist(victim->tile);
+    if (brawl && distance > fight.contact && victim->state == sim::UnitState::Walking) {
+        const Tile approach{center.x + (victim->tile.x - center.x) / 2, center.y + (victim->tile.y - center.y) / 2};
+        if (approach != center && move(approach)) return true;
+    }
+    if (!brawl && distance > fight.engage && fighters.front()->type != Type::Combat) {
+        // Stage short of the target, then check cohesion again before committing.
+        const Tile approach{victim->tile.x + (lead.x - victim->tile.x) * 3 / distance,
+                            victim->tile.y + (lead.y - victim->tile.y) * 3 / distance};
+        if (!move(approach)) return false;
+        target = victim->id;
+        phase = SquadPhase::Move;
+        return true;
+    }
+
+    // FightPlan may suggest a focus target or pull, never recruit outside this pack.
+    if (!brawl && fighters.front()->type != Type::Combat && !attacking_squad(victim->id, fighters)) {
+        AntLedger local;
+        for (const auto& a : v.mine()) if (members[a.id].role != Role::Assault) local.claim(a.id, 2);
+        local.set_rank(2, 10);
+        Orders suggestions;
+        TaskContext context{v, suggestions, local, profile, *v.map(), v.seat()};
+        FightPlanTask contact(3, tactics);
+        contact.step(context);
+        for (const auto& in : suggestions.intents()) {
+            if (in.command.type != sim::CommandType::GroupAttack) {
+                phase = SquadPhase::Withdraw;
+                return false;
+            }
+            for (const auto& e : v.others()) {
+                if (e.tile == Tile{in.command.tile_x, in.command.tile_y}) victim = &e;
+            }
+            break;
+        }
+    }
+    // A member already swinging or in hit stun still counts toward assembly.
+    // Only issue to the ready group. Never peel a lone ant off a larger pack.
+    pack.clear();
+    for (const auto* a : fighters) if (a->takes_orders()) pack.push_back(a->id);
+    if (pack.empty() || (pack.size() == 1 && !duel)) return false;
+    Orders strike;
+    strike.attack(pack, victim->tile);
+    if (!issue(v, out, strike.intents().front())) return false;
+    phase = SquadPhase::Engage;
+    target = victim->id;
+    return true;
+}
+
+}  // namespace ants::ai

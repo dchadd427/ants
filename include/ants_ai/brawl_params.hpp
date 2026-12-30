@@ -19,6 +19,8 @@ struct BrawlParams {
     bool follow_up{false};               // a pack that struck and is idle again is clicked on again as a follow-up click (Orders::attack: the controller's follow-up lane; LevelPlan::hit_follow_up)
     uint32_t solo_ants{4};               // a side with this many living ants or fewer sends one ant at a victim (per_target 1); 0: always per_target
     bool hazard_reposition{true};        // post-kill and idle non-Swimmer ants on hazard edges (1..2 tiles from water, bombs, or fire) step back onto safe inland ground
+    uint32_t retaliate_ticks{};       // switch lock after answering damage (zero disables retaliation)
+    uint32_t chase_timeout_ticks{};   // abandon a stalled chase (zero keeps the original commitment)
 };
 
 }  // namespace ants::ai
