@@ -88,7 +88,7 @@ constexpr CueEntry kCueTable[] = {
     {SoundId::ChatSendA,      "chat_send_a",       "chatsnda"},
     {SoundId::ChatSend,       "chat_send",         "chatsnd"},
     {SoundId::Bump,           "bump",              "footstep"},
-    {SoundId::Anthill,        "anthill",           "enter_hill"},
+    {SoundId::Anthill,        "anthill",           "raid_alarm"},
     {SoundId::AllianceBreak,  "alliance_break",    "allyoff"},
     {SoundId::AllianceOn,     "alliance_on",       "allyon"},
     {SoundId::AlliancePro,    "alliance_propose",  "allypro"},
@@ -321,7 +321,6 @@ SfxVariationProfile default_sfx_variation_profile(uint32_t sound_id) noexcept {
         case SoundId::FireBurnout:
         case SoundId::ExitHill:
         case SoundId::Bump:
-        case SoundId::Anthill:
         case SoundId::MeleeAttack:
         case SoundId::FlingThumpA:
         case SoundId::FlingThumpB:
@@ -411,6 +410,7 @@ bool is_critical_unattenuated_cue(uint32_t sound_id) noexcept {
         case SoundId::Countdown:
         case SoundId::ThirtySeconds:
         case SoundId::OneMinute:
+        case SoundId::Anthill:
         case SoundId::BaseAlarmSiren:
         case SoundId::VolcanoWarning:
         case SoundId::BaseScoreUp:

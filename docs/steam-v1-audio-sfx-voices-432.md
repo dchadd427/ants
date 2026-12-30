@@ -35,7 +35,7 @@ All voice cues are filtered at 48 kHz through their Voices Tab `formantScale` an
 
 - **Explosions, Fire & Volcanic Hazards:** Heavy `26–92 Hz` sub-bass concussion waves, sharp high-explosive detonation transients, cascading dirt/shale debris fallout, pressurized liquid-fuel napalm torch roars, industrial CO2 steam quench, `32–84 Hz` seismic volcano rumble with damped steel bulkhead warning pulses, and viscous molten lava hiss (`bombexp`, `firestart*`, `fireextinguish`, `volcano_warning`, `volcano_erupt`, `lava_burn`).
 - **Elevation & Moving Platforms:** Accelerating canyon wind-shear & loose shale edge scatter followed by heavy armored stone/earth crunch (`cliff_fall`, `cliff_splat`), low cast-iron cable/roller mechanical rumble, and sandstone pier + iron clamp slam (`platform_glide`, `platform_dock`).
-- **Combat, Water, Harvesting & UI:** Close-mic bone/chitin/leather CQC thuds, real water-mass hydro-displacement and submerged wake turbulence, forged-steel spade gravel scrapes, dark-slate & oiled-walnut mechanical UI clicks, and cinematic taiko war-drum + dark low-brass match stingers.
+- **Combat, Water, Harvesting & UI:** Close-mic bone/chitin/leather CQC thuds, real water-mass hydro-displacement and submerged wake turbulence, forged-steel spade gravel scrapes, dark-slate & oiled-walnut mechanical UI clicks, mix-cutting `580–1,400 Hz` struck-bronze score register confirmations (`scoreup` / `scoredn` at `-12.5` / `-12.8 LUFS`, #453), urgent alternating dual-tone base-breach klaxon & tactical under-attack alerts (`anthill` / `underattack` at `-12.0` / `-12.5 LUFS`, #453), and cinematic taiko war-drum + dark low-brass match stingers.
 
 ## Reproducible Generation & Verification
 

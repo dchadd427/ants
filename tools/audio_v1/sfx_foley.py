@@ -480,30 +480,112 @@ def synth_ui_and_match_cues(kind: str) -> np.ndarray:
         out = _damped_slate_strike(dur, 220.0, tau=0.14) + 0.55 * _dark_brass_voice(dur, 110.0, tau=0.22, attack=0.012)
         return dsp.master_sfx(dsp.early_reflections(out, wet=0.16), target_lufs=-15.6)
     if kind == "scoreup":
-        # Supply crate banked: heavy crate thud + warm dark low brass/slate fifth (G2 -> D3 -> G3)
-        dur = 0.46
-        out = np.zeros(int(round(dur * SR)), dtype=np.float64)
-        dsp.mix_at(out, _war_drum_hit(0.22, 78.0, rng), 0.002, 0.65)
-        for i, f in enumerate((196.00, 293.66, 392.00)):
-            dsp.mix_at(out, _damped_slate_strike(0.24, f, tau=0.085) + 0.45 * _dark_brass_voice(0.24, f * 0.5, tau=0.12, attack=0.01), 0.012 + i * 0.068, 0.82)
-        return dsp.master_sfx(dsp.early_reflections(out, wet=0.15), target_lufs=-15.6)
+        # Crisp, unmistakable mature ascending struck-bronze register confirmation (D5 -> F#5 -> A5, 587-880 Hz + harmonics, -12.5 LUFS, #453)
+        dur = 0.48
+        n = int(round(dur * SR))
+        out = np.zeros(n, dtype=np.float64)
+        # Opening mechanical tally-counter pawl click so the exact instant points bank is tactile
+        pawl = np.zeros(int(0.035 * SR), dtype=np.float64)
+        pawl[4] = 1.0
+        pawl[int(0.008 * SR)] = 0.62
+        click = dsp.modal_bank(pawl, [1180.0, 2240.0, 3420.0], [0.009, 0.006, 0.004], [0.9, 0.8, 0.45])
+        dsp.mix_at(out, click * 2.2, 0.001, 0.55)
+        notes = ((0.006, 587.33, 0.24, 0.82), (0.068, 739.99, 0.26, 0.90), (0.132, 880.00, 0.33, 1.00))
+        for onset, f, ndur, gain in notes:
+            nt = dsp.time_grid(ndur)
+            nn = len(nt)
+            strike = np.zeros(nn, dtype=np.float64)
+            slen = max(6, int(0.0014 * SR))
+            strike[:slen] = np.sin(np.linspace(0.0, np.pi, slen)) ** 1.4
+            bronze = dsp.modal_bank(
+                strike,
+                [f * 0.5, f, f * 2.0, f * 3.01],
+                [0.11, 0.16, 0.10, 0.055],
+                [0.42, 1.0, 0.48, 0.22],
+            )
+            harmonic = (
+                0.35 * np.sin(dsp.TWO_PI * f * 0.5 * nt)
+                + 1.00 * np.sin(dsp.TWO_PI * f * nt)
+                + 0.42 * np.sin(dsp.TWO_PI * f * 2.0 * nt) * np.exp(-nt / 0.10)
+                + 0.16 * np.sin(dsp.TWO_PI * f * 3.0 * nt) * np.exp(-nt / 0.06)
+            ) * dsp.adsr_exp(nn, 0.0018, 0.145)
+            dsp.mix_at(out, 4.8 * bronze + 0.72 * harmonic, onset, gain)
+        out = dsp.butter_lp(dsp.butter_hp(out, 150.0, order=2), 5600.0, order=2)
+        return dsp.master_sfx(dsp.early_reflections(out, wet=0.14), target_lufs=-12.5, ceiling_dbtp=-1.0)
     if kind == "scoredn":
-        # Supply raided: iron latch snap + dark descending low brass/drum sting (D3 -> Ab2)
-        dur = 0.36
-        out = np.zeros(int(round(dur * SR)), dtype=np.float64)
-        dsp.mix_at(out, _damped_slate_strike(0.18, 146.83, tau=0.06) + 0.5 * _dark_brass_voice(0.18, 146.83, tau=0.10, attack=0.008), 0.003, 0.90)
-        dsp.mix_at(out, _damped_slate_strike(0.24, 103.83, tau=0.08) + 0.6 * _dark_brass_voice(0.24, 103.83, tau=0.13, attack=0.008), 0.105, 1.0)
-        return dsp.master_sfx(out, target_lufs=-15.4)
+        # Matching crisp descending struck-bronze & iron-latch loss alert (A5 -> Eb5, 880 -> 622 Hz, -12.8 LUFS, #453)
+        dur = 0.40
+        n = int(round(dur * SR))
+        out = np.zeros(n, dtype=np.float64)
+        pawl = np.zeros(int(0.04 * SR), dtype=np.float64)
+        pawl[4] = 1.0
+        pawl[int(0.012 * SR)] = -0.75
+        latch = dsp.modal_bank(pawl, [960.0, 1880.0, 3100.0], [0.012, 0.008, 0.004], [1.0, 0.75, 0.45])
+        dsp.mix_at(out, latch * 2.4, 0.001, 0.65)
+        for onset, f, ndur, gain in ((0.005, 880.00, 0.19, 0.92), (0.108, 622.25, 0.27, 1.00)):
+            nt = dsp.time_grid(ndur)
+            nn = len(nt)
+            tone = (
+                0.45 * np.sin(dsp.TWO_PI * f * 0.5 * nt)
+                + 1.00 * np.sin(dsp.TWO_PI * f * nt)
+                + 0.46 * np.sin(dsp.TWO_PI * f * 2.0 * nt) * np.exp(-nt / 0.09)
+                + 0.20 * np.sin(dsp.TWO_PI * f * 3.02 * nt) * np.exp(-nt / 0.05)
+            ) * dsp.adsr_exp(nn, 0.0016, 0.125)
+            dsp.mix_at(out, tone, onset, gain)
+        out = dsp.butter_lp(dsp.butter_hp(out, 140.0, order=2), 5200.0, order=2)
+        return dsp.master_sfx(dsp.early_reflections(out, wet=0.12), target_lufs=-12.8, ceiling_dbtp=-1.0)
     if kind in ("anthill", "underattack"):
-        # Gritty low bunker breach klaxon / tactical war-horn alert (130-220 Hz, zero piercing high siren)
-        raid = kind == "anthill"
-        dur = 1.02 if raid else 0.76
-        out = np.zeros(int(round(dur * SR)), dtype=np.float64)
-        pulses = ((0.01, 185.00), (0.20, 138.59), (0.42, 185.00), (0.61, 138.59)) if raid else ((0.01, 196.00), (0.24, 233.08), (0.48, 196.00))
-        for onset, f in pulses:
-            pulse = _dark_brass_voice(0.20, f, tau=0.12, attack=0.010) + 0.45 * _war_drum_hit(0.20, 65.0, rng)
-            dsp.mix_at(out, pulse, onset, 0.88)
-        return dsp.master_sfx(dsp.early_reflections(out, wet=0.18), target_lufs=-14.6)
+        # Issue #453: Unmistakable mix-cutting tactical alarms (700-1450 Hz cut, adult gritty electronic-horn edge)
+        if kind == "anthill":
+            # Thief base-breach alarm (`sound_048_anthill.wav`): urgent alternating dual-tone klaxon (1318.5 Hz / 932.3 Hz tritone)
+            dur = 1.04
+            n = int(round(dur * SR))
+            out = np.zeros(n, dtype=np.float64)
+            klaxon_seq = (
+                (0.008, 1318.51, 0.105),
+                (0.118, 932.33, 0.115),
+                (0.278, 1318.51, 0.105),
+                (0.388, 932.33, 0.115),
+                (0.548, 1318.51, 0.105),
+                (0.658, 932.33, 0.115),
+                (0.818, 1318.51, 0.175),
+            )
+            for onset, f, pdur in klaxon_seq:
+                pt = dsp.time_grid(pdur)
+                pn = len(pt)
+                ph = dsp.TWO_PI * f * pt
+                # Gritty saturated tactical klaxon: fundamental + 0.5x chest anchor + cutting 2x/3x horn partials
+                raw_k = (
+                    0.38 * np.sin(0.5 * ph)
+                    + 1.00 * np.sin(ph)
+                    + 0.52 * np.sin(2.0 * ph)
+                    + 0.24 * np.sin(3.0 * ph)
+                )
+                klax = np.tanh(1.65 * raw_k) * dsp.adsr_exp(pn, 0.0022, pdur * 0.85, hold_sec=pdur * 0.55)
+                # Crisp relay attack transient
+                rel = np.zeros(pn, dtype=np.float64)
+                rel[2] = 1.0
+                click = dsp.modal_bank(rel, [1450.0, 2780.0], [0.006, 0.004], [0.8, 0.6])
+                tail_fade = min(pn // 3, int(0.012 * SR))
+                if tail_fade > 1:
+                    klax[-tail_fade:] *= 0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, tail_fade))
+                dsp.mix_at(out, klax + 1.5 * click, onset, 0.95)
+            out = dsp.butter_lp(dsp.butter_hp(out, 240.0, order=2), 4800.0, order=2)
+            return dsp.master_sfx(dsp.early_reflections(out, wet=0.12), target_lufs=-12.0, ceiling_dbtp=-1.0)
+        # Colony/squad under-attack alert (`sound_058_underattack.wav`): urgent 3-burst rising tactical horn/radar pulse (784 -> 1046 Hz)
+        dur = 0.76
+        n = int(round(dur * SR))
+        out = np.zeros(n, dtype=np.float64)
+        for onset in (0.010, 0.240, 0.470):
+            pt = dsp.time_grid(0.20)
+            pn = len(pt)
+            sweep = dsp.chirp_osc(
+                pt, 783.99, 1046.50, curve=0.75, harmonics=((0.5, 0.40), (1.0, 1.0), (2.0, 0.48), (3.0, 0.20))
+            )
+            burst = np.tanh(1.5 * sweep) * dsp.adsr_exp(pn, 0.0025, 0.14, hold_sec=0.07)
+            dsp.mix_at(out, burst, onset, 0.95)
+        out = dsp.butter_lp(dsp.butter_hp(out, 220.0, order=2), 4600.0, order=2)
+        return dsp.master_sfx(dsp.early_reflections(out, wet=0.14), target_lufs=-12.5, ceiling_dbtp=-1.0)
     if kind == "stun":
         # Concussive shell-shock thud + low disoriented pressure throb (zero cartoon celesta stars!)
         dur = 1.38

@@ -380,6 +380,22 @@ int main(int argc, char* argv[]) {
         mixer.calculate_spatial_pan_3d(55.0f, 50.0f, SoundId::VolcanoWarning, 1.0f, warn_l, warn_r);
         ASSERT_NEAR(warn_l * warn_l + warn_r * warn_r, 2.0f, 1e-3f);  // Full un-attenuated stereo power!
 
+        // Issue #453: Thief base-raid alarm (`SoundId::Anthill` / `"raid_alarm"`) and score cues are critical unattenuated cues
+        ASSERT_TRUE(is_critical_unattenuated_cue(SoundId::Anthill));
+        ASSERT_TRUE(is_critical_unattenuated_cue(SoundId::BaseScoreUp));
+        ASSERT_TRUE(is_critical_unattenuated_cue(SoundId::BaseScoreDn));
+        ASSERT_FALSE(default_sfx_variation_profile(SoundId::Anthill).has_variation());
+        uint32_t raid_id = 0u;
+        ASSERT_TRUE(lookup_cue_sound_id("anthill", raid_id));
+        ASSERT_EQ(raid_id, SoundId::Anthill);
+        raid_id = 0u;
+        ASSERT_TRUE(lookup_cue_sound_id("raid_alarm", raid_id));
+        ASSERT_EQ(raid_id, SoundId::Anthill);
+        float raid_l = 0.0f, raid_r = 0.0f;
+        mixer.calculate_spatial_pan_3d(55.0f, 50.0f, SoundId::Anthill, 1.0f, raid_l, raid_r);
+        ASSERT_NEAR(raid_l, 1.0f, 1e-4f);
+        ASSERT_NEAR(raid_r, 1.0f, 1e-4f);
+
         std::filesystem::remove_all(dir);
     } TEST_END();
 
