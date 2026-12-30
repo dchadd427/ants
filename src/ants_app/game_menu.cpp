@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 35> kRows = {{
+constexpr std::array<Row, 41> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch | kShowLive, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -49,8 +49,14 @@ constexpr std::array<Row, 35> kRows = {{
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
     {kWebResolution, "web_resolution", Section::Video, Kind::Choice, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Render resolution", "Sharpness for active shape; Auto uses quality cap", "Auto"},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
-    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch, "Graphics quality", "3D shadow, shader detail, and Auto resolution cap", "Low|Medium|High|Ultra"},
-    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, kDefaultShadows ? 1 : 0, kBoth | kShowWatch, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
+    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch, "Quality Preset", "Choose a starting point or tune each setting", "Low|Medium|High|Custom"},
+    {kVisualStyle, "visual_style", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).visual_style, kBoth | kShowWatch, "Visual Style", "Surface texture and color clarity", "Stylized (Classic)|Balanced|Detailed"},
+    {kShadows, "shadows", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).shadows, kBoth | kShowWatch, "Shadows", "Dynamic sun shadows", "Off|Low|High"},
+    {kTerrainDetail, "terrain_detail", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).terrain_detail, kBoth | kShowWatch, "Terrain Detail", "Grass, pebbles and ground texture", "Off|Low|High"},
+    {kLighting, "lighting", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).lighting, kBoth | kShowWatch, "Lighting & Atmosphere", "Rim light and reflections", "Minimal|Standard|Rich"},
+    {kParticles, "particles", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).particles, kBoth | kShowWatch, "Particles & Weather VFX", "Effect density and storm detail", "Low|Standard|High"},
+    {kAntSheen, "ant_sheen", Section::Video, Kind::Choice, 0, 1, VideoControls::preset(kDefaultGraphicsQuality).ant_sheen, kBoth | kShowWatch, "Ant Surface Sheen", "Highlights on ant shells", "Matte (Classic)|Glossy"},
+    {kResolutionScale, "resolution_scale", Section::Video, Kind::Choice, 0, 2, VideoControls::preset(kDefaultGraphicsQuality).resolution_scale, kBoth | kShowWatch, "Resolution Scale", "3D scene only. HUD stays sharp.", "50%|75%|100%"},
     {kFpsLimit, "fps_limit", Section::Video, Kind::Choice, 0, 4, 0, kBoth | kShowWatch, "Frame rate limit", "Cap frame rate (Unlimited uses VSync)", "Unlimited|30|60|120|144"},
     {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
     {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
@@ -238,7 +244,20 @@ std::string describe_json(bool watching, bool web, const HotkeyMap* hotkeys) {
         put_string(out, row.label);
         out += ",\"hint\":";
         put_string(out, row.hint);
-        const int row_def = (row.id == kGraphicsQuality) ? (web ? 1 : 2) : row.def;
+        const int tier = web ? 1 : 2;
+        const auto defaults = VideoControls::preset(tier);
+        int row_def = row.def;
+        switch (row.id) {
+            case kGraphicsQuality: row_def = tier; break;
+            case kVisualStyle: row_def = defaults.visual_style; break;
+            case kShadows: row_def = defaults.shadows; break;
+            case kTerrainDetail: row_def = defaults.terrain_detail; break;
+            case kLighting: row_def = defaults.lighting; break;
+            case kParticles: row_def = defaults.particles; break;
+            case kAntSheen: row_def = defaults.ant_sheen; break;
+            case kResolutionScale: row_def = defaults.resolution_scale; break;
+            default: break;
+        }
         out += ",\"min\":" + std::to_string(row.min) + ",\"max\":" + std::to_string(row.max) + ",\"def\":" + std::to_string(row_def) + ",\"words\":";
         put_words(out, row.words);
         out += std::string(",\"live\":") + ((row.show & kShowLive) != 0 ? "1" : "0") + ",\"new\":" + ((row.show & kShowNew) != 0 ? "1" : "0") + ",\"page\":" + ((row.show & kShowPage) != 0 ? "1" : "0") + '}';
@@ -511,7 +530,13 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kScreenshotCursor: return "include_cursor_in_screenshots";
         case kCursorSize:      return "cursor_size";
         case kGraphicsQuality: return "graphics_quality";
-        case kShadows:         return "shadows";
+        case kVisualStyle: return "visual_style";
+        case kShadows: return "shadows";
+        case kTerrainDetail: return "terrain_detail";
+        case kLighting: return "lighting";
+        case kParticles: return "particles";
+        case kAntSheen: return "ant_sheen";
+        case kResolutionScale: return "resolution_scale";
         case kZoomEnabled:     return "zoom_enabled";
         case kChatFilter:         return "chat_filter";
         case kTutorialBanner:     return "hide_tutorial_banner";
@@ -522,6 +547,26 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kAttackAlerts:       return "attack_alerts";
         default:                  return "";
     }
+}
+
+void MenuSettings::select_preset(int32_t tier) noexcept {
+    graphics_quality = tier;
+    video = VideoControls::preset(tier);
+    custom_video = false;
+}
+
+void MenuSettings::write_video(ConfigStore& store) const {
+    // Preserve the base tier for mesh LOD, AA and browser backing limits.
+    store.set_string("graphics_quality", graphics_quality_word(graphics_quality), false);
+    store.set_string("video_custom", custom_video ? "1" : "0", false);
+    store.set_string("shadows", video.shadows == 0 ? "off" : (video.shadows == 1 ? "low" : "high"), false);
+    store.set_string(key(kVisualStyle), std::to_string(video.visual_style), false);
+    store.set_string(key(kTerrainDetail), std::to_string(video.terrain_detail), false);
+    store.set_string(key(kLighting), std::to_string(video.lighting), false);
+    store.set_string(key(kParticles), std::to_string(video.particles), false);
+    store.set_string(key(kAntSheen), std::to_string(video.ant_sheen), false);
+    store.set_string(key(kResolutionScale), std::to_string(video.resolution_scale), false);
+    store.save();
 }
 
 void MenuSettings::load(const ConfigStore& store) {
@@ -583,9 +628,21 @@ void MenuSettings::load(const ConfigStore& store) {
             graphics_quality_explicit = true;
         }
     }
-    std::string shadows_raw = store.get_string(key(kShadows), kDefaultShadows ? "on" : "off", 8);
-    for (char& c : shadows_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    shadows = shadows_raw != "off" && shadows_raw != "0" && shadows_raw != "false";
+    select_preset(graphics_quality);
+    custom_video = store.get_int("video_custom", 0, 0, 2) != 0;
+    std::string raw = store.get_string("shadows", "", 8);
+    for (char& c : raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (raw == "off" || raw == "0" || raw == "false") video.shadows = 0;
+    if (raw == "low") video.shadows = 1;
+    if (raw == "high") video.shadows = 2;
+    if (raw == "on" || raw == "1" || raw == "true") video.shadows = std::max(1, video.shadows);
+    if (video.shadows != VideoControls::preset(graphics_quality).shadows) custom_video = true;
+    video.visual_style = store.get_int(key(kVisualStyle), video.visual_style, 0, 3);
+    video.terrain_detail = store.get_int(key(kTerrainDetail), video.terrain_detail, 0, 3);
+    video.lighting = store.get_int(key(kLighting), video.lighting, 0, 3);
+    video.particles = store.get_int(key(kParticles), video.particles, 0, 3);
+    video.ant_sheen = store.get_int(key(kAntSheen), video.ant_sheen, 0, 2);
+    video.resolution_scale = store.get_int(key(kResolutionScale), video.resolution_scale, 0, 3);
     std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);
     for (char& c : zoom_enabled_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     zoom_enabled = zoom_enabled_raw != "off" && zoom_enabled_raw != "0" && zoom_enabled_raw != "false";
@@ -646,8 +703,14 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kScreenshotFolder: store.set_string(key(kScreenshotFolder), screenshot_dir); break;
         case kScreenshotCursor: store.set_string(key(kScreenshotCursor), include_cursor_in_screenshots ? "on" : "off"); break;
         case kCursorSize:      store.set_int(key(kCursorSize), cursor_size); break;
-        case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
-        case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
+        case kGraphicsQuality:
+        case kVisualStyle:
+        case kTerrainDetail:
+        case kLighting:
+        case kParticles:
+        case kAntSheen:
+        case kResolutionScale:
+        case kShadows: write_video(store); break;
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         case kChatFilter:         store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
         case kTutorialBanner:     store.set_string(key(kTutorialBanner), hide_tutorial_banner ? "on" : "off"); break;
@@ -667,7 +730,8 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         // Audio
         "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
         // Video
-        "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "fps_limit", "aspect",
+        "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "video_custom",
+        "visual_style", "terrain_detail", "lighting", "particles", "ant_sheen", "resolution_scale", "fps_limit", "aspect",
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
         "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "include_cursor_in_screenshots", "screenshot_dir", "chat_filter", "hide_tutorial_banner",

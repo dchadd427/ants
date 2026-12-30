@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ants_app/video_controls.hpp"
+
 // Core 3D world renderer coordinating the fixed 53-degree oblique orthographic projection,
 // chunked instanced PBR terrain/water + shoreline banks, instanced 3D ants, instanced 221 map items,
 // instanced 3D VFX (fire walls, bomb sparks, explosions, GAP-2 effects), directional PBR lighting,
@@ -110,6 +112,7 @@ struct Render3DViewParams {
     float time_sec{0.0f};
     bool show_tile_grid{false};
     LightingPreset lighting_preset{LightingPreset::Day};
+    VideoControls video{VideoControls::preset(static_cast<int32_t>(kDefaultGraphicsQuality))};
     GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
 #if defined(__EMSCRIPTEN__)
     bool shadows_enabled{false};
@@ -438,6 +441,10 @@ public:
     uint64_t last_dynamic_shadow_item_hash() const noexcept { return items_.dynamic_shadow_pose_hash(); }
     uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
+    uint64_t shadow_vram_bytes() const noexcept {
+        const auto side = static_cast<uint64_t>(shadow_map_size_);
+        return shadow_tex_ != 0u ? side * side * 4u : 0u;
+    }
     uint64_t approx_vram_bytes() const noexcept;
     bool has_start_sky_program() const noexcept { return static_cast<bool>(start_sky_prog_); }
 

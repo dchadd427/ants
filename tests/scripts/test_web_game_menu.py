@@ -153,8 +153,8 @@ class TheScript(unittest.TestCase):
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 35)
-        own = {"touchkeys"}        # (the one row that the page adds to the game's table: the hotkey buttons' Touch buttons, web/touch_keys.js; it needs no game and is not in the table)
+        self.assertEqual(len(keys), 41)
+        own = {"touchkeys", "video_view"}  # Page-only controls with no stored game row.
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:
                 self.assertIn(name, keys, "the page's own row %s is in the table" % name)

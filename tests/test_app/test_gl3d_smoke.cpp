@@ -179,6 +179,23 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(stats.item_instances, 0u);
         ASSERT_EQ(stats.active_lod, 0u);
 
+        // Change the internal scene target live and return to full resolution.
+        for (int32_t tier : {0, 1, 2}) {
+            renderer.set_video_controls(ants::app::VideoControls::preset(tier));
+            renderer.begin_frame();
+            renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            int32_t width = 0, height = 0;
+            renderer.get_output_size(width, height);
+            std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, pixels.data(), width * 4));
+            size_t visible = 0u;
+            for (size_t i = 0; i < pixels.size(); i += 4u) {
+                if (pixels[i] > 8u || pixels[i + 1u] > 8u || pixels[i + 2u] > 8u) ++visible;
+            }
+            ASSERT_GT(visible, pixels.size() / 16u);
+            renderer.end_frame();
+        }
+
         // Read back the 3D playfield pixels from a fresh frame BEFORE swap/present
         renderer.begin_frame();
         renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);

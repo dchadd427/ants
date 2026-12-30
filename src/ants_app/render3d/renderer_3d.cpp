@@ -621,9 +621,7 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
                    + vfx_.approx_vram_bytes()
                    + tex_lib_.approx_vram_bytes()
                    + instance_vbo_cap_ * sizeof(InstanceData3D);
-    if (shadow_tex_ != 0u) {
-        total += static_cast<uint64_t>(shadow_map_size_) * static_cast<uint64_t>(shadow_map_size_) * 4u;
-    }
+    total += shadow_vram_bytes();
     if (scene_fbo_ != 0u && scene_fbo_w_ > 0 && scene_fbo_h_ > 0) {
         total += static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
     }
@@ -965,16 +963,16 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
                       &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_,
                       !is_gameplay_storm && !is_gameplay_snow,
-                      static_cast<int32_t>(view.graphics_quality), view.hud_team_id);
+                      view.video.particles, view.hud_team_id);
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
-                               static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,
+                               view.video.particles, storm_lightning.flash, &world, vfx_data_,
                                &storm_lightning, &storm_lightning_anchor_);
     } else {
         storm_lightning_anchor_ = StormLightningAnchor{};
         if (is_gameplay_snow) {
             collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
-                                   static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
+                                   view.video.particles, snow_wind_gust, &world, vfx_data_);
         }
     }
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
@@ -1044,16 +1042,33 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
     const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 3);
-#if defined(__EMSCRIPTEN__)
-    // Prebaked detail LUT keeps u_quality = 1 fast enough for Desktop & Mobile Web Medium while Low stays 0.
-    const int32_t terrain_quality = quality_int;
-#else
-    const int32_t terrain_quality = (is_mobile_web && quality_int == 1) ? 0 : quality_int;
-#endif
-    const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
-    const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
+    const int32_t terrain_quality = view.video.terrain_detail;
+    const bool high_detail_unit_shadows = view.video.shadows == 2;
+    const auto shadow_quality = high_detail_unit_shadows ? GraphicsQuality::High : GraphicsQuality::Low;
+    const bool include_grass_shadows = high_detail_unit_shadows && terrain_quality == 2;
+    if (!view.shadows_enabled && shadow_fbo_ != 0u) {
+        destroy_shadow_target();
+    }
     if (view.shadows_enabled) {
-        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality, is_mobile_web);
+        int32_t desired_shadow_size = shadow_map_size_for(shadow_quality, is_mobile_web);
+#if !defined(__EMSCRIPTEN__)
+        // Budget the requested scene, independent of the previous frame's targets.
+        // Keep all terrain chunks resident on extended maps before spending on shadows.
+        if (high_detail_unit_shadows) {
+            const uint64_t old_scene = scene_fbo_ == 0u ? 0u :
+                static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
+            const uint64_t new_scene = view.video.resolution_scale == 2 ? 0u :
+                static_cast<uint64_t>(view.video.scaled(gl_vp_w)) *
+                static_cast<uint64_t>(view.video.scaled(gl_vp_h)) * 8u;
+            const uint64_t other = approx_vram_bytes() - shadow_vram_bytes() - old_scene + new_scene;
+            constexpr uint64_t budget = 256ull * 1024ull * 1024ull;
+            while (desired_shadow_size > 2048) {
+                const auto side = static_cast<uint64_t>(desired_shadow_size);
+                if (other + side * side * 4u <= budget) break;
+                desired_shadow_size -= 512;
+            }
+        }
+#endif
         const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
         if (!failed_this_size && (shadow_fbo_ == 0u || shadow_tex_ == 0u || shadow_map_size_ != desired_shadow_size)) {
             std::string shadow_err;
@@ -1062,7 +1077,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
 #if defined(__EMSCRIPTEN__)
-        const int32_t desired_dyn_size = web_dyn_shadow_size_for(view.graphics_quality, is_mobile_web);
+        const int32_t desired_dyn_size = web_dyn_shadow_size_for(shadow_quality, is_mobile_web);
         if (shadow_dyn_size_ != desired_dyn_size) {
             destroy_shadow_dyn_target();
             shadow_dyn_size_ = desired_dyn_size;
@@ -1114,7 +1129,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             shadow_valid_ && !flyover && within_shadow_pad &&
             (is_panning || static_item_count == last_shadow_items_) &&
             world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
-            view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
+            view.lighting_preset == last_shadow_lighting_ && shadow_quality == last_shadow_quality_ &&
             include_grass_shadows == last_shadow_grass_ && !sun_stepped &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         // The unpadded map follows the camera even while the static map stays cached.
@@ -1143,7 +1158,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_frame_ = frame_id_; last_shadow_match_ms_ = world.match_time_remaining_ms;
             last_shadow_time_sec_ = view.time_sec;
             last_shadow_fog_ = world.fog_of_war_enabled; last_shadow_hud_team_ = view.hud_team_id;
-            last_shadow_lighting_ = view.lighting_preset; last_shadow_quality_ = view.graphics_quality;
+            last_shadow_lighting_ = view.lighting_preset; last_shadow_quality_ = shadow_quality;
             last_shadow_grass_ = include_grass_shadows; last_shadow_units_ = dyn_unit_count;
             last_shadow_items_ = static_item_count; last_shadow_pose_hash_ = pose_hash;
             stats_.shadow_updated_this_frame = true;
@@ -1176,7 +1191,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const bool shadow_unchanged =
             shadow_valid_ && !flyover && sim_unchanged && counts_unchanged && within_shadow_pad &&
             world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
-            view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
+            view.lighting_preset == last_shadow_lighting_ && shadow_quality == last_shadow_quality_ &&
             include_grass_shadows == last_shadow_grass_ && !sun_stepped &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         if (!shadow_unchanged) {
@@ -1192,7 +1207,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_frame_ = frame_id_; last_shadow_match_ms_ = world.match_time_remaining_ms;
             last_shadow_time_sec_ = view.time_sec;
             last_shadow_fog_ = world.fog_of_war_enabled; last_shadow_hud_team_ = view.hud_team_id;
-            last_shadow_lighting_ = view.lighting_preset; last_shadow_quality_ = view.graphics_quality;
+            last_shadow_lighting_ = view.lighting_preset; last_shadow_quality_ = shadow_quality;
             last_shadow_grass_ = include_grass_shadows; last_shadow_units_ = unit_count;
             last_shadow_items_ = item_count; last_shadow_pose_hash_ = pose_hash;
             stats_.shadow_updated_this_frame = true;
@@ -1217,10 +1232,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const float dyn_scale = web_dyn_res_active
             ? web_dyn_res_.update(web_gpu_timer_.timings().total_ms, web_gpu_timer_.timings().valid)
             : 1.0f;
-        const SceneFboTarget fbo = compute_web_scaled_fbo_target(
+        SceneFboTarget fbo = compute_web_scaled_fbo_target(
             gl_vp_w, gl_vp_h, view.output_w, view.output_h,
             view.graphics_quality, is_mobile, web_target_w_, web_target_h_,
             dyn_scale, web_gpu_timer_.timings().supported);
+        if (view.video.resolution_scale < 2) {
+            fbo = {true, view.video.scaled(fbo.width), view.video.scaled(fbo.height)};
+        }
         const uint64_t cur_msaa_bytes = (scene_msaa_fbo_ != 0u)
             ? web_msaa_fbo_vram_bytes(scene_msaa_fbo_w_, scene_msaa_fbo_h_, scene_msaa_fbo_samples_) : 0ull;
         const uint64_t non_msaa_vram = approx_vram_bytes() - cur_msaa_bytes;
@@ -1245,26 +1263,17 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
     }
-#elif defined(__APPLE__)
-    {
-        const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
-        int64_t pixel_budget = 0;  // 0 = bypass scene_fbo_ (render directly to full-res FBO 0 with MSAA)
-        switch (view.graphics_quality) {
-            case GraphicsQuality::Low:    pixel_budget = 1200000; break;
-            case GraphicsQuality::Medium: pixel_budget = 1750000; break;
-            case GraphicsQuality::High:   pixel_budget = 2400000; break;
-            case GraphicsQuality::Ultra:  pixel_budget = 0; break;
+#else
+    if (view.video.resolution_scale < 2) {
+        const auto width = view.video.scaled(gl_vp_w);
+        const auto height = view.video.scaled(gl_vp_h);
+        if (ensure_scene_fbo(width, height)) {
+            use_scene_fbo = true;
+            scene_render_w = width;
+            scene_render_h = height;
         }
-        if (pixel_budget > 0 && vp_pixels > pixel_budget) {
-            const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
-            const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
-            const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
-            if (ensure_scene_fbo(target_w, target_h)) {
-                use_scene_fbo = true;
-                scene_render_w = target_w;
-                scene_render_h = target_h;
-            }
-        }
+    } else if (scene_fbo_ != 0u) {
+        destroy_scene_fbo();
     }
 #endif
     if (use_scene_msaa_fbo || use_scene_fbo) {
@@ -1444,7 +1453,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_float("u_shadowSoftness", preset.terrain.shadow_softness);
         pbr_prog_.set_int("u_isOrtho", is_ortho);
         pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
-        pbr_prog_.set_int("u_quality", quality_int);
+        pbr_prog_.set_int("u_quality", view.video.visual_style);
+        pbr_prog_.set_int("u_lighting", view.video.lighting);
+        pbr_prog_.set_int("u_matte", 0);
+        pbr_prog_.set_int("u_highShadow", high_detail_unit_shadows ? 1 : 0);
         pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
         pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
@@ -1499,9 +1511,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 has_canopy = true;
                 continue;
             }
+            // Grass hedges mark blocked tiles. Simplify their surface but keep the silhouette.
+            if (g.is_grass) pbr_prog_.set_int("u_quality", std::min(terrain_quality, view.video.visual_style));
             pbr_prog_.set_float("u_shadowSkip", shadow_skip_for(g.is_grass));
             draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
                             g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+            if (g.is_grass) pbr_prog_.set_int("u_quality", view.video.visual_style);
         }
         // Grass may be the final group. Keep later passes and showcase draws unbiased.
         pbr_prog_.set_float("u_shadowSkip", shadow_skip_for(false));
@@ -1541,6 +1556,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #if defined(__EMSCRIPTEN__)
             if (is_mobile_web) pbr_prog_.set_int("u_mobileAntReceiver", 1);
 #endif
+            pbr_prog_.set_int("u_matte", view.video.ant_sheen == 0 ? 1 : 0);
             pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
                                preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
             for (const auto& g : units_.draw_groups()) {
@@ -1551,6 +1567,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #if defined(__EMSCRIPTEN__)
             if (is_mobile_web) pbr_prog_.set_int("u_mobileAntReceiver", 0);
 #endif
+            pbr_prog_.set_int("u_matte", 0);
         }
 
         // 6d. Tall overhead canopy plants (flowers, clovers) with normal GL_LESS depth so overhead blossoms

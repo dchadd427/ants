@@ -202,6 +202,9 @@ uniform float u_shadowSkip; // World distance along the light ray, zero except f
 uniform int u_isOrtho;
 uniform int u_useShadowMap;
 uniform int u_quality;
+uniform int u_lighting;
+uniform int u_matte;
+uniform int u_highShadow;
 uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
@@ -237,7 +240,7 @@ highp float samplePbrShadow(highp vec3 wp, highp vec3 N, highp vec3 L) {
         wp += N * min(0.012, casterTexel * (0.125 + 0.125 * (1.0 - cosLight)));
     }
 #endif
-    highp float sh = filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip);
+    highp float sh = filteredShadowNormal(wp, N, cosLight, u_highShadow != 0, u_shadowSkip);
     // Smooth-shaded curves keep lit vertex normals on facets that turn away
     // from the light. N.L already darkens that band, so fade the self-shadow
     // comparison there instead of stepping along triangle edges.
@@ -432,7 +435,7 @@ void main() {
     PBR_MP float alpha = matBase.a;
     PBR_MP float metallic = matPbr.x;
     PBR_MP float roughness = matPbr.y;
-    float normScale = matPbr.z;
+    float normScale = matPbr.z * (u_quality == 1 ? 0.48 : 1.0);
 )GLSL" R"GLSL(
     int matKind = int(floor(matPbr.w + 0.5));
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
@@ -482,8 +485,9 @@ void main() {
         rough = clamp(rough + (vnoise3(v_worldPos * 42.0) - 0.5) * (0.10 * pbrBand(42.0, pxWorld)), 0.12, 0.96);
     }
 
+    rough = mix(0.68, rough, u_quality == 0 ? 0.22 : (u_quality == 1 ? 0.65 : 1.0));
     float microCav = 1.0;
-    if (hasNorm == 1) {
+    if (u_quality > 0 && hasNorm == 1) {
         float pitDepth = smoothstep(0.56, 0.96, mrSample.g);
         microCav = clamp(1.0 - (pitDepth * 0.58 + clamp(normSlope, 0.0, 1.0) * 0.56) * mix(0.22, 0.05, met), 0.74, 1.0);
     }
@@ -551,6 +555,10 @@ void main() {
         met = 0.0;
         coatW = 0.0;
     }
+    if (u_matte != 0) {
+        coatW = 0.0;
+        rough = max(rough, 0.84);
+    }
     float keyCoat = matKind == 2 ? 0.36 * (1.0 - smoothstep(0.55, 0.88, rough)) : coatW;
     vec3 coatTint = matKind == 2
         ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
@@ -569,10 +577,10 @@ void main() {
     PBR_MP vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
 #if defined(ANTS_WEBGL)
 )GLSL"
-        + R"GLSL(    if (u_quality >= 3) {
+        + R"GLSL(    if (u_lighting == 2 && u_quality == 2) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
-    } else if (u_quality == 2) {
+    } else if (u_lighting > 0) {
         Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
             + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
         PBR_MP float rimNoL = max(dot(N, u_rimDir), 0.0);
@@ -587,7 +595,7 @@ void main() {
             + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
     }
 #else
-    if (u_quality >= 2) {
+    if (u_lighting == 2 && u_quality > 0) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
     } else {
@@ -675,7 +683,14 @@ void main() {
                  : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
     PBR_MP vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
-    PBR_MP vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));
+ )GLSL"
+        + R"GLSL(    float clarity = u_quality == 0 ? 0.32 : (u_quality == 1 ? 0.14 : 0.0);
+    float shine = (u_lighting == 0 ? 0.16 : (u_lighting == 1 ? 0.65 : 1.0))
+                * (1.0 - 2.0 * clarity) * (u_matte != 0 ? 0.14 : 1.0);
+    vec3 diffuse = max(Lo - specAcc, vec3(0.0)) * directAo + ambDiff + sssBounce;
+    vec3 highlights = specAcc * directAo + envSpec + envCoat + rimGlow;
+    vec3 lit = mix(diffuse, albedo * (0.55 + 0.45 * keyShadowMul), clarity);
+    PBR_MP vec3 outCol = linearToSrgb(acesFilm((lit + highlights * shine + matEmis.rgb) * u_lightMix.z));
     float outAlpha = 1.0;
     if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ants_app/video_controls.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -715,7 +717,11 @@ public:
     float animation_time_sec() const noexcept { return static_cast<float>(template_now_ms_) * 0.001f; }
     void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
-    void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
+    void set_video_controls(VideoControls video) noexcept {
+        video_ = video;
+        shadows_enabled_3d_ = video.shadows != 0;
+    }
+    const VideoControls& video_controls() const noexcept { return video_; }
     bool shadows_3d() const noexcept { return shadows_enabled_3d_; }
     void set_web_resolution_cap_3d(int32_t target_w, int32_t target_h) noexcept;
     void set_custom_team_colors(const CustomTeamColors& overrides);
@@ -1070,6 +1076,7 @@ private:
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
     uint32_t storm_seed_3d_{0u};
+    VideoControls video_{VideoControls::preset(2)};
     render3d::GraphicsQuality graphics_quality_3d_{};
     int32_t web_target_w_3d_{0};
     int32_t web_target_h_3d_{0};

@@ -1314,7 +1314,8 @@ function antsOnMenuSettingChanged(key) {
     if (!param) return;
     try {
         var qs = new URLSearchParams(window.location.search);
-        if (!qs.has(param)) return;
+        if (key === 'graphics_quality') qs.delete('shadows');
+        else if (!qs.has(param)) return;
         qs.delete(param);
         var nextSearch = qs.toString();
         window.history.replaceState(null, '', window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash);

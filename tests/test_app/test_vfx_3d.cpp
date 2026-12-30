@@ -1563,7 +1563,7 @@ void run_cpu_tests() {
             ASSERT_TRUE(shader->find("samplePbrShadow(v_worldPos, receiverNormal, u_keyDir)") != std::string::npos);
             // #504 follow-up: texel-scaled world-space normal offset before projection plus a
             // terminator fade, so rounded food corners do not step along triangle edges.
-            ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip)") != std::string::npos);
+            ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_highShadow != 0, u_shadowSkip)") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowReceiver(u_lightViewProj, wp, n, cosLight, u_shadowTexel, wide, skip)") !=
                         std::string::npos);
             ASSERT_TRUE(shader->find("uniform float u_shadowSkip;") != std::string::npos);
@@ -2292,13 +2292,12 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
 
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
         // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with split shadows:
-        // WebGL2 High uses 2048 static shadow map vs Desktop 4096 (-48 MiB) + 2048 dynamic ant shadow map (+16 MiB),
+        // Replace the budgeted Desktop map with a WebGL2 2048 static map plus a 2048 dynamic map,
         // kMaxWebSlots (20) vs kMaxDesktopSlots (26) mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps
         // baked_land_array_ (+26.67 MiB). Select MSAA after accounting for both depth maps.
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
-        const uint64_t shadow_savings =
-            (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
-                                 static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
+        const auto web_side = static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false));
+        const uint64_t shadow_savings = renderer.renderer_3d()->shadow_vram_bytes() - web_side * web_side * 4u;
         const uint64_t dyn_shadow_bytes = Renderer3D::web_dyn_shadow_vram_bytes(
             Renderer3D::web_dyn_shadow_size_for(GraphicsQuality::High, false));
         ASSERT_EQ(dyn_shadow_bytes, 16ull * 1024ull * 1024ull);

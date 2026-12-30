@@ -80,6 +80,7 @@ public:
     bool is_open() const noexcept { return open_; }
     void set_on_close(std::function<void()> cb) { on_close_ = std::move(cb); }
     /// Frosted dark-glass 3D UI theme (matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D); false keeps the classic 2D panel
+    static constexpr int kVideoView = -2;  // Panel-only choice, never sent to the game.
     void set_style_3d(bool enabled) noexcept { style_3d_ = enabled; }
     bool style_3d() const noexcept { return style_3d_; }
     /// True when opened from the Start Menu (hides in-match Leave game action and shows a Done footer)
@@ -144,6 +145,8 @@ private:
     void ask_leave();
 
     GameMenuHost& host_;
+    bool advanced_video_{false};
+    std::vector<const game_menu::Row*> panel_rows(game_menu::Section section) const;
     std::function<void()> on_close_;
     bool open_{false};
     bool watching_{false};

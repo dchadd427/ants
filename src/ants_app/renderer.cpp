@@ -727,6 +727,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.show_tile_grid = show_tile_grid;
         vp.lighting_preset = lighting_preset_3d_;
         vp.graphics_quality = graphics_quality_3d_;
+        vp.video = video_;
         vp.shadows_enabled = shadows_enabled_3d_;
         vp.storm_seed = storm_seed_3d_;
         vp.show_gpu_timings = show_gpu_timings_3d_;
