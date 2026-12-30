@@ -13,7 +13,131 @@
   var ROW_DEADZONE = 40;
   var ROW_SENSITIVITY = 41;
   var ROW_GLYPHS = 42;
+  var ROW_INPUT_DEVICE = 54;
   var GLYPH_INDEX = { auto: 0, xbox: 1, playstation: 2, nintendo: 3 };
+  var NON_GAMEPAD_KEYWORDS = [
+    'hotas', 'throttle', 'rudder', 'pedal', 'yoke', 'flight', 'joystick',
+    'warthog', 't.16000', 't16000', 't.flight', 'twcs', 'saitek', 'virpil', 'vpc ',
+    'vkb', 'gladiator', 'gunfighter', 'winwing', 'extreme 3d', 'sidewinder',
+    'fighterstick', 'combatstick', 'ch products', 'honeycomb', 'crosswind',
+    ' x52', ' x55', ' x56', 'x-52', 'x-55', 'x-56',
+    'wheel', 'steering', 'racing', 'shifter', 'handbrake', 'fanatec', 'moza',
+    'simucube', 'simagic', 'driving force', 'logitech g25', 'logitech g27',
+    'logitech g29', 'logitech g920', 'logitech g923', 'csl dd', 'dd pro',
+    'spacemouse', 'space mouse', '3dconnexion', 'spacenavigator', 'vjoy',
+    'trackir', 'headtrack', 'stream deck', 'tartarus', 'orbweaver', 'azeron',
+    'guitar', 'drum', 'dance pad',
+  ];
+
+  function normalizeInputDevice(raw) {
+    if (typeof raw !== 'string') return 'kbm';
+    var trimmed = raw.trim();
+    if (!trimmed) return 'kbm';
+    var lower = trimmed.toLowerCase();
+    if (lower === 'kbm' || lower === 'keyboard' || lower === 'keyboard_mouse' ||
+        lower === 'none' || lower === 'off' || lower === '0') {
+      return 'kbm';
+    }
+    if (lower === 'auto' || lower === 'controller' || lower === 'gamepad' || lower === '1') {
+      return 'auto';
+    }
+    if (lower.indexOf('device:') === 0) {
+      var name = trimmed.slice(7).trim();
+      if (name && name.length <= 128 && /^[\x20-\x7e]+$/.test(name)) {
+        return 'device:' + name;
+      }
+    }
+    return 'kbm';
+  }
+
+  function isNonGamepadPeripheral(name) {
+    var lower = String(name || '').toLowerCase();
+    if (!lower) return false;
+    for (var i = 0; i < NON_GAMEPAD_KEYWORDS.length; i++) {
+      if (lower.indexOf(NON_GAMEPAD_KEYWORDS[i]) >= 0) return true;
+    }
+    return false;
+  }
+
+  function selectPhysicalGamepad(pads, inputDevice) {
+    var mode = normalizeInputDevice(inputDevice);
+    if (mode === 'kbm' || !pads) return null;
+    if (mode.indexOf('device:') === 0) {
+      var target = mode.slice(7);
+      for (var j = 0; j < pads.length; j++) {
+        var pj = pads[j];
+        if (pj && pj.connected !== false && String(pj.id || '').trim() === target) return pj;
+      }
+      return null;
+    }
+    for (var i = 0; i < pads.length; i++) {
+      var p = pads[i];
+      if (!p || p.connected === false) continue;
+      if (p.mapping !== 'standard') continue;
+      if (isNonGamepadPeripheral(p.id)) continue;
+      return p;
+    }
+    return null;
+  }
+
+  function readIniInputDevice(win) {
+    try {
+      var raw = win && win.localStorage ? (win.localStorage.getItem('ants.settings') || '') : '';
+      var m = raw.match(/^\s*input_device\s*=\s*([^\r\n#;]+)/m);
+      return m ? normalizeInputDevice(m[1]) : 'kbm';
+    } catch (_e) {
+      return 'kbm';
+    }
+  }
+
+  function writeIniInputDevice(win, val) {
+    try {
+      if (!win || !win.localStorage) return;
+      var raw = win.localStorage.getItem('ants.settings') || '';
+      var lines = raw ? raw.split(/\r?\n/) : [];
+      var out = [], found = false;
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i];
+        if (/^\s*input_device\s*=/.test(ln)) {
+          if (!found) { out.push('input_device=' + val); found = true; }
+        } else if (ln.length) {
+          out.push(ln);
+        }
+      }
+      if (!found) out.push('input_device=' + val);
+      win.localStorage.setItem('ants.settings', out.join('\n') + '\n');
+    } catch (_e) {}
+  }
+
+  function pushInputDeviceToModule(mod, val, save) {
+    if (!mod) return false;
+    try {
+      if (typeof mod._ants_input_device_set === 'function') {
+        if (typeof mod.ccall === 'function') {
+          mod.ccall('ants_input_device_set', 'number', ['string', 'number'], [val, save ? 1 : 0]);
+          return true;
+        }
+        if (mod._malloc && mod._free && mod.stringToUTF8) {
+          var n = (mod.lengthBytesUTF8 ? mod.lengthBytesUTF8(val) : val.length * 4) + 1;
+          var ptr = mod._malloc(n);
+          try {
+            mod.stringToUTF8(val, ptr, n);
+            mod._ants_input_device_set(ptr, save ? 1 : 0);
+          } finally {
+            mod._free(ptr);
+          }
+          return true;
+        }
+        mod._ants_input_device_set(val, save ? 1 : 0);
+        return true;
+      }
+      if (typeof mod._ants_menu_set === 'function' && (val === 'kbm' || val === 'auto')) {
+        mod._ants_menu_set(ROW_INPUT_DEVICE, val === 'auto' ? 1 : 0, save ? 1 : 0);
+        return true;
+      }
+    } catch (_e) {}
+    return false;
+  }
 
   function detectGlyphStyle(name) {
     var lower = String(name || '').toLowerCase();
@@ -33,19 +157,30 @@
   }
 
   function applySettingsToModule(mod, settings) {
-    if (!mod || typeof mod._ants_menu_set !== 'function' || !settings) return false;
+    if (!mod || !settings) return false;
+    var ok = false;
     try {
-      if (typeof settings.gamepadDeadzone === 'number') {
-        mod._ants_menu_set(ROW_DEADZONE, Math.max(5, Math.min(45, Math.round(settings.gamepadDeadzone))), 0);
+      if (typeof settings.inputDevice === 'string') {
+        if (pushInputDeviceToModule(mod, normalizeInputDevice(settings.inputDevice), false)) ok = true;
       }
-      if (typeof settings.gamepadSensitivity === 'number') {
-        mod._ants_menu_set(ROW_SENSITIVITY, Math.max(10, Math.min(100, Math.round(settings.gamepadSensitivity))), 0);
+      if (typeof mod._ants_menu_set === 'function') {
+        if (typeof settings.gamepadDeadzone === 'number') {
+          mod._ants_menu_set(ROW_DEADZONE, Math.max(5, Math.min(45, Math.round(settings.gamepadDeadzone))), 0);
+          ok = true;
+        }
+        if (typeof settings.gamepadSensitivity === 'number') {
+          mod._ants_menu_set(ROW_SENSITIVITY, Math.max(10, Math.min(100, Math.round(settings.gamepadSensitivity))), 0);
+          ok = true;
+        }
+        if (typeof settings.gamepadGlyphs === 'string') {
+          var idx = GLYPH_INDEX[settings.gamepadGlyphs.toLowerCase()];
+          if (typeof idx === 'number') {
+            mod._ants_menu_set(ROW_GLYPHS, idx, 0);
+            ok = true;
+          }
+        }
       }
-      if (typeof settings.gamepadGlyphs === 'string') {
-        var idx = GLYPH_INDEX[settings.gamepadGlyphs.toLowerCase()];
-        if (typeof idx === 'number') mod._ants_menu_set(ROW_GLYPHS, idx, 0);
-      }
-      return true;
+      return ok;
     } catch (_e) {
       return false;
     }
@@ -218,21 +353,86 @@
     if (!win || !doc || !win.navigator) return null;
     var rafId = 0;
     var prev = {};
+    var inputDevice = readIniInputDevice(win);
+    var listeners = [];
+    var restingPadKey = '';
+    var restingLocked = false;
+    var restingBaseline = null;
 
     var virtual = createVirtualPad(win, doc, win.ANTS_REPLAY_MODE, openOverlayRoot, startLoop);
     win.antsVirtualPad = virtual;
 
+    function notifyInputDevice() {
+      for (var i = 0; i < listeners.length; i++) {
+        try { listeners[i](inputDevice); } catch (_e) {}
+      }
+    }
+
+    function listPhysicalGamepads() {
+      if (typeof win.navigator.getGamepads !== 'function') return [];
+      var pads;
+      try { pads = win.navigator.getGamepads(); } catch (_) { return []; }
+      if (!pads) return [];
+      var out = [], seen = {};
+      for (var i = 0; i < pads.length; i++) {
+        var p = pads[i];
+        if (!p || p.connected === false) continue;
+        var name = String(p.id || '').trim();
+        if (!name || seen[name]) continue;
+        seen[name] = true;
+        out.push(name);
+      }
+      return out;
+    }
+
     function readPad() {
       if (virtual && virtual.get()) return virtual.menuPad() || { id: 'Virtual Xbox' };
+      if (inputDevice === 'kbm') return null;
       if (typeof win.navigator.getGamepads !== 'function') return null;
       var pads;
       try { pads = win.navigator.getGamepads(); } catch (_) { return null; }
-      if (!pads) return null;
-      for (var i = 0; i < pads.length; i++) {
-        if (pads[i] && pads[i].connected !== false) return pads[i];
-      }
-      return null;
+      return selectPhysicalGamepad(pads, inputDevice);
     }
+
+    function stopLoop() {
+      if (rafId && typeof win.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      prev = {};
+      restingPadKey = '';
+      restingLocked = false;
+      restingBaseline = null;
+      if (doc.body && doc.body.dataset) doc.body.dataset.gamepadConnected = '0';
+    }
+
+    function setInputDevice(rawSpec, save) {
+      inputDevice = normalizeInputDevice(rawSpec);
+      restingPadKey = '';
+      restingLocked = false;
+      restingBaseline = null;
+      if (save !== false) writeIniInputDevice(win, inputDevice);
+      if (win.Module) pushInputDeviceToModule(win.Module, inputDevice, save !== false);
+      if (readPad()) startLoop();
+      else stopLoop();
+      notifyInputDevice();
+      return inputDevice;
+    }
+
+    win.antsInputDevice = {
+      get: function () { return inputDevice; },
+      set: setInputDevice,
+      list: listPhysicalGamepads,
+      syncModule: function (mod) { return pushInputDeviceToModule(mod || win.Module, inputDevice, false); },
+      onChange: function (fn) {
+        if (typeof fn !== 'function') return function () {};
+        listeners.push(fn);
+        return function () {
+          var idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        };
+      }
+    };
 
     function pressed(pad, idx) {
       var b = pad && pad.buttons && pad.buttons[idx];
@@ -268,16 +468,48 @@
         doc.body.dataset.gamepadConnected = '1';
         doc.body.dataset.gamepadGlyphs = detectGlyphStyle(pad.id);
       }
+      var isVirtual = !!(virtual && virtual.get());
+      var axes = pad.axes || [];
+      var anyButtonPressed = pressed(pad, 0) || pressed(pad, 1) || pressed(pad, 4) || pressed(pad, 5) ||
+        pressed(pad, 9) || pressed(pad, 12) || pressed(pad, 13) || pressed(pad, 14) || pressed(pad, 15);
+      if (!isVirtual && inputDevice === 'auto') {
+        var pKey = String(pad.index != null ? pad.index : 0) + ':' + String(pad.id || '');
+        if (pKey !== restingPadKey) {
+          restingPadKey = pKey;
+          restingBaseline = [Number(axes[0] || 0), Number(axes[1] || 0), Number(axes[2] || 0), Number(axes[3] || 0)];
+          var deflected = Math.abs(restingBaseline[0]) >= 0.45 || Math.abs(restingBaseline[1]) >= 0.45 ||
+            Math.abs(restingBaseline[2]) >= 0.45 || Math.abs(restingBaseline[3]) >= 0.45;
+          restingLocked = !anyButtonPressed && deflected;
+        }
+        if (restingLocked) {
+          var moved = anyButtonPressed;
+          if (!moved && restingBaseline) {
+            for (var ai = 0; ai < 4; ai++) {
+              if (Math.abs(Number(axes[ai] || 0) - restingBaseline[ai]) >= 0.25) {
+                moved = true;
+                break;
+              }
+            }
+          }
+          if (!moved) {
+            if (typeof win.requestAnimationFrame === 'function') {
+              rafId = win.requestAnimationFrame(tick);
+            }
+            return;
+          }
+          restingLocked = false;
+        }
+      }
       var cur = {
         a: pressed(pad, 0),
         b: pressed(pad, 1),
         lb: pressed(pad, 4),
         rb: pressed(pad, 5),
         start: pressed(pad, 9),
-        up: pressed(pad, 12) || (pad.axes && pad.axes[1] < -0.55),
-        down: pressed(pad, 13) || (pad.axes && pad.axes[1] > 0.55),
-        left: pressed(pad, 14) || (pad.axes && pad.axes[0] < -0.55),
-        right: pressed(pad, 15) || (pad.axes && pad.axes[0] > 0.55),
+        up: pressed(pad, 12) || (axes[1] < -0.55),
+        down: pressed(pad, 13) || (axes[1] > 0.55),
+        left: pressed(pad, 14) || (axes[0] < -0.55),
+        right: pressed(pad, 15) || (axes[0] > 0.55),
       };
       var root = openOverlayRoot();
       if (root) {
@@ -345,16 +577,23 @@
       }
     }
 
-    win.addEventListener('gamepadconnected', startLoop);
+    win.addEventListener('gamepadconnected', function () {
+      if (readPad()) startLoop();
+      notifyInputDevice();
+    });
     win.addEventListener('gamepaddisconnected', function () {
-      if (!readPad() && rafId && typeof win.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
+      if (!readPad()) stopLoop();
+      notifyInputDevice();
     });
     if (readPad()) startLoop();
 
-    return { startLoop: startLoop };
+    return {
+      startLoop: startLoop,
+      stopLoop: stopLoop,
+      getInputDevice: function () { return inputDevice; },
+      setInputDevice: setInputDevice,
+      listGamepads: listPhysicalGamepads,
+    };
   }
 
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -369,6 +608,10 @@
     ROW_DEADZONE: ROW_DEADZONE,
     ROW_SENSITIVITY: ROW_SENSITIVITY,
     ROW_GLYPHS: ROW_GLYPHS,
+    ROW_INPUT_DEVICE: ROW_INPUT_DEVICE,
+    normalizeInputDevice: normalizeInputDevice,
+    isNonGamepadPeripheral: isNonGamepadPeripheral,
+    selectPhysicalGamepad: selectPhysicalGamepad,
     detectGlyphStyle: detectGlyphStyle,
     applySettingsToModule: applySettingsToModule,
     createVirtualPad: createVirtualPad,

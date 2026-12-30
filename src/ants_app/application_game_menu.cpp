@@ -87,7 +87,8 @@ void Application::load_game_menu_settings() {
     audio_mixer_.set_weather_volume(menu_settings_.weather_volume);
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
-    gamepad_.set_settings(menu_settings_.gamepad);
+    reconfigure_gamepad();
+    refresh_input_devices();
     apply_graphics_settings();
     apply_frame_pacing();
     apply_zoom_preference();
@@ -228,6 +229,7 @@ void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     refresh_display_monitors();
     refresh_display_resolutions();
+    refresh_input_devices();
     menu_panel_from_start_menu_ = false;
     menu_panel_->set_style_3d(use_ui_3d());
     menu_panel_->set_from_start_menu(false);
@@ -240,6 +242,7 @@ void Application::open_start_menu_options() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     refresh_display_monitors();
     refresh_display_resolutions();
+    refresh_input_devices();
     menu_panel_from_start_menu_ = true;
     menu_panel_->set_style_3d(use_ui_3d());
     menu_panel_->set_from_start_menu(true);
@@ -416,6 +419,9 @@ int Application::game_menu_get(int what) {
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kChatFilter:         return static_cast<int>(menu_settings_.chat_filter);
         case gm::kTutorialBanner:     return menu_settings_.hide_tutorial_banner ? 0 : 1;
+        case gm::kInputDevice:
+            refresh_input_devices();
+            return current_input_device_index();
         case gm::kGamepadDeadzone:    return menu_settings_.gamepad.deadzone;
         case gm::kGamepadSensitivity: return menu_settings_.gamepad.sensitivity;
         case gm::kGamepadGlyphs:      return static_cast<int>(menu_settings_.gamepad.glyphs);
@@ -584,6 +590,13 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.hide_tutorial_banner = (value == 0);
             if (save) menu_settings_.write(config_store_, id);
             return true;
+        case gm::kInputDevice: {
+            refresh_input_devices();
+            if (value < 0 || static_cast<size_t>(value) >= input_device_choices_.size()) return false;
+            const InputDeviceChoice chosen = input_device_choices_[static_cast<size_t>(value)];
+            apply_input_device_setting(chosen.mode, chosen.device_name, save);
+            return true;
+        }
         case gm::kGamepadDeadzone:
             menu_settings_.gamepad.deadzone = std::clamp(value, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone);
             if (save) menu_settings_.write(config_store_, id);
@@ -762,7 +775,8 @@ void Application::reset_all_settings() {
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
 
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
-    gamepad_.set_settings(menu_settings_.gamepad);
+    reconfigure_gamepad();
+    refresh_input_devices();
     config_.graphics_quality_explicit = false;
 #if defined(__EMSCRIPTEN__)
     const int32_t tier = std::clamp<int32_t>(static_cast<int32_t>(ants_web_gpu_tier()), 0, 3);
@@ -815,6 +829,15 @@ std::vector<std::string> Application::game_menu_choices(int id) {
             std::string label = std::to_string(dr.w) + " x " + std::to_string(dr.h);
             if (dr.is_native) label += " (Native)";
             out.push_back(std::move(label));
+        }
+        return out;
+    }
+    if (id == game_menu::kInputDevice) {
+        refresh_input_devices();
+        std::vector<std::string> out;
+        out.reserve(input_device_choices_.size());
+        for (const auto& choice : input_device_choices_) {
+            out.push_back(choice.label);
         }
         return out;
     }
@@ -890,5 +913,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_set(int id, const char* chord) {
 // Resets a single hotkey action id back to its factory default; returns 1 on success.
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_reset(int id) {
     return (g_web_app != nullptr && g_web_app->game_menu_hotkey_reset(id)) ? 1 : 0;
+}
+
+// Active physical input device setting ("kbm", "auto", or "device:<name>"); read with UTF8ToString.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* ants_input_device_get() {
+    static const std::string kDefaultSpec("kbm");
+    return g_web_app == nullptr ? kDefaultSpec.c_str() : g_web_app->input_device_spec().c_str();
+}
+
+// Updates active physical input device setting ("kbm", "auto", or "device:<name>"); returns 1 on success.
+extern "C" EMSCRIPTEN_KEEPALIVE int ants_input_device_set(const char* spec, int save) {
+    if (g_web_app == nullptr || spec == nullptr) return 0;
+    return g_web_app->set_input_device_spec(std::string(spec), save != 0) ? 1 : 0;
 }
 #endif

@@ -414,6 +414,86 @@
             return wrap;
         }
 
+        // Dynamic cycle selector (e.g. Input device: Keyboard & Mouse default, Auto Controller, or a specific connected controller)
+        function cycleDropdown(row, devLabelId) {
+            var wrap = el('div', 'gm-ctl gm-pick'), devHost = wrap.appendChild(el('span', 'pick'));
+            var devApi = page.inputDevice || (win && win.antsInputDevice) || null;
+            var picker = null;
+            var domId = 'gm-' + String(row.key || 'cycle').replace(/_/g, '-');
+
+            function readVal() {
+                if (devApi && typeof devApi.get === 'function') return String(devApi.get() || 'kbm');
+                return get(row.id) === 1 ? 'auto' : 'kbm';
+            }
+            function writeVal(val) {
+                if (devApi && typeof devApi.set === 'function') {
+                    devApi.set(val, true);
+                    return;
+                }
+                call('_ants_menu_set', row.id, val === 'auto' ? 1 : 0, 1);
+            }
+            function buildRows(cur) {
+                var rows = [
+                    { name: 'kbm', text: 'Keyboard & Mouse (Default)', place: 0 },
+                    { name: 'auto', text: 'Auto (Controller)', place: 1 }
+                ];
+                var seen = { kbm: true, auto: true };
+                var devices = (devApi && typeof devApi.list === 'function') ? devApi.list() : [];
+                for (var i = 0; i < devices.length; i++) {
+                    var name = String(devices[i] || '').trim();
+                    if (!name) continue;
+                    var key = 'device:' + name;
+                    if (seen[key]) continue;
+                    seen[key] = true;
+                    rows.push({ name: key, text: name, place: rows.length });
+                }
+                if (cur && cur.indexOf('device:') === 0 && !seen[cur]) {
+                    rows.push({ name: cur, text: cur.slice(7) + ' (Disconnected)', place: rows.length });
+                }
+                return rows;
+            }
+            function mount() {
+                var cur = readVal();
+                var rows = buildRows(cur);
+                if (picker) {
+                    var idx = state.pickers.indexOf(picker);
+                    if (idx !== -1) state.pickers.splice(idx, 1);
+                    picker.destroy();
+                    picker = null;
+                }
+                var table = { AUTO: 'auto', rows: rows };
+                var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
+                    ? function (opts) { return win.AntsShapePicker.create(table, opts); }
+                    : (typeof page.picker === 'function' ? function (opts) { return page.picker(opts); } : null);
+                if (!createPicker) {
+                    devHost.textContent = '';
+                    devHost.appendChild(choice(
+                        { key: row.key, words: rows.map(function (r) { return r.text; }) },
+                        devLabelId,
+                        readVal,
+                        function (val) { writeVal(val); if (page.onSettingChanged) page.onSettingChanged(row.key, val); },
+                        rows.map(function (r) { return r.name; })
+                    ));
+                    return;
+                }
+                picker = createPicker({
+                    doc: doc, win: win, host: devHost, id: domId, labelledBy: devLabelId, className: 'gm-select',
+                    rows: rows, auto: false, value: cur,
+                    onPick: function (val) {
+                        writeVal(val);
+                        mount();
+                        if (page.onSettingChanged) page.onSettingChanged(row.key, val);
+                    }
+                });
+                state.pickers.push(picker);
+            }
+            mount();
+            if (devApi && typeof devApi.onChange === 'function') {
+                removers.push(devApi.onChange(function () { if (state && state.tab === row.sec) mount(); }));
+            }
+            return wrap;
+        }
+
         function action(row, labelId) {
             var b = el('button', 'btn gm-act', row.words[0]);
             b.type = 'button';
@@ -441,6 +521,7 @@
             if (row.kind === 'slider') control = slider(row, id);
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
             else if (row.kind === 'choice') control = own && own.dropdown === 'resolution' ? resolutionDropdown(row, id, own) : (own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; })));
+            else if (row.kind === 'cycle') control = cycleDropdown(row, id);
             else if (row.kind === 'button') control = action(row, id);
             else { control = el('div', 'gm-ctl gm-info', row.key === 'version' ? (page.version || '') : ''); }
             if (!control) return null;

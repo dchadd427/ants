@@ -64,6 +64,7 @@ enum RowId : int {
     kAntSheen = 51,
     kResolutionScale = 52,
     kTouchSide = 53,
+    kInputDevice = 54,      // Active physical input device mode ("kbm" default, "auto", or "device:<name>"), both desktop and web, remembered under `input_device`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)

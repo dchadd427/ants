@@ -34,6 +34,7 @@ class SettingsValidationTests(unittest.TestCase):
             "lobbySoundPack": "retro",
             "master": 100,
             "scrollSpeed": 60,
+            "inputDevice": "device:Xbox Wireless Controller",
             "hotkeys": {"select_all": "Ctrl+A", "jump_alert": "Space", "unknown_act": "X"},
             "gameBinaryPath": "C:/evil.exe",
             "unknownField": 123,
@@ -48,6 +49,7 @@ class SettingsValidationTests(unittest.TestCase):
             "lobbySoundPack": "retro",
             "master": 100,
             "scrollSpeed": 60,
+            "inputDevice": "device:Xbox Wireless Controller",
             "hotkeys": {"select_all": "Ctrl+A", "jump_alert": "Space"},
         })
 
@@ -64,6 +66,13 @@ class SettingsValidationTests(unittest.TestCase):
             {"scrollSpeed": 100},
             {"lobbyViewMode": "grid"},
             {"theme": "UPPERCASE!"},
+            {"inputDevice": ""},
+            {"inputDevice": "gamepad"},
+            {"inputDevice": "device:"},
+            {"inputDevice": "device:   "},
+            {"inputDevice": "device:bad\nname"},
+            {"inputDevice": "device:" + ("x" * 129)},
+            {"inputDevice": 123},
             {"hotkeys": ["Ctrl+A"]},
             {"hotkeys": {"select_all": "a" * 40}},
             {"replace": "yes"},
@@ -184,29 +193,31 @@ class SettingsHttpDoorTests(unittest.IsolatedAsyncioTestCase):
             "theme": "meadow-morning",
             "hideTutorialBanner": True,
             "master": 75,
+            "inputDevice": "kbm",
             "unknownSecret": "dropme",
         }))
         self.assertEqual(status, 200)
-        self.assertEqual(data["settings"], {"theme": "meadow-morning", "hideTutorialBanner": True, "master": 75})
+        self.assertEqual(data["settings"], {"theme": "meadow-morning", "hideTutorialBanner": True, "master": 75, "inputDevice": "kbm"})
 
         # Desktop Bearer GET reads the exact same account's cloud preferences
         desktop_hdrs = {"Authorization": "Bearer " + self.desktop_token}
         status, data = await self._req("GET", "/hub/settings", desktop_hdrs)
         self.assertEqual(status, 200)
-        self.assertEqual(data["settings"], {"theme": "meadow-morning", "hideTutorialBanner": True, "master": 75})
+        self.assertEqual(data["settings"], {"theme": "meadow-morning", "hideTutorialBanner": True, "master": 75, "inputDevice": "kbm"})
 
         # Desktop Bearer partial PUT merges cleanly
         status, data = await self._req(
             "PUT",
             "/hub/settings",
             {**desktop_hdrs, "Content-Type": "application/json"},
-            json.dumps({"uiAudioVolume": 90}),
+            json.dumps({"uiAudioVolume": 90, "inputDevice": "auto"}),
         )
         self.assertEqual(status, 200)
         self.assertEqual(data["settings"], {
             "theme": "meadow-morning",
             "hideTutorialBanner": True,
             "master": 75,
+            "inputDevice": "auto",
             "uiAudioVolume": 90,
         })
 
@@ -219,6 +230,7 @@ class SettingsHttpDoorTests(unittest.IsolatedAsyncioTestCase):
             "theme": "meadow-morning",
             "hideTutorialBanner": True,
             "master": 75,
+            "inputDevice": "auto",
             "uiAudioVolume": 90,
         })
 

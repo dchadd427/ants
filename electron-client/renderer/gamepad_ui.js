@@ -51,6 +51,50 @@
     }),
   });
 
+  const NON_GAMEPAD_KEYWORDS = Object.freeze([
+    'hotas', 'throttle', 'rudder', 'pedal', 'yoke', 'flight', 'joystick',
+    'warthog', 't.16000', 't16000', 't.flight', 'twcs', 'saitek', 'virpil', 'vpc ',
+    'vkb', 'gladiator', 'gunfighter', 'winwing', 'extreme 3d', 'sidewinder',
+    'fighterstick', 'combatstick', 'ch products', 'honeycomb', 'crosswind',
+    ' x52', ' x55', ' x56', 'x-52', 'x-55', 'x-56',
+    'wheel', 'steering', 'racing', 'shifter', 'handbrake', 'fanatec', 'moza',
+    'simucube', 'simagic', 'driving force', 'logitech g25', 'logitech g27',
+    'logitech g29', 'logitech g920', 'logitech g923', 'csl dd', 'dd pro',
+    'spacemouse', 'space mouse', '3dconnexion', 'spacenavigator', 'vjoy',
+    'trackir', 'headtrack', 'stream deck', 'tartarus', 'orbweaver', 'azeron',
+    'guitar', 'drum', 'dance pad',
+  ]);
+
+  function normalizeInputDevice(raw) {
+    if (typeof raw !== 'string') return 'kbm';
+    const trimmed = raw.trim();
+    if (!trimmed) return 'kbm';
+    const lower = trimmed.toLowerCase();
+    if (lower === 'kbm' || lower === 'keyboard' || lower === 'keyboard_mouse' ||
+        lower === 'none' || lower === 'off' || lower === '0') {
+      return 'kbm';
+    }
+    if (lower === 'auto' || lower === 'controller' || lower === 'gamepad' || lower === '1') {
+      return 'auto';
+    }
+    if (lower.startsWith('device:')) {
+      const name = trimmed.slice(7).trim();
+      if (name && name.length <= 128 && /^[\x20-\x7e]+$/.test(name)) {
+        return `device:${name}`;
+      }
+    }
+    return 'kbm';
+  }
+
+  function isNonGamepadPeripheral(name) {
+    const lower = String(name || '').toLowerCase();
+    if (!lower) return false;
+    for (let i = 0; i < NON_GAMEPAD_KEYWORDS.length; i += 1) {
+      if (lower.includes(NON_GAMEPAD_KEYWORDS[i])) return true;
+    }
+    return false;
+  }
+
   function detectGlyphStyle(controllerName) {
     const lower = String(controllerName || '').toLowerCase();
     if (lower.includes('xbox') || lower.includes('xinput') || lower.includes('microsoft')) {
@@ -110,6 +154,7 @@
     const nav = opts.navigator || (win && win.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
 
     const state = {
+      inputDevice: normalizeInputDevice(opts.inputDevice),
       deadzone: 15,
       sensitivity: 50,
       glyphs: 'auto',
@@ -122,6 +167,9 @@
       navDir: '',
       navTimer: 0,
       navRepeating: false,
+      restingPadKey: '',
+      restingLocked: false,
+      restingBaseline: null,
       started: false,
     };
 
@@ -198,9 +246,29 @@
       }
     }
 
+    function listConnectedGamepads() {
+      if (!nav || typeof nav.getGamepads !== 'function') return [];
+      let pads = null;
+      try { pads = nav.getGamepads(); } catch (_e) { return []; }
+      if (!pads) return [];
+      const out = [];
+      const seen = new Set();
+      for (let i = 0; i < pads.length; i += 1) {
+        const p = pads[i];
+        if (!p || p.connected === false) continue;
+        const name = String(p.id || '').trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        out.push(name);
+      }
+      return out;
+    }
+
     function getStatus() {
       const resolvedGlyphs = resolveGlyphStyle(state.glyphs, state.controllerName);
       return {
+        inputDevice: state.inputDevice,
+        availableDevices: listConnectedGamepads(),
         connected: state.connected,
         active: state.connected && state.active,
         controllerName: state.controllerName,
@@ -212,8 +280,54 @@
       };
     }
 
+    function cancelPolling() {
+      if (state.rafId && win && typeof win.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(state.rafId);
+        state.rafId = 0;
+      }
+      state.lastTs = 0;
+      state.prevButtons = {};
+      state.navDir = '';
+      state.navTimer = 0;
+      state.navRepeating = false;
+      state.restingPadKey = '';
+      state.restingLocked = false;
+      state.restingBaseline = null;
+    }
+
+    function syncConnectionState() {
+      const pad = readPrimaryGamepad();
+      if (pad) {
+        const name = String(pad.id || 'Gamepad');
+        const changed = !state.connected || state.controllerName !== name;
+        state.connected = true;
+        state.controllerName = name;
+        if (changed) {
+          state.restingPadKey = '';
+          state.restingLocked = false;
+          state.restingBaseline = null;
+        }
+        emitStatus();
+        ensurePolling();
+      } else {
+        state.connected = false;
+        state.active = false;
+        state.controllerName = '';
+        cancelPolling();
+        emitStatus();
+      }
+    }
+
     function setSettings(next) {
       if (!next || typeof next !== 'object') return getStatus();
+      let modeChanged = false;
+      if (next.inputDevice !== undefined) {
+        const normalized = normalizeInputDevice(next.inputDevice);
+        if (normalized !== state.inputDevice) {
+          state.inputDevice = normalized;
+          modeChanged = true;
+        }
+      }
       if (next.deadzone !== undefined) {
         const dz = Number(next.deadzone);
         if (Number.isFinite(dz)) state.deadzone = Math.max(5, Math.min(45, Math.round(dz)));
@@ -226,6 +340,15 @@
         const g = String(next.glyphs || '').trim().toLowerCase();
         if (g === 'auto' || g === 'xbox' || g === 'playstation' || g === 'nintendo') {
           state.glyphs = g;
+        }
+      }
+      if (modeChanged) {
+        state.restingPadKey = '';
+        state.restingLocked = false;
+        state.restingBaseline = null;
+        if (state.started) {
+          syncConnectionState();
+          return getStatus();
         }
       }
       emitStatus();
@@ -401,11 +524,25 @@
     }
 
     function readPrimaryGamepad() {
+      if (state.inputDevice === 'kbm') return null;
       if (!nav || typeof nav.getGamepads !== 'function') return null;
-      const pads = nav.getGamepads();
+      let pads = null;
+      try { pads = nav.getGamepads(); } catch (_e) { return null; }
       if (!pads) return null;
+      if (state.inputDevice.startsWith('device:')) {
+        const target = state.inputDevice.slice(7);
+        for (let i = 0; i < pads.length; i += 1) {
+          const p = pads[i];
+          if (p && p.connected !== false && String(p.id || '').trim() === target) return p;
+        }
+        return null;
+      }
       for (let i = 0; i < pads.length; i += 1) {
-        if (pads[i] && pads[i].connected !== false) return pads[i];
+        const p = pads[i];
+        if (!p || p.connected === false) continue;
+        if (p.mapping !== 'standard') continue;
+        if (isNonGamepadPeripheral(p.id)) continue;
+        return p;
       }
       return null;
     }
@@ -418,7 +555,7 @@
     }
 
     function stepFrame(pad, dtSec) {
-      if (!pad) return;
+      if (!pad || state.inputDevice === 'kbm') return;
       const dt = Math.max(0, Math.min(0.1, Number.isFinite(dtSec) ? dtSec : 0.016));
       const axes = pad.axes || [];
       const stick = applyRadialDeadzone(Number(axes[0] || 0), Number(axes[1] || 0), state.deadzone);
@@ -437,11 +574,41 @@
         right: buttonPressed(pad, 15),
       };
 
+      const anyButtonDown = Object.keys(curButtons).some((k) => curButtons[k]);
+      if (state.inputDevice === 'auto') {
+        const padKey = `${pad.index != null ? pad.index : 0}:${String(pad.id || '')}`;
+        if (padKey !== state.restingPadKey) {
+          state.restingPadKey = padKey;
+          state.restingBaseline = [
+            Number(axes[0] || 0),
+            Number(axes[1] || 0),
+            Number(axes[2] || 0),
+            Number(axes[3] || 0),
+          ];
+          const deflectedAtRest =
+            Math.abs(stick.x) > 0 ||
+            Math.abs(stick.y) > 0 ||
+            Math.abs(state.restingBaseline[2]) >= 0.45 ||
+            Math.abs(state.restingBaseline[3]) >= 0.45;
+          state.restingLocked = !anyButtonDown && deflectedAtRest;
+        }
+        if (state.restingLocked) {
+          let woke = anyButtonDown;
+          if (!woke && state.restingBaseline) {
+            for (let ai = 0; ai < 4; ai += 1) {
+              if (Math.abs(Number(axes[ai] || 0) - state.restingBaseline[ai]) >= 0.25) {
+                woke = true;
+                break;
+              }
+            }
+          }
+          if (!woke) return;
+          state.restingLocked = false;
+        }
+      }
+
       const justPressed = (k) => curButtons[k] && !state.prevButtons[k];
-      const anyActive =
-        stick.x !== 0 ||
-        stick.y !== 0 ||
-        Object.keys(curButtons).some((k) => curButtons[k]);
+      const anyActive = stick.x !== 0 || stick.y !== 0 || anyButtonDown;
 
       if (anyActive && !state.active) {
         state.active = true;
@@ -521,32 +688,12 @@
       }
     }
 
-    function onGamepadConnected(ev) {
-      const pad = (ev && ev.gamepad) || readPrimaryGamepad();
-      state.connected = true;
-      state.controllerName = String((pad && pad.id) || 'Gamepad');
-      emitStatus();
-      ensurePolling();
+    function onGamepadConnected() {
+      syncConnectionState();
     }
 
     function onGamepadDisconnected() {
-      const pad = readPrimaryGamepad();
-      if (pad) {
-        state.connected = true;
-        state.controllerName = String(pad.id || 'Gamepad');
-        emitStatus();
-        ensurePolling();
-        return;
-      }
-      state.connected = false;
-      state.active = false;
-      state.controllerName = '';
-      state.prevButtons = {};
-      if (state.rafId && win && typeof win.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(state.rafId);
-        state.rafId = 0;
-      }
-      emitStatus();
+      syncConnectionState();
     }
 
     function onPointerInput() {
@@ -595,6 +742,7 @@
       stop,
       setSettings,
       getStatus,
+      listConnectedGamepads,
       stepFrame,
       onGamepadConnected,
       onGamepadDisconnected,
@@ -622,6 +770,8 @@
 
   return {
     PROMPTS,
+    normalizeInputDevice,
+    isNonGamepadPeripheral,
     detectGlyphStyle,
     resolveGlyphStyle,
     promptsForStyle,
@@ -635,6 +785,10 @@
     getStatus: () => {
       const inst = getDefault();
       return inst ? inst.getStatus() : null;
+    },
+    listConnectedGamepads: () => {
+      const inst = getDefault();
+      return inst ? inst.listConnectedGamepads() : [];
     },
   };
 });

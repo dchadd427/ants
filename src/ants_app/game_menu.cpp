@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 42> kRows = {{
+constexpr std::array<Row, 43> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch | kShowLive, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -67,6 +67,7 @@ constexpr std::array<Row, 42> kRows = {{
     {kScroll, "scroll", Section::Controls, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
     {kTouchSide, "touch_side", Section::Controls, Kind::Choice, 0, 1, 0, kBoth, "Touch thumb side", "Dock Box Select and Paint on this side. Tap once or hold to lock.", "Right|Left"},
     {kZoomEnabled, "zoom_enabled", Section::Controls, Kind::Switch, 0, 1, 1, kBoth | kShowWatch, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
+    {kInputDevice, "input_device", Section::Controls, Kind::Cycle, 0, 0, 0, kBoth | kShowWatch, "Input device", "Keyboard & Mouse ignores controllers and flight sticks", ""},
     {kGamepadDeadzone, "gamepad_deadzone", Section::Controls, Kind::Slider, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone, GamepadSettings::kDefaultDeadzone, kBoth | kShowWatch | kShowLive, "Controller deadzone", "Analog stick deadzone percent (5 to 45%)", ""},
     {kGamepadSensitivity, "gamepad_sensitivity", Section::Controls, Kind::Slider, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity, GamepadSettings::kDefaultSensitivity, kBoth | kShowWatch | kShowLive, "Controller sensitivity", "Stick camera pan and virtual cursor speed", ""},
     {kGamepadGlyphs, "gamepad_glyphs", Section::Controls, Kind::Choice, 0, 3, 0, kBoth | kShowWatch, "Controller prompts", "Button icon labels (Auto detects connected controller)", "Auto|Xbox|PlayStation|Nintendo"},
@@ -542,6 +543,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kZoomEnabled:     return "zoom_enabled";
         case kChatFilter:         return "chat_filter";
         case kTutorialBanner:     return "hide_tutorial_banner";
+        case kInputDevice:        return "input_device";
         case kGamepadDeadzone:    return "gamepad_deadzone";
         case kGamepadSensitivity: return "gamepad_sensitivity";
         case kGamepadGlyphs:      return "gamepad_glyphs";
@@ -660,6 +662,14 @@ void MenuSettings::load(const ConfigStore& store) {
     for (char& c : hide_banner_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     hide_tutorial_banner = (hide_banner_raw == "on" || hide_banner_raw == "1" || hide_banner_raw == "true");
     gamepad = GamepadSettings{};
+    if (store.has(key(kInputDevice))) {
+        InputDeviceMode parsed_mode = gamepad.input_mode;
+        std::string parsed_dev;
+        if (parse_input_device(store.get_string(key(kInputDevice), "", 160), parsed_mode, parsed_dev)) {
+            gamepad.input_mode = parsed_mode;
+            gamepad.preferred_device = std::move(parsed_dev);
+        }
+    }
     gamepad.deadzone = store.get_int(key(kGamepadDeadzone), GamepadSettings::kDefaultDeadzone,
                                      GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone + 1);
     gamepad.sensitivity = store.get_int(key(kGamepadSensitivity), GamepadSettings::kDefaultSensitivity,
@@ -718,6 +728,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         case kChatFilter:         store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
         case kTutorialBanner:     store.set_string(key(kTutorialBanner), hide_tutorial_banner ? "on" : "off"); break;
+        case kInputDevice:        store.set_string(key(kInputDevice), format_input_device(gamepad.input_mode, gamepad.preferred_device)); break;
         case kGamepadDeadzone:    store.set_int(key(kGamepadDeadzone), std::clamp(gamepad.deadzone, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone)); break;
         case kGamepadSensitivity: store.set_int(key(kGamepadSensitivity), std::clamp(gamepad.sensitivity, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity)); break;
         case kGamepadGlyphs:      store.set_string(key(kGamepadGlyphs), glyph_style_word(gamepad.glyphs)); break;
@@ -739,7 +750,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
         "Scroll Speed", "touch_side", "zoom_enabled", "zoom", "cursor_size", "include_cursor_in_screenshots", "screenshot_dir", "chat_filter", "hide_tutorial_banner",
-        "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg", "attack_alerts",
+        "input_device", "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg", "attack_alerts",
         // Game
         "Participate In Chat", "Show Quick Help at Startup",
         "Quick Chat F9", "Quick Chat F10", "Quick Chat F11", "Quick Chat F12",

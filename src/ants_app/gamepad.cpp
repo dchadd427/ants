@@ -22,6 +22,97 @@ bool contains_ci(const std::string& lower_haystack, const char* needle) noexcept
     return lower_haystack.find(needle) != std::string::npos;
 }
 
+std::string trim_ascii(const std::string& text) {
+    size_t start = 0;
+    while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start])) != 0) ++start;
+    size_t end = text.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) --end;
+    return text.substr(start, end - start);
+}
+
+std::string sanitize_device_name(const std::string& raw) {
+    const std::string trimmed = trim_ascii(raw);
+    std::string out;
+    out.reserve(std::min(trimmed.size(), GamepadSettings::kMaxDeviceNameLen));
+    for (char c : trimmed) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (uc >= 0x20u && uc <= 0x7Eu) {
+            out.push_back(c);
+            if (out.size() >= GamepadSettings::kMaxDeviceNameLen) break;
+        }
+    }
+    return trim_ascii(out);
+}
+
+constexpr const char* kNonGamepadKeywords[] = {
+    // Flight sticks, HOTAS, throttles, yokes, rudder pedals
+    "hotas",
+    "throttle",
+    "rudder",
+    "pedal",
+    "yoke",
+    "flight",
+    "joystick",
+    "warthog",
+    "t.16000",
+    "t16000",
+    "t.flight",
+    "twcs",
+    "saitek",
+    "virpil",
+    "vpc ",
+    "vkb",
+    "gladiator",
+    "gunfighter",
+    "winwing",
+    "extreme 3d",
+    "sidewinder",
+    "fighterstick",
+    "combatstick",
+    "ch products",
+    "honeycomb",
+    "crosswind",
+    " x52",
+    " x55",
+    " x56",
+    "x-52",
+    "x-55",
+    "x-56",
+    // Racing wheels, shifters, handbrakes
+    "wheel",
+    "steering",
+    "racing",
+    "shifter",
+    "handbrake",
+    "fanatec",
+    "moza",
+    "simucube",
+    "simagic",
+    "driving force",
+    "logitech g25",
+    "logitech g27",
+    "logitech g29",
+    "logitech g920",
+    "logitech g923",
+    "csl dd",
+    "dd pro",
+    // 3D mice, virtual joystick drivers, macro pads, instruments
+    "spacemouse",
+    "space mouse",
+    "3dconnexion",
+    "spacenavigator",
+    "vjoy",
+    "trackir",
+    "headtrack",
+    "stream deck",
+    "tartarus",
+    "orbweaver",
+    "azeron",
+    "guitar",
+    "drum",
+    "dance pad",
+};
+
 constexpr GamepadPrompts kXboxPrompts{
     "Xbox", "A", "B", "Y", "X", "RT", "LT", "LB", "RB", "RS", "Menu", "LB", "RB",
 };
@@ -46,6 +137,68 @@ float GamepadSettings::sensitivity_scale() const noexcept {
     const float t = static_cast<float>(s - kMinSensitivity) /
                     static_cast<float>(kMaxSensitivity - kMinSensitivity);
     return 0.35f + 1.65f * t;
+}
+
+bool parse_input_device(const std::string& text, InputDeviceMode& mode_out, std::string& device_out) {
+    const std::string trimmed = trim_ascii(text);
+    if (trimmed.empty()) return false;
+    const std::string lower = to_lower_ascii(trimmed);
+    if (lower == "kbm" || lower == "keyboard" || lower == "keyboard_mouse" ||
+        lower == "none" || lower == "off" || lower == "0") {
+        mode_out = InputDeviceMode::KeyboardMouse;
+        device_out.clear();
+        return true;
+    }
+    if (lower == "auto" || lower == "controller" || lower == "gamepad" || lower == "1") {
+        mode_out = InputDeviceMode::Auto;
+        device_out.clear();
+        return true;
+    }
+    if (lower.rfind("device:", 0) == 0) {
+        const std::string raw_name = trimmed.substr(7);
+        for (char c : raw_name) {
+            const unsigned char uc = static_cast<unsigned char>(c);
+            if (uc < 0x20u || uc > 0x7Eu) return false;
+        }
+        const std::string clean_name = trim_ascii(raw_name);
+        if (clean_name.empty() || clean_name.size() > GamepadSettings::kMaxDeviceNameLen) return false;
+        mode_out = InputDeviceMode::SpecificDevice;
+        device_out = clean_name;
+        return true;
+    }
+    return false;
+}
+
+std::string format_input_device(InputDeviceMode mode, const std::string& device) {
+    if (mode == InputDeviceMode::Auto) return "auto";
+    if (mode == InputDeviceMode::SpecificDevice) {
+        const std::string clean = sanitize_device_name(device);
+        if (!clean.empty()) return "device:" + clean;
+    }
+    return "kbm";
+}
+
+bool is_non_gamepad_peripheral(const std::string& device_name) noexcept {
+    if (device_name.empty()) return false;
+    const std::string lower = to_lower_ascii(device_name);
+    for (const char* kw : kNonGamepadKeywords) {
+        if (contains_ci(lower, kw)) return true;
+    }
+    return false;
+}
+
+bool input_device_accepts(const GamepadSettings& settings,
+                          bool is_game_controller,
+                          const std::string& device_name) noexcept {
+    if (settings.input_mode == InputDeviceMode::KeyboardMouse) return false;
+    if (!is_game_controller) return false;
+    if (settings.input_mode == InputDeviceMode::Auto) {
+        return !is_non_gamepad_peripheral(device_name);
+    }
+    if (settings.input_mode == InputDeviceMode::SpecificDevice) {
+        return !settings.preferred_device.empty() && device_name == settings.preferred_device;
+    }
+    return false;
 }
 
 GamepadGlyphStyle detect_glyph_style(const std::string& controller_name) noexcept {
@@ -126,25 +279,34 @@ Stick2D apply_radial_deadzone(float raw_x, float raw_y, float deadzone) noexcept
     return Stick2D{rx * scale, ry * scale};
 }
 
-void GamepadModel::set_settings(const GamepadSettings& settings) noexcept {
+void GamepadModel::set_settings(const GamepadSettings& settings) {
+    settings_.input_mode = settings.input_mode;
+    settings_.preferred_device = settings.preferred_device;
     settings_.deadzone = std::clamp(settings.deadzone, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone);
     settings_.sensitivity = std::clamp(settings.sensitivity, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity);
     settings_.glyphs = settings.glyphs;
 }
 
-void GamepadModel::set_connected(bool connected, const std::string& name) {
+void GamepadModel::set_connected(bool connected, const std::string& name, bool arm_resting_axis_guard) {
     connected_ = connected;
+    active_ = false;
+    prev_buttons_ = 0u;
+    rt_pressed_ = false;
+    lt_pressed_ = false;
+    left_held_ = false;
+    right_held_ = false;
+    ping_held_ = false;
+    nav_dir_ = NavDir::None;
+    nav_timer_ = 0.0f;
+    nav_repeating_ = false;
+    resting_baseline_captured_ = false;
+    resting_baseline_ = GamepadInputSnapshot{};
     if (connected) {
         controller_name_ = name;
+        resting_guard_armed_ = arm_resting_axis_guard;
     } else {
         controller_name_.clear();
-        active_ = false;
-        prev_buttons_ = 0u;
-        rt_pressed_ = false;
-        lt_pressed_ = false;
-        nav_dir_ = NavDir::None;
-        nav_timer_ = 0.0f;
-        nav_repeating_ = false;
+        resting_guard_armed_ = false;
     }
 }
 
@@ -236,6 +398,42 @@ std::vector<GamepadAction> GamepadModel::update(const GamepadInputSnapshot& snap
 
     const Stick2D left_stick = apply_radial_deadzone(snap.left_x, snap.left_y, dz);
     const Stick2D right_stick = apply_radial_deadzone(snap.right_x, snap.right_y, dz);
+
+    // Resting-axis drift guard (active for physical controllers opened in Auto mode):
+    // If an axis is already deflected on initial connect with zero buttons pressed (e.g. a parked
+    // throttle or stuck stick), ignore static axis readings until a button is pressed or an axis
+    // moves at least kRestingAxisWakeDelta away from its initial resting sample.
+    if (resting_guard_armed_) {
+        if (snap.buttons != 0u) {
+            resting_guard_armed_ = false;
+        } else if (!resting_baseline_captured_) {
+            resting_baseline_ = snap;
+            resting_baseline_captured_ = true;
+            const bool deflected_at_rest =
+                left_stick.x != 0.0f || left_stick.y != 0.0f ||
+                right_stick.x != 0.0f || right_stick.y != 0.0f ||
+                snap.left_trigger >= kTriggerPressThreshold ||
+                snap.right_trigger >= kTriggerPressThreshold;
+            if (!deflected_at_rest) {
+                resting_guard_armed_ = false;
+            } else {
+                return out;
+            }
+        } else {
+            const float d_lx = std::fabs(snap.left_x - resting_baseline_.left_x);
+            const float d_ly = std::fabs(snap.left_y - resting_baseline_.left_y);
+            const float d_rx = std::fabs(snap.right_x - resting_baseline_.right_x);
+            const float d_ry = std::fabs(snap.right_y - resting_baseline_.right_y);
+            const float d_lt = std::fabs(snap.left_trigger - resting_baseline_.left_trigger);
+            const float d_rt = std::fabs(snap.right_trigger - resting_baseline_.right_trigger);
+            const float max_delta = std::max({d_lx, d_ly, d_rx, d_ry, d_lt, d_rt});
+            if (max_delta >= kRestingAxisWakeDelta) {
+                resting_guard_armed_ = false;
+            } else {
+                return out;
+            }
+        }
+    }
 
     const bool next_rt = rt_pressed_ ? (snap.right_trigger > kTriggerReleaseThreshold)
                                      : (snap.right_trigger >= kTriggerPressThreshold);

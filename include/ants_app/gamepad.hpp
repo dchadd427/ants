@@ -6,6 +6,14 @@
 
 namespace ants::app {
 
+/// Controls which physical gamepads/controllers (if any) the engine opens and polls.
+/// Defaults to KeyboardMouse so flight sticks, HOTAS, throttles, pedals, and racing wheels never interfere.
+enum class InputDeviceMode : uint8_t {
+    KeyboardMouse = 0,
+    Auto = 1,
+    SpecificDevice = 2,
+};
+
 /// Button prompt icon / glyph family shown in controller hints.
 enum class GamepadGlyphStyle : uint8_t {
     Auto = 0,
@@ -40,6 +48,10 @@ struct GamepadSettings {
     static constexpr int32_t kMaxSensitivity = 100;
     static constexpr int32_t kDefaultSensitivity = 50;
 
+    static constexpr size_t kMaxDeviceNameLen = 128u;
+
+    InputDeviceMode input_mode{InputDeviceMode::KeyboardMouse};
+    std::string preferred_device{};
     int32_t deadzone{kDefaultDeadzone};
     int32_t sensitivity{kDefaultSensitivity};
     GamepadGlyphStyle glyphs{GamepadGlyphStyle::Auto};
@@ -48,10 +60,29 @@ struct GamepadSettings {
     float sensitivity_scale() const noexcept;
 
     bool operator==(const GamepadSettings& o) const noexcept {
-        return deadzone == o.deadzone && sensitivity == o.sensitivity && glyphs == o.glyphs;
+        return input_mode == o.input_mode && preferred_device == o.preferred_device &&
+               deadzone == o.deadzone && sensitivity == o.sensitivity && glyphs == o.glyphs;
     }
     bool operator!=(const GamepadSettings& o) const noexcept { return !(*this == o); }
 };
+
+/// Parses an input_device setting ("kbm", "auto", or "device:<name>"). Returns false on invalid input.
+bool parse_input_device(const std::string& text, InputDeviceMode& mode_out, std::string& device_out);
+
+/// Formats canonical input_device setting ("kbm", "auto", or "device:<name>").
+std::string format_input_device(InputDeviceMode mode, const std::string& device);
+
+/// Returns true if a device name clearly identifies a non-gamepad peripheral
+/// (flight stick, HOTAS, throttle, rudder pedals, yoke, racing wheel, shifter, 3D mouse, vJoy, etc.).
+bool is_non_gamepad_peripheral(const std::string& device_name) noexcept;
+
+/// Pure device-selection gate: decides whether a physical SDL device may be opened under `settings`.
+/// - KeyboardMouse: always returns false (ignores all physical controllers/sticks).
+/// - Auto: requires standard SDL GameController mapping and rejects non-gamepad peripherals.
+/// - SpecificDevice: accepts only the exact preferred_device name (requires SDL GameController support).
+bool input_device_accepts(const GamepadSettings& settings,
+                          bool is_game_controller,
+                          const std::string& device_name) noexcept;
 
 /// Detects the most likely glyph family from an SDL or Browser Gamepad device name.
 GamepadGlyphStyle detect_glyph_style(const std::string& controller_name) noexcept;
@@ -165,12 +196,19 @@ public:
     static constexpr float kBasePanSpeedPxPerSec = 640.0f;
     static constexpr float kBaseCursorSpeedPxPerSec = 540.0f;
     static constexpr float kPingWheelRadiusPx = 68.0f;
+    static constexpr float kRestingAxisWakeDelta = 0.25f;
 
-    void set_settings(const GamepadSettings& settings) noexcept;
+    void set_settings(const GamepadSettings& settings);
     const GamepadSettings& settings() const noexcept { return settings_; }
 
-    void set_connected(bool connected, const std::string& name = "");
+    /// Marks the controller connected or disconnected.
+    /// When `arm_resting_axis_guard` is true (used for physical controllers in Auto mode),
+    /// any axis that is already deflected on connect with no buttons held (e.g. a parked throttle
+    /// or stuck stick) is ignored until a button is pressed or an axis moves >= kRestingAxisWakeDelta
+    /// away from its initial resting sample.
+    void set_connected(bool connected, const std::string& name = "", bool arm_resting_axis_guard = false);
     bool connected() const noexcept { return connected_; }
+    bool resting_axis_guard_active() const noexcept { return resting_guard_armed_; }
     const std::string& controller_name() const noexcept { return controller_name_; }
 
     /// Picture bounds in logical pixels (used to clamp the virtual cursor).
@@ -235,6 +273,10 @@ private:
     NavDir nav_dir_{NavDir::None};
     float nav_timer_{0.0f};
     bool nav_repeating_{false};
+
+    bool resting_guard_armed_{false};
+    bool resting_baseline_captured_{false};
+    GamepadInputSnapshot resting_baseline_{};
 };
 
 }  // namespace ants::app

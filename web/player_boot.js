@@ -915,6 +915,7 @@ var Module = {
         isReadyToPlay = true;
         if (typeof antsSyncAspect === 'function') antsSyncAspect();
         if (typeof layoutBox === 'function') layoutBox(true);
+        if (window.antsInputDevice && typeof window.antsInputDevice.syncModule === 'function') window.antsInputDevice.syncModule(Module);
         if (typeof antsLoadGameMenu === 'function') antsLoadGameMenu();
         clearTimeout(window.antsStartWatchdog);
         if (progressContainer) progressContainer.style.display = 'none';
@@ -1265,6 +1266,7 @@ function antsResetWebGamePrefs() {
     try {
         if (typeof antsLock !== 'undefined' && antsLock && antsLock.set) antsLock.set(true);
         if (window.antsVirtualPad) window.antsVirtualPad.set(false);
+        if (window.antsInputDevice && typeof window.antsInputDevice.set === 'function') window.antsInputDevice.set('kbm', false);
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
         if (typeof window.antsPickWebResolution === 'function') {
@@ -1398,6 +1400,7 @@ function antsLoadGameMenu(again) {
             isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock,
             onHotkeysChanged: antsRefreshCustomChords, onSettingChanged: antsOnMenuSettingChanged,
             resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys,
+            inputDevice: window.antsInputDevice,
             cancelsKey: ANTS_PAGE.cancelsBrowserKey
         });
     };

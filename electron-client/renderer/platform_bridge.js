@@ -272,6 +272,10 @@
     attackAlerts: true,
     chatFilter: 'all',
     hideTutorialBanner: false,
+    inputDevice: 'kbm',
+    gamepadDeadzone: 15,
+    gamepadSensitivity: 50,
+    gamepadGlyphs: 'auto',
     chat: true,
     hotkeys: cloneDefaultHotkeys(),
   };
@@ -1028,6 +1032,10 @@
         }
         loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
         loaded.hideTutorialBanner = Boolean(loaded.hideTutorialBanner);
+        loaded.inputDevice =
+          iniApi && typeof iniApi.normalizeInputDevice === 'function'
+            ? iniApi.normalizeInputDevice(loaded.inputDevice, 'kbm')
+            : 'kbm';
         loaded.graphicsQualityExplicit = Boolean(loaded.graphicsQualityExplicit);
         loaded.hotkeys = normalizeHotkeys(loaded.hotkeys);
         const webPick = readWebAspectPick();
@@ -1048,6 +1056,9 @@
         }
         if (clean.hideTutorialBanner !== undefined) {
           clean.hideTutorialBanner = Boolean(clean.hideTutorialBanner);
+        }
+        if (clean.inputDevice !== undefined && root.AntsSettingsIni && typeof root.AntsSettingsIni.normalizeInputDevice === 'function') {
+          clean.inputDevice = root.AntsSettingsIni.normalizeInputDevice(clean.inputDevice, 'kbm');
         }
         if (clean.webResolution !== undefined) {
           clean.webResolution = normalizeWebResolution(clean.webResolution);

@@ -1581,6 +1581,7 @@
         ...(nextGameSettings && typeof nextGameSettings === 'object' ? nextGameSettings : {}),
         hideTutorialBanner: Boolean(state.settings.hideTutorialBanner),
       };
+      syncGamepadUiFromGameSettings();
       const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
       if (!state.wsAuthenticated) {
         try {
@@ -1608,6 +1609,7 @@
       state.settings = { ...platform.DEFAULT_SETTINGS, ...nextSettings };
       syncLobbySoundPack();
       state.gameSettings = { ...platform.DEFAULT_GAME_SETTINGS, ...nextGame };
+      syncGamepadUiFromGameSettings();
       state.settings.theme = applyTheme(state.settings.theme);
       state.chatChimeMuted = false;
       syncChatChimeButton();
@@ -1743,6 +1745,17 @@
     }
   }
 
+  function syncGamepadUiFromGameSettings() {
+    if (!window.AntsGamepadUI || typeof window.AntsGamepadUI.setSettings !== 'function') return;
+    const g = state.gameSettings || {};
+    window.AntsGamepadUI.setSettings({
+      inputDevice: typeof g.inputDevice === 'string' ? g.inputDevice : 'kbm',
+      deadzone: g.gamepadDeadzone !== undefined ? g.gamepadDeadzone : 15,
+      sensitivity: g.gamepadSensitivity !== undefined ? g.gamepadSensitivity : 50,
+      glyphs: typeof g.gamepadGlyphs === 'string' ? g.gamepadGlyphs : 'auto',
+    });
+  }
+
   function syncLobbySoundPack() {
     const audio = window.AntsLobbyAudio;
     if (!audio) return;
@@ -1791,6 +1804,12 @@
     if (g.antHealth === 'hurt' || g.antHealth === 'all' || g.antHealth === 'off') snap.antHealth = g.antHealth;
     if (g.antHealthStyle === 'bar' || g.antHealthStyle === 'number') snap.antHealthStyle = g.antHealthStyle;
     if (g.chatFilter === 'all' || g.chatFilter === 'team') snap.chatFilter = g.chatFilter;
+    if (typeof g.inputDevice === 'string' && g.inputDevice.trim()) {
+      const normInput = window.AntsSettingsIni && typeof window.AntsSettingsIni.normalizeInputDevice === 'function'
+        ? window.AntsSettingsIni.normalizeInputDevice(g.inputDevice, 'kbm')
+        : (g.inputDevice === 'auto' ? 'auto' : 'kbm');
+      snap.inputDevice = normInput;
+    }
     if (g.hotkeys && typeof g.hotkeys === 'object' && !Array.isArray(g.hotkeys)) {
       snap.hotkeys = { ...g.hotkeys };
     }
@@ -1832,7 +1851,7 @@
       const GAME_KEYS = [
         'master', 'mute', 'soundVolume', 'musicVolume', 'weatherVolume', 'cantGoVolume',
         'scrollSpeed', 'cursorSize', 'zoomEnabled', 'showFps', 'showPing', 'antHealth',
-        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'attackAlerts', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
+        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'attackAlerts', 'chatFilter', 'chat', 'hideTutorialBanner', 'inputDevice', 'hotkeys',
       ];
       for (const k of CLIENT_KEYS) {
         if (cloud[k] !== undefined) clientPatch[k] = cloud[k];
@@ -1855,6 +1874,7 @@
       }
       if (Object.keys(gamePatch).length > 0) {
         state.gameSettings = { ...state.gameSettings, ...gamePatch };
+        syncGamepadUiFromGameSettings();
         if (typeof platform.saveGameSettings === 'function') {
           platform.saveGameSettings(gamePatch).catch(() => {});
         }
@@ -11703,6 +11723,7 @@
             platform.loadGameSettings().then((reloadedGame) => {
               if (!reloadedGame || typeof reloadedGame !== 'object') return;
               state.gameSettings = { ...state.gameSettings, ...reloadedGame };
+              syncGamepadUiFromGameSettings();
             }).catch(() => {});
           }
         }
@@ -11901,6 +11922,7 @@
           platform.loadGameSettings().then((reloadedGame) => {
             if (!reloadedGame || typeof reloadedGame !== 'object') return;
             state.gameSettings = { ...state.gameSettings, ...reloadedGame };
+            syncGamepadUiFromGameSettings();
           }).catch(() => {});
         }
       };
@@ -12243,9 +12265,12 @@
     setMobileTab('games');
     updateChatDockVisibility();
     syncActiveRoomBar();
-    const [info, loadedSettings, maps] = await Promise.all([
+    const [info, loadedSettings, loadedGameSettings, maps] = await Promise.all([
       platform.getPlatformInfo().catch(() => state.platformInfo),
       platform.loadSettings().catch(() => platform.DEFAULT_SETTINGS),
+      typeof platform.loadGameSettings === 'function'
+        ? platform.loadGameSettings().catch(() => platform.DEFAULT_GAME_SETTINGS)
+        : Promise.resolve(platform.DEFAULT_GAME_SETTINGS),
       platform.listMaps().catch(() => []),
     ]);
 
@@ -12253,6 +12278,8 @@
     state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
     syncProtocolMismatchGuard();
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
+    state.gameSettings = { ...platform.DEFAULT_GAME_SETTINGS, ...(loadedGameSettings || {}) };
+    syncGamepadUiFromGameSettings();
     syncLobbySoundPack();
     state.settings.theme = applyTheme(state.settings.theme);
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
