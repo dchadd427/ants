@@ -3630,7 +3630,7 @@
         const ok = ctx.sendWsFrame(payload);
         if (!ok) postLocalSystem('global', 'Chat is offline right now.');
       } else if (ctx && typeof ctx.isWsConnected === 'function' && ctx.isWsConnected()) {
-        postLocalSystem('global', 'Sign in with Discord to send messages.');
+        postLocalSystem('global', 'Sign in to send messages.');
       } else {
         postLocalSystem('global', 'Chat is offline right now.');
       }
@@ -3760,7 +3760,7 @@
           return true;
         }
         if (!self.authenticated) {
-          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          postLocalSystem(channel, 'Sign in to send private whispers.');
           return true;
         }
         if (ctx && typeof ctx.sendWsFrame === 'function') {
@@ -3780,7 +3780,7 @@
           return true;
         }
         if (!self.authenticated) {
-          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          postLocalSystem(channel, 'Sign in to send private whispers.');
           return true;
         }
         if (ctx && typeof ctx.sendWsFrame === 'function') {

@@ -3004,7 +3004,7 @@ async function loginDiscord() {
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
       minimizable: false,
       maximizable: false,
-      title: 'Sign in with Discord — Ants & Uncles',
+      title: 'Sign in — Ants & Uncles',
       backgroundColor: '#0c121a',
       autoHideMenuBar: true,
       webPreferences: {

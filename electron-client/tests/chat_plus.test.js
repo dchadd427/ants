@@ -1555,3 +1555,51 @@ test('#515 guest actions require authenticated staff and target the exact live r
   assert.deepEqual(actions('mod', {}, { ...guest, guestHandle: '' }), []);
   assert.equal(chatPlus.resolveModerationTargetToken(guest), 'guest:g42');
 });
+
+test('#769 unauthenticated chat and whisper prompts use unified Sign in copy', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const chatPlusSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const lobbyAudio = require('../renderer/lobby_audio');
+
+  const sandbox = {
+    window: { AntsLobbyAudio: lobbyAudio },
+    document: {
+      getElementById: () => null,
+      addEventListener: () => {},
+      createElement: () => ({ className: '', style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }),
+    },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    setTimeout,
+    clearTimeout,
+    URL,
+  };
+  sandbox.self = sandbox.window;
+  sandbox.globalThis = sandbox.window;
+  vm.runInNewContext(chatPlusSrc, sandbox);
+
+  const systemLines = [];
+  const ctrl = sandbox.window.AntsChatPlus.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Guest', role: 'none', authenticated: false }),
+    getLobbyInfo: () => ({ inLobby: false }),
+    isWsConnected: () => true,
+    appendGlobalSystemLine: (text) => systemLines.push({ channel: 'global', text }),
+    appendRoomSystemLine: (text) => systemLines.push({ channel: 'room', text }),
+  });
+
+  ctrl.handleComposerSubmit('global', 'hello world');
+  ctrl.handleComposerSubmit('global', '/w Alice hey there');
+  ctrl.noteIncomingWhisper('Alice');
+  ctrl.handleComposerSubmit('global', '/r hi back');
+
+  assert.ok(systemLines.some((m) => m.text === 'Sign in to send messages.'), 'unauthenticated send uses unified Sign in copy');
+  assert.equal(
+    systemLines.filter((m) => m.text === 'Sign in to send private whispers.').length,
+    2,
+    'unauthenticated /w and /r use unified Sign in copy'
+  );
+  assert.ok(systemLines.every((m) => !/Sign in with Discord/i.test(m.text)), 'no leftover Sign in with Discord chat prompts');
+  assert.ok(!mainSrc.includes("title: 'Sign in with Discord"), 'Electron auth window title uses unified Sign in copy');
+});

@@ -34,7 +34,7 @@
     full: 'The server has no room for more chat images right now.',
     down: 'Images are unavailable right now. Text messages still work.',
     images: 'You cannot post images in chat right now.',
-    login: 'Sign in with Discord to post images.',
+    login: 'Sign in to post images.',
     origin: 'Upload was blocked by origin policy. Reload and try again.',
     length: 'Could not read image size. Please try attaching it again.',
     body: 'Upload did not finish in time. Please try again.',
