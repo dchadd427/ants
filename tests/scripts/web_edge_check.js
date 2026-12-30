@@ -138,6 +138,11 @@ try {
             }
         }
         expect('clientFor: the game reads exactly the pixel that was asked for (' + sample + ')', wrong, 0);
+        // Issue #739 / SDL 3.4.2 float math: clientX - rect.left must never go negative on fractional origins (e.g. DPR 1.5)
+        const fracAt = P.clientFor(72.984375, 45.984375, { x: 0, y: 0 });
+        expect('clientFor: fractional origin keeps SDL3 float coords non-negative while preserving SDL2 reading',
+            [fracAt.clientX - 72.984375 >= 0, fracAt.clientY - 45.984375 >= 0, reading(72.984375, fracAt.clientX), reading(45.984375, fracAt.clientY)],
+            [true, true, 0, 0]);
     }
     // ... and the two together: whatever the pointer's position, the game reads a pixel of the picture, and the pointer's own where it is on it
     {
@@ -599,8 +604,9 @@ try {
                 const body2 = makeTarget2('body');
 
                 const rect2 = { left: 100, top: 50, width: 960, height: 540 };
-                canvas2.getBoundingClientRect = () => rect2;
-                box2.getBoundingClientRect = () => rect2;
+                let currentRect2 = rect2;
+                canvas2.getBoundingClientRect = () => currentRect2;
+                box2.getBoundingClientRect = () => currentRect2;
                 stage2.clientWidth = 1280; stage2.clientHeight = 720;
                 stage2.contains = (el) => el === stage2 || el === box2 || el === canvas2;
                 box2.contains = (el) => el === box2 || el === canvas2;
@@ -672,6 +678,7 @@ try {
                     this.metaKey = !!init.metaKey;
                     this._clientX = typeof init.clientX === 'number' ? init.clientX : 0;
                     this._clientY = typeof init.clientY === 'number' ? init.clientY : 0;
+                    if (typeof init.timeStamp === 'number') this.timeStamp = init.timeStamp;
                 }
                 Object.defineProperty(FrozenMouse2.prototype, 'clientX', {
                     get() { return doc2.pointerLockElement ? fX : this._clientX; },
@@ -1008,6 +1015,137 @@ try {
                     dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', button: 0, buttons: 0, clientX: 200, clientY: 150 }));
                     dispatch3([win3, doc3, stage3, box3, canvas3], new FrozenMouse2('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
                     expect('sdl3 #733 replay bar: drag started on picture and released over #rbar still delivers SDL3 pointerup without clicking bar', [playClicks3, sdl3ReplayLog], [1, [['down', 0], ['leave'], ['up', 0]]]);
+                }
+
+                // 8. Issue #739: runaway map pan prevention & SDL3 cursor safety
+                {
+                    // 8a. Pointer-lock unlock preserves cursor coordinates (never teleports to 0,0) and releases held locked buttons BEFORE pointerleave
+                    doc2.fullscreenElement = stage2;
+                    doc2.pointerLockElement = canvas2;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 1000 });
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -160, movementY: -60, timeStamp: 1200 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150, timeStamp: 1210 }));
+                    sdl3CanvasLog.length = 0;
+                    doc2.pointerLockElement = null;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 1300 });
+                    expect('sdl3 #739: unlock releases held locked button BEFORE pointerleave at cursor coords (never 0,0)',
+                        sdl3CanvasLog.map((e) => [e.type, e.button, e.targetX, e.targetY]),
+                        [['pointerup', 0, 320, 210], ['pointerleave', -1, 320, 210]]);
+
+                    // Unlocking without held buttons emits only pointerleave at cursor coords (zero spurious pointerup)
+                    doc2.pointerLockElement = canvas2;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 2000 });
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 40, movementY: -20, timeStamp: 2200 }));
+                    sdl3CanvasLog.length = 0;
+                    doc2.pointerLockElement = null;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 2300 });
+                    expect('sdl3 #739: unlock without held buttons sends pointerleave at locked cursor (never 0,0)',
+                        sdl3CanvasLog.map((e) => [e.type, e.targetX, e.targetY]),
+                        [['pointerleave', 520, 250]]);
+
+                    // 8b. Window blur and document visibilitychange (hidden) release held locked buttons and send safe pointerleave
+                    doc2.pointerLockElement = canvas2;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 3000 });
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -80, movementY: 30, timeStamp: 3200 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 2, buttons: 2, clientX: 200, clientY: 150, timeStamp: 3210 }));
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2], { type: 'blur', bubbles: false, timeStamp: 3250 });
+                    expect('sdl3 #739: window blur releases held locked button and sends pointerleave at locked cursor',
+                        sdl3CanvasLog.map((e) => [e.type, e.button, e.targetX, e.targetY]),
+                        [['pointerup', 2, 400, 300], ['pointerleave', -1, 400, 300]]);
+
+                    const unlockBeforeVis = unlockReq2;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150, timeStamp: 3300 }));
+                    sdl3CanvasLog.length = 0;
+                    doc2.hidden = true;
+                    dispatch2([doc2], { type: 'visibilitychange', bubbles: false, timeStamp: 3350 });
+                    doc2.hidden = false;
+                    expect('sdl3 #739: visibilitychange hidden exits lock, releases held button, and avoids 0,0 teleport',
+                        [unlockReq2 > unlockBeforeVis, sdl3CanvasLog.some((e) => e.type === 'pointerup' && e.button === 0 && e.targetX === 400 && e.targetY === 300), sdl3CanvasLog.every((e) => e.targetX === 400 && e.targetY === 300)],
+                        [true, true, true]);
+
+                    // 8c. Fast-flick suppressed canvas pointerleave marks edgeForwarded so window exit or control hit always stops scrolling
+                    doc2.fullscreenElement = null;
+                    doc2.pointerLockElement = null;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 300, clientY: 230 }));
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', relatedTarget: stage2, clientX: 60, clientY: 230 }));
+                    expect('sdl3 #739: windowed canvas pointerleave into margin is suppressed', sdl3CanvasLog.length, 0);
+                    dispatch2([docEl2], new FrozenMouse2('mouseleave', { bubbles: false, isTrusted: true, clientX: -10, clientY: 230 }));
+                    expect('sdl3 #739: fast-flick out of window after suppressed canvas leave still delivers SDL3 pointerleave at last canvas pixel',
+                        sdl3CanvasLog.map((e) => [e.type, e.targetX, e.targetY]),
+                        [['pointerleave', 200, 180]]);
+
+                    const ctrlBtn2 = makeTarget2('button');
+                    ctrlBtn2.closest = (sel) => (sel.indexOf('button') >= 0 ? ctrlBtn2 : null);
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', relatedTarget: stage2, clientX: 60, clientY: 230 }));
+                    dispatch2([win2, doc2, stage2, ctrlBtn2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 40, clientY: 20 }));
+                    expect('sdl3 #739: fast-flick onto control after suppressed canvas leave delivers SDL3 pointerleave',
+                        sdl3CanvasLog.map((e) => e.type),
+                        ['pointerleave']);
+
+                    doc2.fullscreenElement = stage2;
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', relatedTarget: stage2, clientX: 300, clientY: 10 }));
+                    dispatch2([stage2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', clientX: 300, clientY: -5 }));
+                    expect('sdl3 #739: fullscreen fast-flick off stage after suppressed canvas leave delivers SDL3 pointerleave',
+                        sdl3CanvasLog.map((e) => e.type),
+                        ['pointerleave']);
+
+                    // 8d. Windows/Chromium Pointer Lock movementX/movementY spike filter
+                    // Pre-pointerlockchange Chrome warp (-clientX, -clientY) + 162ms post-lock phantom warp
+                    fX = 756; fY = 450.5;
+                    doc2.pointerLockElement = canvas2;
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 756, clientY: 450.5, movementX: -756, movementY: -450, timeStamp: 4998 }));
+                    expect('sdl3 #739: pre-pointerlockchange -clientX/-clientY warp initializes center cursor without slamming to 0,0',
+                        sdl3CanvasLog.map((e) => [e.type, e.targetX, e.targetY]),
+                        [['pointermove', 480, 270]]);
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 5000 });
+                    sdl3CanvasLog.length = 0;
+                    // Post-lock settle warp spike (<350ms after lock) and 162ms Chrome phantom -clientX/-clientY warp are rejected
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 756, clientY: 450.5, movementX: -700, movementY: -400, timeStamp: 5012 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 756, clientY: 450.5, movementX: -756, movementY: -450, timeStamp: 5162 }));
+                    expect('sdl3 #739: post-lock settle warp spike and 162ms -clientX/-clientY phantom warp are rejected', sdl3CanvasLog.length, 0);
+
+                    // Calm stream followed by single & paired opposite-sign spikes: both spikes dropped, calm motion resumes cleanly
+                    fX = 200; fY = 150;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 4, movementY: 0, timeStamp: 5400 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 5, movementY: 0, timeStamp: 5408 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 3, movementY: 0, timeStamp: 5416 }));
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -900, movementY: 0, timeStamp: 5424 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 900, movementY: 0, timeStamp: 5432 }));
+                    expect('sdl3 #739: mid-stream single and paired pointer-lock spikes are rejected', sdl3CanvasLog.length, 0);
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 4, movementY: 0, timeStamp: 5440 }));
+                    expect('sdl3 #739: calm locked motion continues cleanly from pre-spike cursor', [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY], [1, 496, 270]);
+
+                    // Late mid-session -clientX/-clientY Chrome warp (after idle) is also rejected
+                    fX = 756; fY = 450.5;
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 756, clientY: 450.5, movementX: -756, movementY: -450, timeStamp: 5900 }));
+                    expect('sdl3 #739: late mid-session -clientX/-clientY Chrome warp is rejected', sdl3CanvasLog.length, 0);
+                    fX = 200; fY = 150;
+
+                    // Impossible OS warp jump (>1800px) is always rejected, even after idle
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 2500, movementY: 0, timeStamp: 6000 }));
+                    expect('sdl3 #739: impossible >1800px OS warp spike is rejected after idle', sdl3CanvasLog.length, 0);
+
+                    // Deliberate large move after idle (e.g. edge push) is accepted
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 500, movementY: 0, timeStamp: 6500 }));
+                    expect('sdl3 #739: deliberate large swipe after idle reaches right edge', [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY], [1, 959, 270]);
+
+                    // 8e. Live getCanvasRect picks up layout shifts immediately without waiting for resize
+                    currentRect2 = { left: 140, top: 75, width: 960, height: 540 };
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6600 }));
+                    expect('sdl3 #739: live getCanvasRect reflects shifted canvas origin immediately', [sdl3State.mouse_x, sdl3State.mouse_y, sdl3CanvasLog[0].targetX], [1089, 345, 949]);
+                    currentRect2 = rect2;
+                    doc2.pointerLockElement = null;
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 6700 });
                 }
             }
         }

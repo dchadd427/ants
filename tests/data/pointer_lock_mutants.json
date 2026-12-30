@@ -51,6 +51,41 @@
       "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
     },
     {
+      "id": "sdl3_unlock_teleports_to_origin",
+      "file": "web/player_viewport.js",
+      "old": "handLeaveToGame(releaseAt);",
+      "new": "handToGame('mouseleave', edgeLast, 0);",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_unlock_leaves_button_captured",
+      "file": "web/player_viewport.js",
+      "old": "releaseHeldLockedButtons(releaseAt);",
+      "new": "",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_spike_not_filtered",
+      "file": "web/player_viewport.js",
+      "old": "if (isLockedMoveSpike(e, dx, dy, rect, now)) return;",
+      "new": "",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_margin_suppressed_leave_forgets_edge_flag",
+      "file": "web/player_viewport.js",
+      "old": "function suppressMarginCanvasPointerLeave(e) {\n    if (handingOver || e.pointerType === 'touch' || e.target !== canvas || !e.relatedTarget || isLocked() || isFullscreen()) return;\n    var rect = getCanvasRect();\n    if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {\n        e.stopPropagation();\n        edgeForwarded = true;\n    }\n}",
+      "new": "function suppressMarginCanvasPointerLeave(e) {\n    if (handingOver || e.pointerType === 'touch' || e.target !== canvas || !e.relatedTarget || isLocked() || isFullscreen()) return;\n    var rect = getCanvasRect();\n    if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {\n        e.stopPropagation();\n    }\n}",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_client_for_truncates_fractional_origin",
+      "file": "web/player_boot.js",
+      "old": "var lx = left > Math.trunc(left) ? left : Math.trunc(left);",
+      "new": "var lx = Math.trunc(left);",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
       "id": "handover_without_the_lock",
       "file": "web/player_boot.js",
       "old": "lock: antsLock, stage: stageElement,",

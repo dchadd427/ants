@@ -170,6 +170,20 @@
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
     {
+      "id": "slider_change_skips_page_sync",
+      "file": "web/game_menu.js",
+      "old": "if (!isNaN(val) && page.onSettingChanged) page.onSettingChanged(row.key, val);",
+      "new": "",
+      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
+    },
+    {
+      "id": "close_drops_uncommitted_slider",
+      "file": "web/game_menu.js",
+      "old": "function close(opts) {\n            if (!state) return;\n            flushSliders();",
+      "new": "function close(opts) {\n            if (!state) return;",
+      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
+    },
+    {
       "id": "slider_value_not_held_to_range",
       "file": "web/game_menu.js",
       "old": "var now = Math.max(row.min, Math.min(row.max, get(row.id)));",
