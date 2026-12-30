@@ -192,6 +192,8 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         }
         if (order.intents().empty()) return false;
     } else {
+        pending_attack_anchor = home.raid;
+        pending_attack_leash = 12;
         order.attack(ids, thief->tile, Priority::Urgent, true);
     }
     if (!issue(v, out, order.intents().front())) return false;

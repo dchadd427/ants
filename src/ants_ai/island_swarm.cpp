@@ -30,6 +30,7 @@ void SwarmTask::release_all(AntLedger& ledger) {
 
 void SwarmTask::finish(AntLedger& ledger) {
     release_all(ledger);
+    backoff_.clear();
     Task::finish(ledger);
 }
 
@@ -126,6 +127,11 @@ void SwarmTask::step(TaskContext& c) {
         } else if (keep && (a->holding || a->carried_points > 0)) {
             c.ledger.release(it->first, id());
             keep = false;
+        } else if (keep && params_.max_stage_ticks > 0 && it->second.picking == 0 &&
+                   it->second.staged_at > 0 && now >= it->second.staged_at + params_.max_stage_ticks) {
+            c.ledger.release(it->first, id());
+            backoff_[it->first] = now + 200;
+            keep = false;
         }
         if (keep && it->second.picking != 0 && now >= it->second.picking + params_.take_wait) it->second.picking = 0;      // (the pick-up did not make a Swimmer: it may be ordered again)
         it = keep ? std::next(it) : staged_.erase(it);
@@ -162,6 +168,10 @@ void SwarmTask::step(TaskContext& c) {
         std::vector<Pick> picks;
         for (const AntView& a : v.mine()) {
             if (staged_.count(a.id) != 0 || (a.type != v.default_ant_type() && a.type != sim::AntType::Fire && a.type != sim::AntType::Bomber)) continue;
+            if (params_.max_stage_ticks > 0) {
+                const auto bo = backoff_.find(a.id);
+                if (bo != backoff_.end() && now < bo->second) continue;
+            }
             if (a.holding || a.carried_points > 0 || a.hp < plan.island_swarm_hp || !a.takes_orders() || !grid.in_bounds(a.tile)) continue;
             if (a.state == sim::UnitState::Stunned || v.powerup_at(a.tile) != nullptr) continue;
             const TaskId owner = c.ledger.owner(a.id);
@@ -189,6 +199,7 @@ void SwarmTask::step(TaskContext& c) {
             Place place;
             place.link = p.link;
             place.spot = spot;
+            place.staged_at = now;
             place.before = p.ant->type;
             staged_[p.ant->id] = place;
             for (size_t i = 0; i < links; ++i) at_link[i] += same_drop(i, p.link) ? 1u : 0u;

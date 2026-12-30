@@ -129,6 +129,14 @@ constexpr CommanderKnob kKnobs[] = {
     {"ring_thefts", &P::ring_thefts, 20},
     {"ally_ring", &P::ally_ring, 1},
     {"ally_ring_far", &P::ally_ring_far, 60},
+    // Phase 26 (#724): Hard CommanderBot Tier-1 survival & recovery.
+    {"cage_breach", &P::cage_breach, 1},
+    {"smart_clicks", &P::smart_clicks, 1},
+    {"chase_leash", &P::chase_leash, 1},
+    {"peel_defense", &P::peel_defense, 1},
+    {"shore_safety", &P::shore_safety, 1},
+    {"island_survival", &P::island_survival, 1},
+    {"colony_hygiene", &P::colony_hygiene, 1},
 };
 
 // Issue #701: removed switches. Each one's non-default branch lost league play: cheerio_reserve (Phase 16, every
@@ -333,7 +341,7 @@ void CommanderBot::State::assess_food(const BotView& v) {
     }
     // Short-handed crews cannot afford to leave a reachable route unused.
     if (opening_crew <= 4 && map.piles().size() > 2) limits.clear();
-    // Phase 20: leave the piles the ally works from nearer to it.
+    // Phase 20 (+ Phase 26 ally home-pile exclusion): leave the ally's home and closer worked piles to it.
     if (team_on(v)) team_food(v);
     harvest.set_pile_limits(limits);
 }
@@ -375,8 +383,13 @@ void CommanderBot::State::command(const BotView& v) {
             return g.free() && std::any_of(v.piles().begin(), v.piles().end(),
                 [&](const PileView& p) { return p.index == g.index; });
         });
+        if (reachable) static_map_open = true;
         const bool was_sealed = sealed;
-        sealed = !reachable && !v.piles().empty() && gates.home() >= 0;
+        const bool raw_sealed = !reachable && !v.piles().empty() && gates.home() >= 0;
+        const bool dynamic_fire_cage = params.cage_breach && !minefield && !v.fire_walls().empty() &&
+            (fire_caged || (raw_sealed && (static_map_open || has_tight_home_fire_cage(v))));
+        sealed = raw_sealed && !dynamic_fire_cage;
+        if (params.cage_breach && dynamic_fire_cage && !fire_caged) update_fire_cage(v);
         if (was_sealed && !sealed) {
             breach.cancel(ledger);
             field_work.cancel(ledger);
@@ -435,11 +448,15 @@ void CommanderBot::State::command(const BotView& v) {
         next_plan += params.cadence;
     leader = sim::MAX_PLAYERS;
     int32_t loot = 0;
+    int32_t rival_team_score = 0;
     for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
         const auto& row = v.rows()[team];
-        if (team == v.seat() || team == v.ally() || row.dropped || !map.hill(team).present || row.score <= loot) continue;
+        if (team == v.seat() || team == v.ally() || row.dropped || !map.hill(team).present) continue;
+        rival_team_score = std::max(rival_team_score, row.score);
+        const int32_t hill_score = params.colony_hygiene ? row.individual_score : row.score;
+        if (hill_score <= loot) continue;
         leader = team;
-        loot = row.score;
+        loot = hill_score;
         raid = map.hill(team).entrance;
     }
     const bool danger = hill.present && !brawl && (earliest_enemy_contact_ticks(v, hill.raid, 60) <= 60 ||
@@ -466,13 +483,14 @@ void CommanderBot::State::command(const BotView& v) {
         if (style == CommanderStyle::Siege && blocked)
             scores[static_cast<size_t>(ColonyGoal::Breach)] += params.siege_breach_bonus;
     }
-    const bool decisive = !brawl && scarce && v.score() != loot;
+    const int32_t compare_score = params.colony_hygiene ? rival_team_score : loot;
+    const bool decisive = !brawl && scarce && v.score() != compare_score;
     if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = params.goal_decisive;
     for (auto& s : scores) if (s) s += rng.below(params.noise + 1);
     if (plan.select(scores, v.tick(), params.minimum_hold, params.challenger_lead_percent)) ++stats.goal_switches;
 
-    lockout = decisive && plan.goal == ColonyGoal::Endgame && v.score() > loot;
-    pursuit = decisive && plan.goal == ColonyGoal::Endgame && v.score() < loot;
+    lockout = decisive && plan.goal == ColonyGoal::Endgame && v.score() > compare_score;
+    pursuit = decisive && plan.goal == ColonyGoal::Endgame && v.score() < compare_score;
     Budget budget;
     switch (plan.goal) {
         case ColonyGoal::Economy:
@@ -546,6 +564,11 @@ void CommanderBot::State::command(const BotView& v) {
     plan_ring(v, budget);
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
+    if (params.cage_breach && (fire_caged || cage_alert)) {
+        budget.fire = std::max<size_t>(budget.fire, 1u);
+        if (cage_breach_tile.x >= 0) fire = cage_breach_tile;
+        if (cage_alert) budget.fighters = std::max<size_t>(budget.fighters, 2u);
+    }
     demand = budget;
     allocate(v, sealed ? Budget{} : budget);
 }

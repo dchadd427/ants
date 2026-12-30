@@ -249,6 +249,9 @@ BotView BotView::build(const sim::SimulationEngine& sim, uint8_t seat, const Map
     // The scores are what the score boxes show (FUN_01021e36): the team's score plus its ally's, and a box draws 0 for a negative number. Not the individual score:
     // a person cannot see how the sum is made up.
     const auto shown = [&](uint8_t team) { return std::max<int32_t>(0, ws.player_scores[team]); };
+    const auto shown_individual = [&](uint8_t team) {
+        return std::max<int32_t>(0, ws.has_individual_scores ? ws.player_individual_scores[team] : ws.player_scores[team]);
+    };
     v.ally_ = ws.player_alliances[v.seat_];
     v.invite_from_ = ws.pending_invite_from[v.seat_];
     // The own egg stock and incubator only: the hatch pedestal of a person's HUD shows its own team's (hud.cpp), nobody else's is on any screen
@@ -260,6 +263,7 @@ BotView BotView::build(const sim::SimulationEngine& sim, uint8_t seat, const Map
         row.present = ((roster >> t) & 1u) != 0;
         row.dropped = ((ws.dropped_mask >> t) & 1u) != 0;
         row.score = row.present && !row.dropped ? shown(t) : 0;               // the box of a team that is not in the match or has dropped out is covered: no number
+        row.individual_score = row.present && !row.dropped ? shown_individual(t) : 0;
         row.ally = ws.player_alliances[t];
     }
     v.score_ = v.rows_[v.seat_].score;

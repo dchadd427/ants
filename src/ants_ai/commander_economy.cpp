@@ -22,7 +22,7 @@ HarvestTask::Params CommanderBot::State::harvesting() {
 // the owner (the old flag expression reserved the ant when any of them held).
 CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, const AntView& a, const Member& m) const {
     if (repairing && m.role == Role::Fire) return Owner::Repair;
-    if (m.recovering) return Owner::Recovery;
+    if (m.recovering || ((params.peel_defense || params.chase_leash) && !a.idle() && v.tick() < m.memory.retreat_until)) return Owner::Recovery;
     // Phase 24.1: the Fire Ant of a lock that already burns stays at the ring to re-light it.
     if (locking && lock_burning && m.role == Role::Fire) return Owner::Standby;
     // Phase 25: the Fire Ant keeping a hole ring alive.
@@ -76,6 +76,48 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
     harvest.set_params(p);
     // Phase 24: after the owners above, so the priority only orders the ants that are the harvest's this look.
     midfield(v);
+    // Phase 26: keep our sole living Fire Ant (AssetValue VIP) off deep/contested piles unless escorted.
+    if (params.colony_hygiene && !sealed && !connected && v.map()->hill(v.seat()).present) {
+        for (const auto& a : v.mine()) {
+            if (!sole_fire_vip(v, a) || a.holding || a.carried_points || members[a.id].owner != Owner::Harvest) continue;
+            if (escorts_near(v, a) > 0) continue;
+            // Reserve from general HarvestTask if any safe home pile exists and send directly to the safest home pile.
+            const auto& map = *v.map();
+            const PileInfo* safe_home = nullptr;
+            int32_t best_cost = 1 << 28;
+            for (const auto& pv : v.piles()) {
+                const auto* info = map.pile(pv.index);
+                if (!info || !pv.remaining || !info->approach[v.seat()].reachable()) continue;
+                const auto lit = limits.find(pv.index);
+                if (lit != limits.end() && lit->second == 0) continue;
+                if (reserve && reserve_pile(v, *info)) continue;
+                const auto z = zones.find(info->bite_index);
+                if (z != zones.end() && z->second.ratio >= 55) continue;
+                if (enemy_near(v, pv.anchor, 6)) continue;
+                const int32_t c = info->approach[v.seat()].cost;
+                if (c < best_cost) {
+                    best_cost = c;
+                    safe_home = info;
+                }
+            }
+            const bool threatened_mid = std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& pv) {
+                const auto* info = map.pile(pv.index);
+                if (!info) return false;
+                const auto z = zones.find(info->bite_index);
+                return (z != zones.end() && z->second.ratio >= 55) || enemy_near(v, pv.anchor, 6);
+            });
+            // Only reserve the sole Fire Ant from general HarvestTask when an uncontested safe home pile exists
+            // (never freeze it idle after home piles are exhausted!).
+            if (threatened_mid && safe_home) {
+                ledger.take(a.id, reserved);
+                if (a.idle() && !v.has_pending_path(a.id) && a.takes_orders()) {
+                    Orders safe_work;
+                    safe_work.move({a.id}, safe_home->approach[v.seat()].click);
+                    if (issue(v, out, safe_work.intents().front())) return;
+                }
+            }
+        }
+    }
     if (reserve && keep_reserve(v, out)) return;
     dispatch_task(harvest, v, out);
 }

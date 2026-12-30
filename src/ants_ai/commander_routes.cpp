@@ -353,7 +353,9 @@ bool CommanderBot::State::reset_trapped(const BotView& v, Orders& out) {
         reset_ant = 0;
     }
     // An allied score box can include points we cannot spend.
-    if (!v.eggs() || v.hatching() || v.ally() < sim::MAX_PLAYERS || v.score() < static_cast<int32_t>(sim::HATCH_COST_POINTS)) {
+    const int32_t my_score = params.colony_hygiene ? v.individual_score() : v.score();
+    if (!v.eggs() || v.hatching() || (!params.colony_hygiene && v.ally() < sim::MAX_PLAYERS) ||
+        my_score < static_cast<int32_t>(sim::HATCH_COST_POINTS)) {
         replace = false;
         return false;
     }

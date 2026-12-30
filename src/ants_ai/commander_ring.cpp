@@ -135,6 +135,16 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
     }
     // The ally's ring: only for a Fire Ant nothing else wants, and only while no ally Fire Ant is near that hill.
     if (!ally_hill || !ally_wanted || locking || budget.fire || repairing) return RingSide::None;
+    if (params.colony_hygiene) {
+        if (fire_caged || cage_alert) return RingSide::None;
+        // Never abandon our own open/rich hill to light walls on an ally's hill.
+        if (home.present && v.individual_score() >= 50 && (maintain_wall || thefts > 0)) {
+            const auto own_ring = hole_ring(home);
+            if (std::any_of(own_ring.begin(), own_ring.end(), open)) return RingSide::None;
+        }
+        // In live games (ring_thefts > 0), never light walls on a 0-point ally hill.
+        if (params.ring_thefts > 0 && v.rows()[v.ally()].individual_score < 50) return RingSide::None;
+    }
     const auto& theirs = map.hill(v.ally());
     const auto far = static_cast<int32_t>(params.ally_ring_far);
     if (std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
@@ -154,7 +164,7 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
 void CommanderBot::State::watch_ally_hole(const BotView& v) {
     if (v.ally() >= sim::MAX_PLAYERS || v.game_mode() == sim::GameMode::Kills187) return;
     const auto& theirs = v.map()->hill(v.ally());
-    const int32_t score = v.rows()[v.ally()].score;
+    const int32_t score = params.colony_hygiene ? v.rows()[v.ally()].individual_score : v.rows()[v.ally()].score;
     if (theirs.present && score < ally_last_score && any_enemy(v, [&](const AntView& e) {
         return e.type == Type::Thief && e.tile.chebyshev_dist(theirs.raid) <= kAllyThiefReach;
     })) ++ally_thefts;

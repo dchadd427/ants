@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
         run_commander_p701_tests();
         run_commander_p24_tests();
         run_commander_p25_tests();
+        run_commander_p26_tests();
         run_kill_tests();
         run_people_tests();
         run_defence_tests();

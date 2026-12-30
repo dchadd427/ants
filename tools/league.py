@@ -190,11 +190,21 @@ SPACE = {
     "ring_thefts": (0, 8, 1),
     "ally_ring": (0, 1, 1),
     "ally_ring_far": (4, 30, 2),
+    # Phase 26 (#724): Hard CommanderBot Tier-1 survival & recovery.
+    "cage_breach": (0, 1, 1),
+    "smart_clicks": (0, 1, 1),
+    "chase_leash": (0, 1, 1),
+    "peel_defense": (0, 1, 1),
+    "shore_safety": (0, 1, 1),
+    "island_survival": (0, 1, 1),
+    "colony_hygiene": (0, 1, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 # cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.
 FLAGS = {"playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "ally_ring"}
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "ally_ring",
+         "cage_breach", "smart_clicks", "chase_leash", "peel_defense", "shore_safety", "island_survival",
+         "colony_hygiene"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {

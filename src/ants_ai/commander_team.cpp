@@ -88,13 +88,25 @@ void CommanderBot::State::team_food(const BotView& v) {
         if (!own.reachable() || !theirs.reachable()) continue;
         const auto it = limits.find(p.index);
         if (it != limits.end() && !it->second) continue;
+        // An enemy at the pile makes it a fight, not a share: both of us stay.
+        if (enemy_near(v, p.anchor, 5)) continue;   // mate is v.ally(): every other team's ant is an enemy
         int32_t workers = 0;
         for (const auto& a : v.others())
             if (a.team == mate && a.hp && a.tile.chebyshev_dist(p.anchor) <= 5) ++workers;
-        if (!workers) continue;
-        // An enemy at the pile makes it a fight, not a share: both of us stay.
-        if (enemy_near(v, p.anchor, 5)) continue;   // mate is v.ally(): every other team's ant is an enemy
-        const bool nearer = int64_t{theirs.cost} * 100 <= int64_t{own.cost} * params.team_yield_percent;
+        // Phase 26 (#724): exclude ally home piles (clearly closer to ally than us and safer than enemy)
+        // while other food remains, even before an ally Worker walks onto them.
+        bool ally_home_pile = false;
+        if (params.colony_hygiene && !v.rows()[mate].dropped &&
+            int64_t{theirs.cost} * 100 <= int64_t{own.cost} * 85) {
+            int32_t enemy_cost = 1 << 28;
+            for (uint8_t i = 0; i < sim::MAX_PLAYERS; ++i) {
+                if (i == v.seat() || i == mate || v.rows()[i].dropped || !map.hill(i).present) continue;
+                if (info->approach[i].reachable()) enemy_cost = std::min(enemy_cost, info->approach[i].cost);
+            }
+            ally_home_pile = int64_t{theirs.cost} * 130 < int64_t{enemy_cost} * 100;
+        }
+        if (!workers && !ally_home_pile) continue;
+        const bool nearer = ally_home_pile || int64_t{theirs.cost} * 100 <= int64_t{own.cost} * params.team_yield_percent;
         if (nearer && open > 1) {
             limits[p.index] = 0;
             --open;
@@ -108,7 +120,8 @@ void CommanderBot::State::team_food(const BotView& v) {
 
 // The ally's hill is raided while ours is quiet: our free Combat and Fire Ants answer.
 bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
-    if (v.tick() < ally_defend_after || v.tick() < defend_until || rushing(v)) return false;
+    if (v.tick() < ally_defend_after || v.tick() < defend_until || rushing(v) || (params.cage_breach && (fire_caged || cage_alert)))
+        return false;
     const auto& hill = v.map()->hill(v.ally());
     const auto& home = v.map()->hill(v.seat());
     if (home.present && any_enemy(v, [&](const AntView& e) {
@@ -118,16 +131,17 @@ bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
     int32_t best = 1 << 20;
     for (const AntView* hostile : enemies(v)) {
         const auto& e = *hostile;
-        if ((e.type != Type::Combat && e.type != Type::Thief) || !threat_ok(v, e, kSkipHats)) continue;
+        const bool fire_sieger = params.colony_hygiene && e.type == Type::Fire;
+        if ((e.type != Type::Combat && e.type != Type::Thief && !fire_sieger) || !threat_ok(v, e, kSkipHats)) continue;
         const int32_t d = std::min(e.tile.chebyshev_dist(hill.entrance), e.tile.chebyshev_dist(hill.raid));
         if (d > 6) continue;
-        const int32_t cost = 10 * d + e.hp - (e.type == Type::Thief ? 15 : 0);
+        const int32_t cost = 10 * d + e.hp - (fire_sieger ? 25 : e.type == Type::Thief ? 15 : 0);
         if (cost < best) {
             best = cost;
             raider = &e;
         }
     }
-    if (!raider) return false;
+    if (!raider) return ally_cage_rescue(v, out);
     const auto radius = static_cast<int32_t>(params.team_defend_radius);
     std::vector<uint32_t> responders;
     int32_t odds = ally_strength(v, raider->tile, 3) - enemy_strength(v, raider->tile, 3);
@@ -206,7 +220,7 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         if (std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) { return e.id == *it && e.hp; })) it = rushers.erase(it);
         else ++it;
     }
-    if (v.tick() >= params.rush_window_ticks) {
+    if (!params.peel_defense && v.tick() >= params.rush_window_ticks) {
         rush_gaps.clear();
         return;
     }
@@ -225,17 +239,46 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         food = info->anchor;
     }
     const auto radius = static_cast<int32_t>(params.rush_radius);
+    const auto on_food = [&](Tile t) {
+        return std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+            return t.chebyshev_dist(p.anchor) <= 3;
+        });
+    };
+    const bool is_team = v.ally() < sim::MAX_PLAYERS;
+    const int32_t mass_r = is_team ? 7 : 10;
+    const int32_t close_r = is_team ? 5 : 6;
+    std::vector<const AntView*> near_home_foes;
+    std::vector<const AntView*> mass_home_foes;
     for (const AntView* hostile : enemies(v)) {
         const auto& e = *hostile;
-        if (e.type != Type::Combat && e.type != Type::Thief) continue;
-        const int32_t d = std::min(e.tile.chebyshev_dist(home.raid), e.tile.chebyshev_dist(home.entrance));
+        const int32_t d_ent = e.tile.chebyshev_dist(home.entrance);
+        const int32_t d = std::min(e.tile.chebyshev_dist(home.raid), d_ent);
+        if (params.peel_defense && d_ent <= mass_r) {
+            const bool enemy_closer_home = !map.hill(e.team).present ||
+                d_ent <= e.tile.chebyshev_dist(map.hill(e.team).entrance);
+            const bool peaceful_worker = e.type == Type::Worker && (e.holding || (d_ent > close_r && on_food(e.tile)));
+            const bool ally_melee = is_team && e.type == Type::Worker && d_ent > close_r &&
+                ally_strength(v, e.tile, 4) > 0 &&
+                std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+                    return a.tile.chebyshev_dist(e.tile) <= 4;
+                });
+            if (enemy_closer_home && !peaceful_worker && !ally_melee) {
+                mass_home_foes.push_back(hostile);
+                if (d_ent <= close_r) near_home_foes.push_back(hostile);
+            }
+        }
+        // Phase 20 single-ant specialist rusher detection stays within the early 3:00 rush window so normal
+        // mid/late-game skirmishes never lock ColonyGoal::Defend all game; Phase 26 multi-ant / home-invasion
+        // detection below runs all game for all ant types (including Workers).
+        const bool specialist_rusher = v.tick() < params.rush_window_ticks && (e.type == Type::Combat || e.type == Type::Thief);
+        if (!specialist_rusher) continue;
         auto gap = rush_gaps.find(e.id);
         if (gap == rush_gaps.end()) gap = rush_gaps.emplace(e.id, Gap{d, v.tick()}).first;
         const bool closing = d < gap->second.distance;
         if (v.tick() >= gap->second.at + 40) gap->second = Gap{d, v.tick()};
         bool rush = d <= radius && (closing || 2 * d <= radius);
         if (!rush && food.x >= 0 && map.hill(e.team).present &&
-            e.tile.chebyshev_dist(home.entrance) < e.tile.chebyshev_dist(map.hill(e.team).entrance))
+            d_ent < e.tile.chebyshev_dist(map.hill(e.team).entrance))
             rush = line_gap(e.tile, home.entrance, food) <= static_cast<int32_t>(params.rush_line_radius);
         if (!rush) continue;
         if (rushers.insert(e.id).second) {
@@ -244,6 +287,48 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         }
         rush_until = std::max(rush_until, v.tick() + params.defend_ticks);
         defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
+    }
+    if (params.peel_defense) {
+        // Trigger macro rush alarm on >=3 mass invaders within 10 tiles all game long, OR an active home attack
+        // (friendly damaged within 10 tiles by outnumbered/multiple attackers).
+        bool damaged_home = false;
+        for (const auto& [aid, st] : struck) {
+            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
+            if (it == v.mine().end()) continue;
+            const int32_t dv = it->tile.chebyshev_dist(home.entrance);
+            if (dv > (is_team ? 7 : 10)) continue;
+            const bool multi_attack = enemy_strength(v, it->tile, 4) > power(*it);
+            if (!multi_attack && mass_home_foes.size() < 3u) continue;
+            damaged_home = true;
+            if (rushers.insert(st.enemy).second) {
+                ++stats.rushes;
+                next_plan = 0;
+            }
+        }
+        if (mass_home_foes.size() >= 3u) {
+            for (const AntView* e : mass_home_foes) {
+                if (rushers.insert(e->id).second) {
+                    ++stats.rushes;
+                }
+            }
+            rush_until = std::max(rush_until, v.tick() + params.defend_ticks);
+            // Only flip macro ColonyGoal::Defend (pulling midfield Combat Ants home) during the early window or a massive 4+ siege.
+            if (v.tick() < params.rush_window_ticks || mass_home_foes.size() >= 4u) {
+                defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
+                next_plan = 0;
+            }
+        } else if (damaged_home && near_home_foes.size() >= 2u) {
+            for (const AntView* e : near_home_foes) {
+                if (rushers.insert(e->id).second) {
+                    ++stats.rushes;
+                }
+            }
+            rush_until = std::max(rush_until, v.tick() + params.defend_ticks);
+            if (v.tick() < params.rush_window_ticks || near_home_foes.size() >= 3u) {
+                defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
+                next_plan = 0;
+            }
+        }
     }
 }
 

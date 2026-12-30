@@ -476,6 +476,9 @@ bool CommanderBot::State::clear_bridge(const BotView& v, Orders& out) {
 // Offset the entire chain together so each new tile joins its neighbours.
 bool CommanderBot::State::widen(const BotView& v, Orders& out) {
     if (home_span.empty() || wide(v) || v.tick() < next_widen || v.ticks_left() < 1200) return false;
+    if (params.island_survival && std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+            return a.type != Type::Swimmer && a.hp > 0;
+        })) return false;
     if (second_lane.empty()) {
         const auto traffic = std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type != Type::Swimmer && std::any_of(home_span.begin(), home_span.end(),
@@ -516,6 +519,12 @@ bool CommanderBot::State::widen(const BotView& v, Orders& out) {
 }
 
 bool CommanderBot::State::extend_crossing(const BotView& v, Orders& out) {
+    if (params.island_survival && std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+            return a.type != Type::Swimmer && a.hp > 0;
+        })) {
+        relief.span.clear();
+        return false;
+    }
     // The homeward bridge can decay during a long harvest loop. Repair
     // from the hill when a loaded walker has stopped on the far side.
     if (v.tick() > next_repair && v.ticks_left() > 600 && relief.span.empty() && !home_span.empty()) {
@@ -626,6 +635,7 @@ bool CommanderBot::State::reinforce(const BotView& v, Orders& out) {
 }
 
 bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
+    if (params.cage_breach && fire_caged) return false;
     if (minefield) {
         if (!v.fire_walls().empty() && dispatch_task(field_work, v, out)) return true;
         // A lost opening pilot can leave the gate waiting for a local
@@ -659,8 +669,11 @@ bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
         const auto side = v.map()->ant_component(v.seat(), a.tile);
         const bool outer = side >= 0 && side != v.map()->hill_component(v.seat());
         if (crossing.active() && side == v.map()->hill_component(v.seat()) && !islands.token_groups().empty()) continue;
-        if (a.type != v.default_ant_type() || a.holding || ledger.rank(ledger.owner(a.id)) > 1) continue;
-        const auto need = minefield && breach.goal().active() ? breach.goal().need : Type::Bomber;
+        const bool fire_need = params.cage_breach && !v.fire_walls().empty() && fire.x >= 0 &&
+            std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& x) { return x.type == Type::Fire && x.hp > 0; });
+        const bool type_ok = a.type == v.default_ant_type() || (fire_need && a.type != Type::Fire);
+        if (!type_ok || a.holding || ledger.rank(ledger.owner(a.id)) > 1) continue;
+        const auto need = fire_need ? Type::Fire : (minefield && breach.goal().active() ? breach.goal().need : Type::Bomber);
         for (const auto& p : v.powerups()) {
             if (v.map()->ant_component(v.seat(), p.tile) != side) continue;
             const bool useful = p.kind == Type::Fire || p.kind == Type::Swimmer || p.kind == Type::Bomber;

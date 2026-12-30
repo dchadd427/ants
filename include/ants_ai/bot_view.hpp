@@ -77,6 +77,8 @@ struct TeamRow {
     /// The number its score box shows: its score plus its ally's, never below 0. The box of a team that is not in the match or has dropped out is covered and shows nothing
     /// (hud.cpp render_score_team), so the row says 0 for such a team: its score keeps changing in the engine (a raid on its hill) but not on any screen.
     int32_t score{0};
+    /// Phase 26 (#724): the seat's own individual score box (shown alongside the team total in hud_3d_render.cpp), clamped to >= 0 (0 when absent or dropped).
+    int32_t individual_score{0};
     uint8_t ally{sim::ALLIANCE_NONE};    // the team it is allied with, ALLIANCE_NONE when it plays alone
 };
 
@@ -150,6 +152,8 @@ public:
     uint8_t seat() const noexcept { return seat_; }
     /// The number the seat's own score box shows (the team's score plus its ally's, never below 0; 0 when the seat itself has dropped out: its box is covered)
     int32_t score() const noexcept { return score_; }
+    /// The seat's own individual hill score (clamped to >= 0; 0 when absent or dropped).
+    int32_t individual_score() const noexcept { return rows_[seat_].individual_score; }
     uint8_t ally() const noexcept { return ally_; }
     /// The team whose invitation to team up waits for this seat's answer, 255 when none does
     uint8_t invite_from() const noexcept { return invite_from_; }

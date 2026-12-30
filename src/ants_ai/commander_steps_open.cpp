@@ -68,6 +68,7 @@ bool CommanderBot::State::step_loaded_pilot(const BotView& v, Orders& out) {
 // A sealed island owns the rest of the look.
 bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
     if (!sealed) return false;
+    if (params.island_survival && !minefield && step_hatch(v, out)) return true;
     if (island_orders(v, out)) return true;
     const bool recruiting = crossing.active() && !islands.token_groups().empty();
     // Give the expedition first claim on pilots until the initial
@@ -78,7 +79,15 @@ bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
     return true;
 }
 
-bool CommanderBot::State::step_deposit(const BotView& v, Orders& out) { return deposit(v, out); }
+bool CommanderBot::State::step_deposit(const BotView& v, Orders& out) {
+    if (params.cage_breach && fire_caged) {
+        const bool any_bankable = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return (a.holding || a.carried_points) && (a.type == Type::Fire || can_reach_home(v, a));
+        });
+        if (!any_bankable) return false;
+    }
+    return deposit(v, out);
+}
 bool CommanderBot::State::step_island_orders(const BotView& v, Orders& out) { return island_orders(v, out); }
 
 bool CommanderBot::State::step_long_haul(const BotView& v, Orders& out) {
@@ -121,12 +130,19 @@ bool CommanderBot::State::step_specialists(const BotView& v, Orders& out) {
 }
 
 // Phase 22: a 2v2 colony hatches its fourth Worker like StandardBot (team_hatch_cap).
+// Phase 26: strategic replacement hatching down to 2400 ticks left, fire-cage bank denial, and ISLANDS hatching.
 bool CommanderBot::State::step_hatch(const BotView& v, Orders& out) {
-    const size_t hatch_cap = v.ally() < sim::MAX_PLAYERS ? params.team_hatch_cap : 3u;
-    if (v.mine().size() < hatch_cap && v.eggs() && !v.hatching() && v.score() >= 200 && hatch_pays(hatch_case(v, *v.map(), v.seat()))) {
+    const bool ok = (params.colony_hygiene || params.island_survival || params.cage_breach)
+        ? strategic_hatch(v)
+        : (v.mine().size() < (v.ally() < sim::MAX_PLAYERS ? params.team_hatch_cap : 3u) &&
+           v.eggs() && !v.hatching() && v.score() >= 200 && hatch_pays(hatch_case(v, *v.map(), v.seat())));
+    if (ok) {
         Orders hatch;
         hatch.hatch();
-        if (issue(v, out, hatch.intents().front())) return true;
+        if (issue(v, out, hatch.intents().front())) {
+            if (connected) ++stats.island_hatches;
+            return true;
+        }
     }
     return false;
 }
