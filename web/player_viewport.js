@@ -377,11 +377,15 @@ window.addEventListener('load', function () { relayout(true); });
 // Fullscreen: native Fullscreen API on #game-stage; iOS-only pseudo-fullscreen fallback
 function updateFullscreenButton() {
     var btn = document.getElementById('fullscreen-btn');
-    if (!btn) return;
-    var on = isFullscreen();
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.title = on ? 'Exit Fullscreen' : 'Enter Fullscreen';
+    if (btn) {
+        var on = isFullscreen();
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.title = on ? 'Exit Fullscreen' : 'Enter Fullscreen';
+    }
+    if (typeof window !== 'undefined' && typeof window.antsSyncMobileChatUi === 'function') {
+        window.antsSyncMobileChatUi();
+    }
 }
 
 function setPageFullscreen(on) {
@@ -1127,10 +1131,31 @@ var antsGameTouches = function () { return 0; };
     var input = document.getElementById('chat-keys');
     if (!input || !canvas || !boxElement) return;
     var MAX = 100, TAP_MS = 400, TAP_SLOP = 10, POLL_MS = 400, NONE = -2, CHAT = -1;
-    var start = null, poll = null, composing = false;
+    var start = null, poll = null, composing = false, sending = false, touchInBox = false;
     function ask(what) { try { return Module._ants_chat_probe ? Module._ants_chat_probe(what) : -1; } catch (err) { return -1; } }
     function tell(what, value) { try { return Module._ants_chat_do ? Module._ants_chat_do(what, value || 0) : -1; } catch (err) { return -1; } }
     function takesText() { return isReadyToPlay && ask(0) === 1; }
+    function canOpenChat() {
+        if (!isReadyToPlay) return false;
+        var can = ask(6);
+        return can >= 0 ? can === 1 : ask(0) === 1;
+    }
+    function virtualPadActive() {
+        return typeof window !== 'undefined' && !!(window.antsVirtualPad && typeof window.antsVirtualPad.get === 'function' && window.antsVirtualPad.get());
+    }
+    function setPadChatOpen(on) {
+        if (typeof window !== 'undefined' && window.antsVirtualPad && typeof window.antsVirtualPad.setChatOpen === 'function') {
+            window.antsVirtualPad.setChatOpen(on);
+        } else {
+            var vp = document.getElementById('virtual-pad');
+            if (vp && typeof vp.setAttribute === 'function') vp.setAttribute('data-chat', on ? 'on' : 'off');
+        }
+    }
+    function syncUi() {
+        if (typeof window !== 'undefined' && typeof window.antsSyncMobileChatUi === 'function') {
+            window.antsSyncMobileChatUi();
+        }
+    }
     function printable(text) { return String(text).replace(/[^\x20-\x7e]/g, '').slice(0, MAX); }
     function gameLine() {
         var n = ask(5), text = '';
@@ -1164,8 +1189,16 @@ var antsGameTouches = function () { return 0; };
         input.enterKeyHint = 'send';
         input.value = gameLine();
         place();
+        setPadChatOpen(true);
         try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
         if (poll === null) poll = setInterval(watch, POLL_MS);
+        syncUi();
+    }
+    function openMobileChat() {
+        if (!canOpenChat()) return false;
+        if (!takesText() && tell(4) !== 1 && !takesText()) return false;
+        open();
+        return true;
     }
     function close() {
         if (poll !== null) { clearInterval(poll); poll = null; }
@@ -1175,7 +1208,10 @@ var antsGameTouches = function () { return 0; };
     function afterBlur() {
         if (poll !== null) { clearInterval(poll); poll = null; }
         input.value = '';
+        if (!sending && !touchInBox && isReadyToPlay && ask(0) === 1) tell(5);
+        setPadChatOpen(false);
         if (typeof focusGame === 'function') focusGame();
+        syncUi();
     }
     function watch() {
         if (!isOpen()) { afterBlur(); return; }
@@ -1183,7 +1219,19 @@ var antsGameTouches = function () { return 0; };
         var line = gameLine();
         if (line !== input.value && !composing) input.value = line;
     }
-    function send() { mirror(printable(input.value)); tell(3); input.value = ''; close(); }
+    function send() {
+        sending = true;
+        mirror(printable(input.value));
+        tell(3);
+        input.value = '';
+        close();
+        sending = false;
+    }
+    if (typeof window !== 'undefined') window.antsOpenMobileChat = openMobileChat;
+    var topChatBtn = document.getElementById('btnMobileChat');
+    if (topChatBtn && typeof topChatBtn.addEventListener === 'function') {
+        topChatBtn.addEventListener('click', function () { openMobileChat(); });
+    }
     input.addEventListener('input', function (e) {
         if (e && e.inputType === 'insertLineBreak') return;
         var text = printable(input.value);
@@ -1211,19 +1259,73 @@ var antsGameTouches = function () { return 0; };
     input.addEventListener('blur', afterBlur);
     canvas.addEventListener('touchstart', function (e) {
         var list = e.touches || [], t = e.changedTouches && e.changedTouches[0];
-        if (isOpen() && t && boxAt(t.clientX, t.clientY) === NONE) close();
+        touchInBox = !!(t && boxAt(t.clientX, t.clientY) !== NONE);
+        if (isOpen() && t && !touchInBox) close();
         start = list.length === 1 && t ? { id: t.identifier, x: t.clientX, y: t.clientY, time: e.timeStamp } : null;
     }, { passive: true });
     canvas.addEventListener('touchend', function (e) {
         var t = e.changedTouches && e.changedTouches[0], tap = start;
         start = null;
+        touchInBox = false;
         if (!tap || !t || t.identifier !== tap.id || (e.touches && e.touches.length > 0)) return;
         if (e.timeStamp - tap.time > TAP_MS || Math.abs(t.clientX - tap.x) > TAP_SLOP || Math.abs(t.clientY - tap.y) > TAP_SLOP) return;
-        if (takesText() && boxAt(tap.x, tap.y) !== NONE) open();
+        if (!virtualPadActive() && (takesText() || canOpenChat()) && boxAt(tap.x, tap.y) !== NONE) {
+            if (!takesText() && tell(4) !== 1 && !takesText()) return;
+            open();
+        }
     }, { passive: true });
-    canvas.addEventListener('touchcancel', function () { start = null; }, { passive: true });
+    canvas.addEventListener('touchcancel', function () { start = null; touchInBox = false; }, { passive: true });
 })();
 // ANTS_CHAT_END
+
+// Mobile 1-tap Chat button visibility + C++ touch/virtual-gamepad HUD sync (Issue #775)
+var antsSyncMobileChatUi = (function () {
+    var topChatBtn = document.getElementById('btnMobileChat');
+    var lastTouchUi = null, lastPadOn = null;
+    function isTouchDevice() {
+        return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+    }
+    function canOpenMobileChat() {
+        if (ANTS_REPLAY_MODE || !isReadyToPlay || isOverlayModalOpen()) return false;
+        try {
+            if (typeof Module !== 'undefined' && typeof Module._ants_chat_probe === 'function') {
+                return Module._ants_chat_probe(6) === 1;
+            }
+        } catch (err) {}
+        return false;
+    }
+    function sync() {
+        var touchOn = isTouchDevice();
+        var padOn = !!(window.antsVirtualPad && typeof window.antsVirtualPad.get === 'function' && window.antsVirtualPad.get());
+        if (isReadyToPlay && (touchOn !== lastTouchUi || padOn !== lastPadOn)) {
+            try {
+                if (typeof Module !== 'undefined' && typeof Module._ants_set_touch_ui === 'function') {
+                    Module._ants_set_touch_ui(touchOn ? 1 : 0, padOn ? 1 : 0);
+                    lastTouchUi = touchOn;
+                    lastPadOn = padOn;
+                }
+            } catch (err) {}
+        }
+        var chatEligible = canOpenMobileChat();
+        var fs = isFullscreen();
+        if (topChatBtn) {
+            topChatBtn.hidden = !((touchOn || padOn) && chatEligible);
+        }
+        if (window.antsVirtualPad && typeof window.antsVirtualPad.setChatVisible === 'function') {
+            window.antsVirtualPad.setChatVisible(padOn && fs && chatEligible);
+        }
+    }
+    if (typeof window !== 'undefined') {
+        window.antsSyncMobileChatUi = sync;
+        ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'resize', 'orientationchange'].forEach(function (ev) {
+            window.addEventListener(ev, sync);
+        });
+        document.addEventListener('fullscreenchange', sync);
+        document.addEventListener('webkitfullscreenchange', sync);
+        setInterval(sync, 250);
+    }
+    return sync;
+})();
 
 // Countdown Fullscreen, HUD Fullscreen, and Touch Hotkey Rail
 if (window.AntsCountdown) {

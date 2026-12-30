@@ -1174,8 +1174,8 @@ void Hud3D::render(IRenderer& renderer,
                 }
             }
             if (fade_chat) renderer.set_alpha_scale(hud_alpha);
-        } else {
-            draw_chat_chip(renderer, layout_.chat_chip, params.chat_writable, chip_hovered_);
+        } else if (!virtual_pad_) {
+            draw_chat_chip(renderer, layout_.chat_chip, params.chat_writable && !touch_ui_, chip_hovered_);
         }
     }
 

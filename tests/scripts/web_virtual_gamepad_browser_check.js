@@ -46,7 +46,7 @@ async function check(page) {
     }
     for (const [width, height] of [[390, 844], [844, 390], [320, 480], [568, 320], [768, 1024]]) {
         await page.setViewportSize({ width, height });
-        const points = await page.locator('.virtual-pad button').evaluateAll(buttons => buttons.map(b => {
+        const points = await page.locator('.virtual-pad button:not([hidden])').evaluateAll(buttons => buttons.map(b => {
             const r = b.getBoundingClientRect();
             const x = r.x + r.width / 2, y = r.y + r.height / 2;
             return { x, y, label: b.textContent || b.getAttribute('aria-label'), ok: document.elementFromPoint(x, y) === b };

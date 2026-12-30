@@ -668,6 +668,94 @@ int main(int argc, char* argv[]) {
         g_fake_clock_ms = 1000u;
     } TEST_END();
 
+    // 5a. Mobile 1-tap chat: touch_ui drops "[Enter]" on corner chip; virtual_pad hides chip + hit-test + shielding (Issue #775)
+    TEST_CASE("3D HUD touch_ui drops [Enter] on chat chip and virtual_pad hides bottom-left chip under thumbstick") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 55u);
+        for (int t = 0; t < 5; ++t) sim.tick();
+        const auto& world = sim.get_world_state();
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_sim_query(&sim);
+
+        for (const auto& a : world.ants) {
+            if (a.player_id == 0) { hud.select_ant(a.id); break; }
+        }
+
+        // Advance past auto-hide delay so corner chat chip is active
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        g_fake_clock_ms = 9650u;
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_TRUE(hud.hud_3d().chat_chip_visible());
+        ASSERT_EQ(hud.hud_3d().layout().chat_chip.w, 82);
+        ASSERT_TRUE(rec.has_text("Chat [Enter]"));
+
+        // Touch UI (without virtual pad): compact "Chat" chip with NO "[Enter]" text
+        hud.set_touch_ui(true, false);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        const LayoutRect touch_chip = hud.hud_3d().layout().chat_chip;
+        ASSERT_EQ(touch_chip.w, 48);
+        ASSERT_TRUE(hud.hud_3d().chat_chip_visible());
+        ASSERT_TRUE(rec.has_text("Chat") && !rec.has_text("Chat [Enter]"));
+        ASSERT_EQ(hud.hud_3d().chat_interactive_rect(), touch_chip);
+
+        const int32_t chip_x = touch_chip.x + touch_chip.w / 2;
+        const int32_t chip_y = touch_chip.y + touch_chip.h / 2;
+        ASSERT_FALSE(hud.over_map(chip_x, chip_y));
+
+        // Virtual Gamepad ON: bottom-left chip is completely hidden, non-interactive, and does NOT shield battlefield
+        hud.set_touch_ui(true, true);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_FALSE(hud.hud_3d().chat_chip_visible());
+        ASSERT_FALSE(rec.has_text("Chat") || rec.has_text("Chat [Enter]"));
+        ASSERT_EQ(hud.hud_3d().chat_interactive_rect().w, 0);
+        ASSERT_EQ(hud.hud_3d().chat_interactive_rect().h, 0);
+        ASSERT_FALSE(hud.hud_3d().shields_point(chip_x, chip_y));
+        ASSERT_TRUE(hud.over_map(chip_x, chip_y));
+        click_at(hud, chip_x, chip_y, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+
+        // Programmatic 1-tap open still displays full 3D chat input bar while Virtual Gamepad is active
+        hud.open_chat_input_now(false);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(rec.has_text("All"));
+        ASSERT_EQ(hud.hud_3d().chat_interactive_rect(), hud.hud_3d().layout().chat_panel);
+
+        // Programmatic close returns cleanly with corner chip still hidden under Virtual Gamepad
+        hud.close_chat_input_now();
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_FALSE(hud.hud_3d().chat_chip_visible());
+        ASSERT_FALSE(rec.has_text("Chat") || rec.has_text("Chat [Enter]"));
+
+        // Turning Virtual Gamepad off restores compact touch "Chat" chip immediately
+        hud.set_touch_ui(true, false);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_chip_visible());
+        ASSERT_TRUE(rec.has_text("Chat") && !rec.has_text("Chat [Enter]"));
+        g_fake_clock_ms = 1000u;
+    } TEST_END();
+
     // 5b. Grouped Dual-Color Allied Team Score Pills (4p FFA, 2v2, 2v1v1, alliance break, dropped teammate, custom HSV)
     TEST_CASE("Top-bar score pills group mutually allied teams into dual-color combined pills across FFA/2v2/2v1v1/drop/break/custom") {
         using namespace ants::app;

@@ -104,3 +104,69 @@ test('independent sticks, held triggers, cancellation and menu isolation', () =>
     p.pad.set(true);
     assert.equal(p.sample(), 0);
 });
+
+test('fullscreen center Chat pill placement, 1-tap trigger, touchstart pass-through, and keyboard-open hide', () => {
+    let openCalls = 0;
+    let syncCalls = 0;
+    const p = page();
+    p.win.antsOpenMobileChat = () => { openCalls++; return true; };
+    p.win.antsSyncMobileChatUi = () => { syncCalls++; };
+
+    const center = p.overlay.children.find(el => el.className === 'pad-center');
+    assert.ok(center, 'pad-center exists');
+    assert.deepEqual(center.children.map(el => el.textContent), ['Select', 'Chat', 'Start']);
+    assert.deepEqual(center.children.map(el => el.className), ['pad-select', 'pad-chat', 'pad-start']);
+
+    const chatBtn = center.children[1];
+    assert.equal(chatBtn.hidden, true);
+    assert.equal(p.overlay['data-chat'], 'off');
+
+    p.pad.set(true);
+    assert.equal(syncCalls, 1);
+    assert.equal(chatBtn.hidden, true);
+
+    p.pad.setChatVisible(true);
+    assert.equal(chatBtn.hidden, false);
+
+    // Touchstart on .pad-chat does NOT call preventDefault (required for iOS/Android 1-tap focus),
+    // while touchstart on regular pad buttons DOES call preventDefault.
+    const chatTouch = new Event('touchstart', { cancelable: true });
+    Object.defineProperty(chatTouch, 'target', { value: chatBtn });
+    p.overlay.dispatchEvent(chatTouch);
+    assert.equal(chatTouch.defaultPrevented, false);
+
+    const selectTouch = new Event('touchstart', { cancelable: true });
+    Object.defineProperty(selectTouch, 'target', { value: center.children[0] });
+    p.overlay.dispatchEvent(selectTouch);
+    assert.equal(selectTouch.defaultPrevented, true);
+
+    // Clicking .pad-chat clears active holds and invokes antsOpenMobileChat()
+    const lt = p.buttons.find(el => el.textContent === 'LT');
+    lt.pointer('pointerdown', 9);
+    chatBtn.dispatchEvent(new Event('click'));
+    assert.equal(openCalls, 1);
+    assert.equal(p.sample(), 0);
+
+    // While keyboard/chat is open, virtual pad sets data-chat="on", hides .pad-chat, and blocks sample()
+    p.pad.setChatOpen(true);
+    assert.equal(p.overlay['data-chat'], 'on');
+    assert.equal(chatBtn.hidden, true);
+    assert.equal(p.sample(), -1);
+    p.pad.setChatOpen(false);
+    assert.equal(p.overlay['data-chat'], 'off');
+    assert.equal(chatBtn.hidden, false);
+    assert.equal(p.sample(), 0);
+
+    // Menu mode hides .pad-chat and restores it when menu closes
+    p.doc.menu = {};
+    assert.equal(p.sample(), -1);
+    assert.equal(chatBtn.hidden, true);
+    p.doc.menu = null;
+    assert.equal(p.sample(), 0);
+    assert.equal(chatBtn.hidden, false);
+
+    p.pad.setChatVisible(false);
+    assert.equal(chatBtn.hidden, true);
+    p.pad.set(false);
+    assert.equal(syncCalls, 2);
+});

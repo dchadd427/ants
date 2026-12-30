@@ -1453,7 +1453,9 @@ body.embed { padding: 0; }
   z-index: 1201;
   pointer-events: none;
 }
-.virtual-pad[hidden] { display: none; }
+.virtual-pad[hidden],
+.virtual-pad[data-chat="on"],
+.virtual-pad button[hidden] { display: none; }
 .virtual-pad > * {
   --unit: min(46px, 10cqw, 14cqh);
   position: absolute;
@@ -1480,8 +1482,40 @@ body.embed { padding: 0; }
   box-shadow: inset 0 2px 4px #fff8, 0 2px 6px #0009;
   transform: translate(var(--x, 0px), var(--y, 0px));
 }
-.pad-center { left: 50%; transform: translateX(-50%); }
-.pad-center button { width: min(16cqw, 68px); border-radius: 24px; }
+/* Reserve a stick and 4px on each side. Equal flex items keep Chat centered
+   even when the safe-area insets leave less room than the preferred widths. */
+.pad-center {
+  --side-space: calc(2.55 * var(--unit) + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--side-space));
+}
+.pad-center button { width: min(16cqw, 68px); min-width: 0; border-radius: 24px; }
+.pad-center:has(.pad-chat:not([hidden])) button {
+  width: clamp(44px, 13cqw, 64px);
+  min-height: 44px;
+  font-size: min(13px, 4cqw);
+}
+.virtual-pad .pad-chat {
+  touch-action: manipulation;
+  border-color: #f0bc56;
+  background: linear-gradient(rgba(240, 188, 86, 0.24), rgba(240, 188, 86, 0.24)),
+              rgba(23, 16, 12, 0.92);
+  color: #fde6a8;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25),
+              0 0 0 1.5px rgba(240, 188, 86, 0.28), 0 2px 8px rgba(0, 0, 0, 0.48);
+}
+.virtual-pad .pad-chat:focus-visible {
+  outline: 2px solid #fff5db;
+  outline-offset: 1px;
+}
+.virtual-pad .pad-chat:active {
+  border-color: #fff5db;
+  background: #f0bc56;
+  color: #24160e;
+  box-shadow: inset 0 2px 4px rgba(23, 16, 12, 0.36);
+}
 .pad-shoulders { bottom: calc(5.85 * var(--unit)); }
 .pad-shoulders button { border-radius: 12px; }
 .pad-diamond {
@@ -1506,11 +1540,22 @@ body.embed { padding: 0; }
   .pad-diamond.pad-left { left: calc(2.75 * var(--unit)); }
   .pad-diamond.pad-right { right: calc(2.75 * var(--unit)); }
   .pad-shoulders { bottom: calc(3.15 * var(--unit)); }
+  /* The diamond starts at 2.75 units and spans three more. */
+  .pad-center { --side-space: calc(5.75 * var(--unit) + 6px); }
+}
+/* Below 552px the diamonds leave less than 140px plus the two 6px margins.
+   Align the pills with the shoulders instead of squeezing the tap targets. */
+@container (aspect-ratio > 6/5) and (width < 552px) {
+  .pad-center {
+    bottom: calc(3.15 * var(--unit));
+    --side-space: calc(3 * var(--unit) + 8px + 4px);
+  }
 }
 
 /* Keep menu navigation in one row so the panel remains touchable. */
 .virtual-pad[data-menu="on"] .pad-stick,
-.virtual-pad[data-menu="on"] .pad-center button:first-child,
+.virtual-pad[data-menu="on"] .pad-center .pad-select,
+.virtual-pad[data-menu="on"] .pad-center .pad-chat,
 .virtual-pad[data-menu="on"] .pad-shoulders button:not(:nth-child(2)),
 .virtual-pad[data-menu="on"] .pad-right.pad-diamond button:nth-child(-n+2) { display: none; }
 .virtual-pad[data-menu="on"] > div {
@@ -1524,4 +1569,4 @@ body.embed { padding: 0; }
 .virtual-pad[data-menu="on"] .pad-left.pad-shoulders { left: calc(4 * var(--unit) + 4cqw); }
 .virtual-pad[data-menu="on"] .pad-right.pad-shoulders { right: calc(2 * var(--unit) + 2cqw); }
 
-.virtual-pad[data-menu="on"] .pad-center { top: 0; bottom: auto; }
+.virtual-pad[data-menu="on"] .pad-center { top: 0; bottom: auto; max-width: none; }

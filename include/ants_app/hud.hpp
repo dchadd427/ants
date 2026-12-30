@@ -295,6 +295,32 @@ public:
     bool chat_takes_text() const noexcept {
         return chat_writable() && (!is_modal_open() || countdown_takes_chat()) && (!modern_3d_hud_ || hud_3d_.chat_input_open());
     }
+    /// True when the player can open or type into chat right now (in 3D mode, true even while collapsed to the corner chip).
+    bool chat_can_open() const noexcept {
+        return chat_writable() && (!is_modal_open() || countdown_takes_chat());
+    }
+    /// Programmatically opens the 3D chat input bar immediately (used by 1-tap mobile chat triggers).
+    void open_chat_input_now(bool force_all = false) noexcept {
+        if (!chat_can_open()) return;
+        if (modern_3d_hud_) {
+            hud_3d_.open_chat_input(clock_ms(), force_all, is_on_team_);
+            chat_focus_ms_ = clock_ms();
+            sync_hud_3d_layout();
+        }
+    }
+    /// Programmatically closes the 3D chat input bar (used when a mobile keyboard dismisses without sending).
+    void close_chat_input_now() noexcept {
+        if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
+            hud_3d_.close_chat_input(clock_ms());
+            sync_hud_3d_layout();
+        }
+    }
+    /// Updates touch / virtual-gamepad HUD hints (drops "[Enter]" on touch; hides corner chat chip under virtual pad).
+    void set_touch_ui(bool touch_on, bool vpad_on) noexcept {
+        const bool changed = (hud_3d_.touch_ui() != touch_on) || (hud_3d_.virtual_pad() != vpad_on);
+        hud_3d_.set_touch_ui(touch_on, vpad_on);
+        if (changed && modern_3d_hud_) sync_hud_3d_layout();
+    }
     /// Enter (FUN_010103eb with hasAlly): in 2D Classic sends the text to the team when allied else all;
     /// in 3D Modern HUD toggles chat input open/closed (Shift+Enter forces All channel; Enter on empty closes).
     void send_chat_message(bool shift = false) {
