@@ -633,6 +633,7 @@
     splashDone: false,
     initialAuthResolved: false,
     initialAuthSignedIn: false,
+    initialAuthProbePromise: null,
     hubLoginDisabled: false,
     welcomeFallbackTimer: null,
     wsController: null,
@@ -1054,7 +1055,7 @@
 
   async function refreshPlayIdentity(opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
-    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const signedIn = isKnownSignedIn();
     if (!signedIn && !options.allowGuest) {
       state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
       if (options.renameLobby && state.lobbyClient && state.lobbyClient.canAct()) {
@@ -1650,15 +1651,13 @@
   }
 
   async function probeInitialHubAuth() {
-    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
-      markInitialAuthResolved(true);
-      return;
-    }
-    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
-      markInitialAuthResolved(true);
-      return;
-    }
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) { markInitialAuthResolved(true); return; }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) { markInitialAuthResolved(true); return; }
+    if (state.initialAuthProbePromise) return state.initialAuthProbePromise;
     if (typeof platform.fetchHubPlayIdentity !== 'function') return;
+    let resolveProbe;
+    const probePromise = new Promise((r) => { resolveProbe = r; });
+    state.initialAuthProbePromise = probePromise;
     try {
       const res = await platform.fetchHubPlayIdentity();
       // A late HTTP response must not override welcome.
@@ -1675,12 +1674,29 @@
         }
         markInitialAuthResolved(true);
         updateProfileHeader();
+        if (state.lobbyClient) {
+          const prevClientPass = typeof state.lobbyClient.pass === 'string' ? state.lobbyClient.pass : '';
+          if (typeof state.lobbyClient.setPass === 'function') {
+            state.lobbyClient.setPass(state.playIdentity.pass);
+          }
+          if (state.lobbyClient.canAct() && typeof state.lobbyClient.rename === 'function') {
+            const targetName = state.playIdentity.name || getActivePlayDisplayName();
+            if (targetName && (state.lobbyClient.name !== targetName || (!prevClientPass && state.playIdentity.pass))) {
+              state.lobbyClient.rename(targetName, state.playIdentity.pass);
+            }
+          }
+        }
         if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
         refreshRejoinMatchOffer(true);
       } else if (!state.wsAuthenticated) {
         markInitialAuthResolved(false);
       }
-    } catch (_err) {}
+    } catch (_err) {} finally {
+      if (state.initialAuthProbePromise === probePromise) {
+        state.initialAuthProbePromise = null;
+      }
+      resolveProbe();
+    }
   }
 
   // ==================== STARTUP SPLASH (~1s) ====================
@@ -4293,19 +4309,30 @@
       state.lobby.connecting = false;
       return;
     }
-    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+    if (!state.initialAuthResolved && state.initialAuthProbePromise) {
+      let authWaitTimer = null;
+      await Promise.race([
+        state.initialAuthProbePromise,
+        new Promise((resolve) => { authWaitTimer = setTimeout(resolve, 1500); }),
+      ]);
+      if (authWaitTimer) clearTimeout(authWaitTimer);
+      if (connectSeq !== state.lobbyConnectSeq) return;
+    }
+    if (isKnownSignedIn()) {
       const stale = !state.playIdentity || !state.playIdentity.pass || Date.now() - state.playIdentity.fetchedAt > 45000;
       if (stale) {
+        let passWaitTimer = null;
         await Promise.race([
           refreshPlayIdentity({ renameLobby: false }),
-          new Promise((resolve) => setTimeout(resolve, 1500)),
+          new Promise((resolve) => { passWaitTimer = setTimeout(resolve, 1500); }),
         ]);
+        if (passWaitTimer) clearTimeout(passWaitTimer);
       }
       if (connectSeq !== state.lobbyConnectSeq) return;
     }
 
     const playName = getActivePlayDisplayName();
-    const playPass = state.wsAuthenticated && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
+    const playPass = isKnownSignedIn() && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
     const keyHex = typeof effectiveSeatKey === 'string' ? effectiveSeatKey.trim().toLowerCase() : '';
     const keyBytes =
       /^[0-9a-f]{32}$/.test(keyHex) && !/^0{32}$/.test(keyHex) && typeof NET.bytesOfHex === 'function'

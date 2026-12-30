@@ -460,7 +460,8 @@ test('Issue #233: renderer hydrates signed-in user from /hub/me before WS welcom
   // 1. probeInitialHubAuth hydrates state.discordUser from res.you and updates profile/chat lock immediately
   const probeIdx = appSrc.indexOf('async function probeInitialHubAuth()');
   assert.ok(probeIdx !== -1);
-  const probeBody = appSrc.slice(probeIdx, probeIdx + 1200);
+  const probeEnd = appSrc.indexOf('// ==================== STARTUP SPLASH', probeIdx);
+  const probeBody = appSrc.slice(probeIdx, probeEnd !== -1 ? probeEnd : probeIdx + 2500);
   assert.match(probeBody, /parseHubYouPayload\(res\.you,\s*state\.discordUser\)/);
   assert.match(probeBody, /updateProfileHeader\(\)/);
 
