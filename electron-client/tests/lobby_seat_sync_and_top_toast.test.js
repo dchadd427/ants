@@ -415,6 +415,7 @@ function makeLobbyHarness(opts = {}) {
   vm.runInNewContext(
     [
       extractFunctionSource(APP_SRC, 'buildPlanKindsFromSeats'),
+      extractFunctionSource(APP_SRC, 'isKnownSignedIn'),
       extractFunctionSource(APP_SRC, 'getTeamsApi'),
       extractFunctionSource(APP_SRC, 'getActiveSeatIndices'),
       extractFunctionSource(APP_SRC, 'sanitizeRoomTitleSafe'),

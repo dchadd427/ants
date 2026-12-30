@@ -361,6 +361,7 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   vm.runInNewContext(
     [
       extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'isKnownSignedIn'),
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       'this.out = { validHubMapFile, sendCustomPresence, sendHubPresence };',
@@ -655,6 +656,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   vm.runInNewContext(
     [
       extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'isKnownSignedIn'),
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractFunctionSource(APP_SRC, 'disconnectLobbyClient'),
@@ -862,6 +864,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   vm.runInNewContext(
     [
       extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'isKnownSignedIn'),
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
@@ -944,6 +947,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   vm.runInNewContext(
     [
       extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'isKnownSignedIn'),
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
