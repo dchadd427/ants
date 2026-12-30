@@ -114,6 +114,10 @@ void Application::render_frame() {
         }
     } else if (catch_up_screen_active()) {
         render_catch_up_screen();
+    } else if (potg_loading_active()) {
+        // Mask the pre-clip turn-0 seek behind an opaque obsidian-and-gold loading veil
+        // (zero world rendering while seeking; works identically on Desktop 3D and WebGL).
+        render_potg_overlay();
     } else {
         sim::SimulationEngine& view = view_sim();            // (the engine that is shown: the predicted one in a match that predicts the player's own orders)
         const auto& world = shown_world();                   // (the shown engine's world; with the prediction on the other players' ants are the confirmed engine's: others_view.hpp)
@@ -144,8 +148,11 @@ void Application::render_frame() {
         const auto saved_camera = renderer_->camera();
         if (potg_active_ && !replay_jumping_) {
             const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-            const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h).banner;
-            renderer_->camera() = potg_camera(saved_camera, potg_focus(watched_report_.play, turn), banner.bottom(),
+            const AutoCamera::Point focus = potg_cam_focus_valid_
+                ? potg_cam_focus_
+                : potg_live_focus(watched_report_.play, world, turn);
+            const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h, false).banner;
+            renderer_->camera() = potg_camera(saved_camera, focus, banner.bottom(),
                                               current_level_.width(), current_level_.height(), !renderer_->world_target_failed());
         }
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),

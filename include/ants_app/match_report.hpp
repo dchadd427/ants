@@ -49,10 +49,10 @@ struct MatchReport {
     Honor top_thief;                                                       // the seat with the most raids whose loot got home (none when no raid did, the lower seat wins a tie); `value` those raids, their points are loot_home[seat]. Never in 187
     Honor last_stand;                                                      // 187 only: the seat that was out of ants last of those that did not win; `turn` when it ran out. Never in the original's game
 
-    /// The Play of the game: the best localized, action-dense moment of one seat (within 15 seconds and a 12-tile cluster radius), scoring escalating multi-kills, rapid bursts, special-ant takedowns,
-    /// tactical bonuses, high-value Thief heists brought home, and clutch late-game / lead-swing plays (full definitions in match_report.cpp). `bonuses` is a bit mask of the flags below,
-    /// `knocked_out` is the seat that the first knockout of the moment took out of the match, `loot_stolen` / `raids` record successful home-banked heist loot in the moment, and `(tile_x, tile_y)`
-    /// is the weighted centroid of the densest action sub-cluster for crisp Watch camera framing.
+    /// The Play of the game: the best localized, action-dense moment of one seat (within 30 seconds, linking multi-beat chains within 15-second gaps across a 12-tile step / 24-tile battlefront span),
+    /// scoring escalating multi-kills, rapid bursts, special-ant takedowns, tactical bonuses, high-value Thief heists brought home, and clutch late-game / lead-swing plays (full definitions in match_report.cpp).
+    /// `bonuses` is a bit mask of the flags below, `knocked_out` is the seat that the first knockout of the moment took out of the match, `loot_stolen` / `raids` record successful home-banked heist loot in the moment,
+    /// and `(tile_x, tile_y)` is the weighted centroid of the densest action sub-cluster for crisp Watch camera framing.
     static constexpr uint8_t kKnockedOut  = 1;                             // the kill that took out the last ant of a seat that is out of the match
     static constexpr uint8_t kSavedHill   = 2;                             // a Thief that raided the seat's own hill was killed near it
     static constexpr uint8_t kStoppedLoot = 4;                             // a Thief that carried loot was killed

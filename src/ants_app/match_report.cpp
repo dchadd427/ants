@@ -27,9 +27,10 @@ namespace {
 using replay::MatchStats;
 constexpr size_t kSeats = MatchReport::kSeats;
 
-constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond;
-constexpr uint32_t kLinkTurns = 5 * MatchReport::kTurnsPerSecond;
-constexpr int32_t kClusterRadius = 12;                                               // spatial locality radius (Chebyshev tiles): one cohesive battle/heist area
+constexpr uint32_t kMomentTurns = 30 * MatchReport::kTurnsPerSecond;
+constexpr uint32_t kLinkTurns = 15 * MatchReport::kTurnsPerSecond;
+constexpr int32_t kClusterRadius = 12;                                               // spatial locality step radius (Chebyshev tiles): connects adjacent beats of one push
+constexpr int32_t kMaxChainSpanTiles = 24;                                           // max battlefront spread from opening anchor so rolling pushes stay cohesive without cross-map jumps
 constexpr int32_t kFocusRadius = 6;                                                  // sub-cluster radius for Watch camera action centroid
 constexpr uint32_t kKillPoints = 10;
 constexpr uint32_t kSpecialKillPoints = 3;
@@ -433,13 +434,17 @@ MatchReport::Play make_play(const MatchStats& st, uint8_t winners, const std::ar
             last = std::max(last, first);
             while (last + 1 < events.size() && events[last + 1].turn - events[first].turn < kMomentTurns) ++last;
 
-            // A remote fight cannot bridge a lull or pull the camera off course.
+            // A remote fight cannot bridge a lull or pull the camera off course,
+            // while a rolling push across a battlefront stays connected step-by-step.
             cluster.clear();
             const auto& anchor = events[first];
             for (size_t i = first; i <= last; ++i) {
                 const auto& event = events[i];
                 if (!cluster.empty() && event.turn - cluster.back()->turn > kLinkTurns) break;
-                if (distance(event.tile_x, event.tile_y, anchor.tile_x, anchor.tile_y) <= kClusterRadius) {
+                const bool near_prev = cluster.empty()
+                    ? true
+                    : distance(event.tile_x, event.tile_y, cluster.back()->tile_x, cluster.back()->tile_y) <= kClusterRadius;
+                if (near_prev && distance(event.tile_x, event.tile_y, anchor.tile_x, anchor.tile_y) <= kMaxChainSpanTiles) {
                     cluster.push_back(&event);
                 }
             }

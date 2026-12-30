@@ -2,6 +2,7 @@
 // computer: LocalSink, update_simulation and confirm_quit; a match of the network: the lock-step runner's tap, attach_net). When the match is over the file is made and the desktop game writes it into the
 // `replays` folder beside its settings file. The web page keeps none: the games it plays in rooms are recorded by the game server (docs/REPLAYS.md). Nothing here changes what the engine does.
 
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -692,6 +693,12 @@ void Application::run_replay(float dt) {
             if (!replay_turn(false)) break;
         }
         if (replay_failure_ != ReplayFailure::None) return;
+        if (potg_active_) {
+            potg_overlay_.loading = true;
+            const uint32_t jump_span = replay_jump_target_ > replay_jump_from_ ? (replay_jump_target_ - replay_jump_from_) : 1u;
+            const uint32_t jump_done = turn_of(sim_) > replay_jump_from_ ? (turn_of(sim_) - replay_jump_from_) : 0u;
+            potg_overlay_.load_progress = std::clamp(static_cast<float>(jump_done) / static_cast<float>(jump_span), 0.0f, 1.0f);
+        }
         if (turn_of(sim_) >= replay_jump_target_) {
             replay_jumping_ = false;
             auto_camera_.reset();                                          // (nobody saw the turns of the jump: the camera starts from what the picture shows now)
@@ -699,6 +706,14 @@ void Application::run_replay(float dt) {
             catch_up_backlog_ = true;                                      // (what the turns of the jump made is not told: the sounds are dropped, the news stay in the chat log)
             post_tick();
             tick_accumulator_ = 0.0f;
+            if (potg_active_) {
+                potg_overlay_.loading = false;
+                potg_overlay_.load_progress = 1.0f;
+                potg_overlay_.anim_time_sec = 0.0f;
+                potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(),
+                                                  static_cast<double>(turn_of(sim_)));
+                potg_cam_focus_valid_ = true;
+            }
             if (!replay_live_ && turn_of(sim_) >= file.total_turns) replay_ends();
         }
         sync_replay_dock_hud();
@@ -710,9 +725,12 @@ void Application::run_replay(float dt) {
     }
     float speed = replay_speed_;
     if (potg_active_) {
-        const double turn = turn_of(sim_) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+        const double turn = static_cast<double>(turn_of(sim_)) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
         speed = potg_speed(turn, watched_report_.play);
-        potg_overlay_.slow_motion = speed < 1.0f;
+        potg_overlay_.loading = false;
+        potg_overlay_.playback_speed = speed;
+        potg_overlay_.slow_motion = speed < 0.95f;
+        potg_overlay_.fast_forward = speed >= 1.5f;
     }
     // World rendering and camera tracking share this scaled fraction of a tick.
     tick_accumulator_ += dt * speed;
@@ -724,6 +742,14 @@ void Application::run_replay(float dt) {
     if (replay_failure_ == ReplayFailure::None && !replay_live_ && turn_of(sim_) >= file.total_turns && !replay_cut_ && !sim_.is_match_over()) replay_ends();
     if (potg_active_) {
         const uint32_t cur = turn_of(sim_);
+        const double cur_turn = static_cast<double>(cur) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+        const AutoCamera::Point desired = potg_live_focus(watched_report_.play, sim_.get_world_state(), cur_turn);
+        if (!potg_cam_focus_valid_) {
+            potg_cam_focus_ = desired;
+            potg_cam_focus_valid_ = true;
+        } else {
+            potg_cam_focus_ = potg_smooth_focus(potg_cam_focus_, desired, dt, speed);
+        }
         const uint32_t span = (potg_clip_.end > potg_clip_.start) ? (potg_clip_.end - potg_clip_.start) : 1u;
         const uint32_t done = (cur > potg_clip_.start) ? (cur - potg_clip_.start) : 0u;
         potg_overlay_.progress = std::clamp(static_cast<float>(done) / static_cast<float>(span), 0.0f, 1.0f);
@@ -998,46 +1024,256 @@ bool Application::should_auto_play_potg(const MatchReport& report) const noexcep
 
 Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint32_t total) noexcept {
     constexpr uint32_t second = MatchReport::kTurnsPerSecond;
-    const uint32_t start = std::min(play.watch_turn(), total);
-    // At 20 Hz and 0.35x, nine turns take about 1.3 wall seconds, including
-    // the start of the speed ramp after a chain. Keep every hit after the peak.
-    constexpr uint32_t outro_turns = 9;
-    const uint32_t limit = start + std::min(total - start, 20u * second);
+    // Start 2.5s before the opening beat so brisk pre-roll shows ants approaching/setting up
+    // before easing to 1.0x for the final hits of the first beat.
+    constexpr uint32_t pre_roll_turns = 50u;
+    // Hold 1.2s (24 turns at 1.0x) of natural resolution after the final beat before scorecard.
+    constexpr uint32_t outro_turns = 24u;
+    // Accommodate full 30s multi-beat RTS plays plus pre-roll and outro without premature clipping.
+    constexpr uint32_t max_clip_turns = 35u * second;
+    const uint32_t raw_start = play.turn > pre_roll_turns ? (play.turn - pre_roll_turns) : 0u;
+    const uint32_t start = std::min(raw_start, total);
+    const uint32_t limit = start + std::min(total - start, max_clip_turns);
     const uint32_t last = std::min(limit, std::max({play.turn, play.peak_turn, play.end_turn}));
     return {start, last + std::min(limit - last, outro_turns)};
 }
 
 float Application::potg_speed(double turn, const MatchReport::Play& play) noexcept {
-    // Chronological focus samples let adjacent slow zones merge without speed spikes.
-    const auto& events = play.focus;
-    const auto next = std::lower_bound(events.begin(), events.end(), turn,
-        [](const auto& event, double t) { return event.turn < t; });
-    const double first = events.empty() ? play.peak_turn : events.front().turn;
-    double distance = std::abs(turn - first);
-    if (next != events.begin()) distance = turn - (next - 1)->turn;
-    if (next != events.end()) distance = std::min(distance, next->turn - turn);
+    // Cinema time-remapping (speed-ramping):
+    //   - Fast-forward briskly through pre-roll approach (2.5x) and travel/quiet gaps between beats (2.8x-4.2x)
+    //     so multi-beat RTS plays spanning up to 30s pack into a punchy ~6-10 wall-clock second highlight.
+    //   - Drop smoothly (cubic Hermite ease) to crisp 1.0x normal speed for the final ~2 hits and impact
+    //     around every beat in play.focus ([-20, +6] turns = [-1.0s, +0.3s]), then hold 1.0x through the
+    //     short outro after the final beat.
+    constexpr double kBeatSpeed = 1.0;
+    constexpr double kPreRollSpeed = 2.5;
+    constexpr double kBeatPreTurns = 20.0;
+    constexpr double kBeatPostTurns = 6.0;
+    constexpr double kRampTurns = 8.0;
 
-    // Keep a longer hold for a single impact. Compress quiet gaps and the outro.
-    const double hold = events.size() <= 1 ? 1.0 : 0.35;
-    const double t = std::clamp((distance / MatchReport::kTurnsPerSecond - hold) / 0.5, 0.0, 1.0);
-    return static_cast<float>(0.35 + (turn < first ? 0.65 : 3.15) * t * t * (3.0 - 2.0 * t));
+    const auto& events = play.focus;
+    const double first_beat = events.empty()
+        ? static_cast<double>(play.peak_turn)
+        : static_cast<double>(events.front().turn);
+    const double last_beat = events.empty()
+        ? static_cast<double>(play.peak_turn)
+        : static_cast<double>(events.back().turn);
+
+    if (turn >= last_beat) {
+        return static_cast<float>(kBeatSpeed);
+    }
+
+    double dist = 0.0;
+    if (events.empty()) {
+        dist = std::max(0.0, (first_beat - kBeatPreTurns) - turn);
+    } else {
+        const auto next = std::lower_bound(events.begin(), events.end(), turn,
+            [](const auto& event, double t) { return static_cast<double>(event.turn) < t; });
+        const double pre_d = (next != events.end())
+            ? std::max(0.0, (static_cast<double>(next->turn) - kBeatPreTurns) - turn)
+            : 1.0e9;
+        const double post_d = (next != events.begin())
+            ? std::max(0.0, turn - (static_cast<double>((next - 1)->turn) + kBeatPostTurns))
+            : 1.0e9;
+        dist = std::min(pre_d, post_d);
+    }
+
+    if (dist <= 0.0) {
+        return static_cast<float>(kBeatSpeed);
+    }
+
+    const double recorded_span = play.end_turn > play.turn
+        ? static_cast<double>(play.end_turn - play.turn)
+        : 0.0;
+    const double span_sec = std::max(recorded_span, std::max(0.0, last_beat - first_beat))
+        / static_cast<double>(MatchReport::kTurnsPerSecond);
+    const double fast_speed = std::clamp(2.8 + span_sec * 0.05, 2.8, 4.2);
+    const double cruise_speed = (turn < first_beat - kBeatPreTurns) ? kPreRollSpeed : fast_speed;
+    const double u = std::clamp(dist / kRampTurns, 0.0, 1.0);
+    const double ease = u * u * (3.0 - 2.0 * u);
+    return static_cast<float>(kBeatSpeed + (cruise_speed - kBeatSpeed) * ease);
 }
 
-// Interpolate the winning seat's local action only. Fade events in and out over the maximum
-// link gap, holding the first and last framing through pre-roll and resolution.
+// Interpolate smoothly along the winning seat's chronological local beats across multi-beat RTS chains,
+// holding the first and last beat centroids cleanly through pre-roll and outro.
 AutoCamera::Point Application::potg_focus(const MatchReport::Play& play, double turn) noexcept {
-    turn = std::clamp(turn, static_cast<double>(play.turn), static_cast<double>(std::max(play.turn, play.end_turn)));
-    double x = play.tile_x;
-    double y = play.tile_y;
-    double weight = 1.0;
-    for (const auto& event : play.focus) {
-        const double t = std::max(0.0, 1.0 - std::abs(turn - event.turn) / (5.0 * MatchReport::kTurnsPerSecond));
-        const double w = static_cast<double>(event.weight) * t * t * (3.0 - 2.0 * t);
-        x += event.x * w;
-        y += event.y * w;
-        weight += w;
+    if (play.focus.empty()) {
+        return {32.0 * static_cast<double>(play.tile_x) + 16.0,
+                32.0 * static_cast<double>(play.tile_y) + 16.0};
     }
-    return {32.0 * x / weight + 16.0, 32.0 * y / weight + 16.0};
+
+    const auto& events = play.focus;
+    auto centroid_at = [&](uint32_t key_turn) -> AutoCamera::Point {
+        double sx = 0.0;
+        double sy = 0.0;
+        double sw = 0.0;
+        for (const auto& ev : events) {
+            if (ev.turn != key_turn) continue;
+            const double w = static_cast<double>(std::max<int64_t>(1, ev.weight));
+            sx += (32.0 * static_cast<double>(ev.x) + 16.0) * w;
+            sy += (32.0 * static_cast<double>(ev.y) + 16.0) * w;
+            sw += w;
+        }
+        if (sw <= 0.0) {
+            return {32.0 * static_cast<double>(play.tile_x) + 16.0,
+                    32.0 * static_cast<double>(play.tile_y) + 16.0};
+        }
+        return {sx / sw, sy / sw};
+    };
+
+    if (turn <= static_cast<double>(events.front().turn)) {
+        return centroid_at(events.front().turn);
+    }
+    if (turn >= static_cast<double>(events.back().turn)) {
+        return centroid_at(events.back().turn);
+    }
+
+    const auto next = std::lower_bound(events.begin(), events.end(), turn,
+        [](const auto& event, double t) { return static_cast<double>(event.turn) < t; });
+    if (next == events.begin()) return centroid_at(events.front().turn);
+    if (next == events.end()) return centroid_at(events.back().turn);
+    if (static_cast<double>(next->turn) == turn) return centroid_at(next->turn);
+
+    const uint32_t t0 = (next - 1)->turn;
+    const uint32_t t1 = next->turn;
+    const AutoCamera::Point p0 = centroid_at(t0);
+    if (t1 <= t0) return p0;
+    const AutoCamera::Point p1 = centroid_at(t1);
+    const double u = std::clamp((turn - static_cast<double>(t0)) / static_cast<double>(t1 - t0), 0.0, 1.0);
+    const double ease = u * u * (3.0 - 2.0 * u);
+    return {p0.x + (p1.x - p0.x) * ease, p0.y + (p1.y - p0.y) * ease};
+}
+
+AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
+                                               const sim::WorldState& world,
+                                               double turn) noexcept {
+    const AutoCamera::Point anchor = potg_focus(play, turn);
+    if (world.ants.empty()) return anchor;
+
+    // Near an exact beat impact [-10, +6] turns, keep the beat tile anchored strongly in frame
+    // even if a bomber already walked away or the hero ant traded out.
+    bool in_beat_impact = false;
+    AutoCamera::Point beat_pt = anchor;
+    double best_beat_dist = 1.0e9;
+    for (const auto& ev : play.focus) {
+        const double dt_ev = turn - static_cast<double>(ev.turn);
+        const double abs_dt = std::abs(dt_ev);
+        if (dt_ev >= -10.0 && dt_ev <= 6.0 && abs_dt < best_beat_dist) {
+            best_beat_dist = abs_dt;
+            beat_pt = {32.0 * static_cast<double>(ev.x) + 16.0,
+                       32.0 * static_cast<double>(ev.y) + 16.0};
+            in_beat_impact = true;
+        }
+    }
+
+    constexpr double kTheaterRadiusPx = 14.0 * 32.0;
+    const uint8_t hero_seat = play.seat & 3u;
+
+    double sum_x = 0.0;
+    double sum_y = 0.0;
+    double sum_w = 0.0;
+    double best_hero_w = 0.0;
+    AutoCamera::Point best_hero_pt = anchor;
+
+    for (const sim::AntSnapshot& ant : world.ants) {
+        if (ant.player_id != hero_seat || ant.hp == 0u || ant.state == sim::UnitState::Dead || ant.frozen) {
+            continue;
+        }
+        const double ax = static_cast<double>(ant.px);
+        const double ay = static_cast<double>(ant.py);
+        const double dist = std::hypot(ax - anchor.x, ay - anchor.y);
+        if (dist > kTheaterRadiusPx) continue;
+
+        double activity = 1.0;
+        if (ant.action == sim::AntUnit::kActionAttack || ant.engaged || ant.state == sim::UnitState::Attacking) {
+            activity = 12.0;
+        } else if (ant.action == sim::AntUnit::kActionPlant ||
+                   ant.action == sim::AntUnit::kActionIgnite ||
+                   ant.action == sim::AntUnit::kActionRaid ||
+                   ant.action == sim::AntUnit::kActionDefuse ||
+                   ant.state == sim::UnitState::PlantingBomb ||
+                   ant.state == sim::UnitState::DefusingBomb ||
+                   ant.state == sim::UnitState::PlacingFire ||
+                   ant.state == sim::UnitState::Infiltrating) {
+            activity = 10.0;
+        } else if (ant.type == sim::AntType::Thief && (ant.is_holding || ant.carried_points > 0)) {
+            activity = 9.0;
+        } else if (ant.action == sim::AntUnit::kActionHit ||
+                   ant.action == sim::AntUnit::kActionBlast ||
+                   ant.action == sim::AntUnit::kActionBlown ||
+                   ant.action == sim::AntUnit::kActionStun ||
+                   ant.state == sim::UnitState::Flinch ||
+                   ant.state == sim::UnitState::Knockback ||
+                   ant.state == sim::UnitState::Stunned ||
+                   ant.state == sim::UnitState::Burn) {
+            activity = 7.0;
+        } else if (ant.action == sim::AntUnit::kActionWalk ||
+                   ant.state == sim::UnitState::Walking ||
+                   ant.state == sim::UnitState::Swimming) {
+            activity = 3.5;
+        }
+
+        const double prox = 1.0 / (1.0 + dist / 160.0);
+        const double w = activity * prox;
+        sum_x += ax * w;
+        sum_y += ay * w;
+        sum_w += w;
+        if (w > best_hero_w) {
+            best_hero_w = w;
+            best_hero_pt = {ax, ay};
+        }
+    }
+
+    if (sum_w <= 0.0) return in_beat_impact ? beat_pt : anchor;
+
+    // Frame nearby enemies actively fighting or taking damage within 4 tiles of the hero ant
+    // so both combatants remain centered inside the 2.8x close-up.
+    double combat_x = sum_x;
+    double combat_y = sum_y;
+    double combat_w = sum_w;
+    constexpr double kEngagementRadiusPx = 4.0 * 32.0;
+    for (const sim::AntSnapshot& ant : world.ants) {
+        if (ant.player_id == hero_seat || ant.frozen) continue;
+        const bool in_fight = ant.engaged ||
+            ant.action == sim::AntUnit::kActionAttack ||
+            ant.action == sim::AntUnit::kActionHit ||
+            ant.action == sim::AntUnit::kActionBlast ||
+            ant.action == sim::AntUnit::kActionBlown ||
+            ant.action == sim::AntUnit::kActionDeath;
+        if (!in_fight) continue;
+        const double ex = static_cast<double>(ant.px);
+        const double ey = static_cast<double>(ant.py);
+        const double dist_hero = std::hypot(ex - best_hero_pt.x, ey - best_hero_pt.y);
+        if (dist_hero > kEngagementRadiusPx) continue;
+        const double ew = 0.45 * best_hero_w / (1.0 + dist_hero / 96.0);
+        combat_x += ex * ew;
+        combat_y += ey * ew;
+        combat_w += ew;
+    }
+
+    const AutoCamera::Point live_pt{combat_x / combat_w, combat_y / combat_w};
+    if (in_beat_impact) {
+        return {live_pt.x * 0.60 + beat_pt.x * 0.40, live_pt.y * 0.60 + beat_pt.y * 0.40};
+    }
+    return {live_pt.x * 0.82 + anchor.x * 0.18, live_pt.y * 0.82 + anchor.y * 0.18};
+}
+
+AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, AutoCamera::Point target,
+                                                 float dt, float playback_speed) noexcept {
+    const double dt_s = std::clamp(static_cast<double>(dt), 0.0, 0.1);
+    if (dt_s <= 0.0) return current;
+    const double spd = std::clamp(static_cast<double>(playback_speed), 1.0, 4.5);
+    const double dx = target.x - current.x;
+    const double dy = target.y - current.y;
+    const double dist = std::hypot(dx, dy);
+    if (dist < 1e-4) return target;
+
+    const double stiffness = 6.5 * (0.75 + 0.25 * spd);
+    const double alpha = 1.0 - std::exp(-dt_s * stiffness);
+    const double max_step = (380.0 * (0.60 + 0.40 * spd)) * dt_s;
+    const double step = std::min(dist * alpha, max_step);
+    const double frac = step / dist;
+    return {current.x + dx * frac, current.y + dy * frac};
 }
 
 bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_triggered) {
@@ -1079,6 +1315,8 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     potg_active_ = true;
     potg_auto_triggered_ = auto_triggered;
     potg_clip_ = clip;
+    watched_report_.play = play;
+    potg_cam_focus_valid_ = false;
     potg_overlay_ = ui_3d::PotgOverlayState{};
     potg_overlay_.active = true;
     potg_overlay_.auto_triggered = auto_triggered;
@@ -1087,6 +1325,8 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     potg_overlay_.summary_line = ui_3d::format_potg_summary(play, ko_name);
     potg_overlay_.clock_label = ui_3d::scorecard_format_clock(play.peak_turn);
     potg_overlay_.progress = 0.0f;
+    potg_overlay_.load_progress = 0.0f;
+    potg_overlay_.playback_speed = 1.0f;
     potg_overlay_.anim_time_sec = 0.0f;
 
     watch_focus_ = play.tile_x >= 0 && play.tile_y >= 0;
@@ -1100,9 +1340,17 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     scorecard_.hide();
     update_picture();
     replay_jump_to(clip.start);
-    if (!replay_jumping_) {
+    if (replay_jumping_) {
+        potg_overlay_.loading = true;
+        potg_overlay_.load_progress = 0.0f;
+    } else {
+        potg_overlay_.loading = false;
+        potg_overlay_.load_progress = 1.0f;
         auto_camera_.reset();
         focus_watched_tile();
+        potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(),
+                                          static_cast<double>(turn_of(sim_)));
+        potg_cam_focus_valid_ = true;
     }
     sync_replay_dock_hud();
     return true;
@@ -1115,7 +1363,9 @@ void Application::finish_potg_to_scorecard() {
     }
     potg_active_ = false;
     potg_auto_triggered_ = false;
+    potg_cam_focus_valid_ = false;
     potg_overlay_.active = false;
+    potg_overlay_.loading = false;
     potg_overlay_.skip_hovered = false;
     potg_overlay_.skip_pressed = false;
     replay_paused_ = true;
@@ -1140,6 +1390,8 @@ void Application::reset_potg_and_replay_watch() {
     potg_active_ = false;
     potg_auto_triggered_ = false;
     potg_clip_ = {};
+    potg_cam_focus_ = {};
+    potg_cam_focus_valid_ = false;
     potg_overlay_ = ui_3d::PotgOverlayState{};
     if (watching_own_match_) {
         watching_own_match_ = false;
@@ -1158,54 +1410,59 @@ void Application::reset_potg_and_replay_watch() {
 
 void Application::render_potg_overlay() {
     if (!potg_active_ || !potg_overlay_.active || !renderer_ || scorecard_.is_open()) return;
-    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    potg_overlay_.loading = replay_jumping_;
+    if (replay_jumping_) {
+        const uint32_t jump_span = replay_jump_target_ > replay_jump_from_ ? (replay_jump_target_ - replay_jump_from_) : 1u;
+        const uint32_t jump_done = turn_of(sim_) > replay_jump_from_ ? (turn_of(sim_) - replay_jump_from_) : 0u;
+        potg_overlay_.load_progress = std::clamp(static_cast<float>(jump_done) / static_cast<float>(jump_span), 0.0f, 1.0f);
+    }
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h, potg_overlay_.loading);
     ui_3d::render_potg_overlay_3d(*renderer_, potg_overlay_, potg_layout_);
 }
 
 bool Application::handle_potg_key_down(const SDL_KeyboardEvent& key) {
     if (!potg_active_ || scorecard_.is_open()) return false;
     if (key.repeat != 0) return true;
+    const bool has_mod = (key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI)) != 0;
     const SDL_Keycode sym = key.keysym.sym;
-    if (sym == SDLK_SPACE || sym == SDLK_ESCAPE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
+    if (!has_mod && (sym == SDLK_SPACE || sym == SDLK_ESCAPE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER)) {
         skip_potg();
         return true;
     }
-    return false;
+    return !has_mod;
 }
 
 bool Application::handle_potg_mouse_motion(int32_t x, int32_t y) {
     if (!potg_active_ || scorecard_.is_open()) return false;
-    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h, replay_jumping_);
     const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, x, y);
     potg_overlay_.skip_hovered = hit;
     if (!hit) potg_overlay_.skip_pressed = false;
-    return hit;
+    return true;
 }
 
 bool Application::handle_potg_mouse_button(const SDL_MouseButtonEvent& button) {
     if (!potg_active_ || scorecard_.is_open()) return false;
-    if (button.button != SDL_BUTTON_LEFT) return false;
-    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    if (button.button != SDL_BUTTON_LEFT) return true;
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h, replay_jumping_);
     const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, button.x, button.y);
     potg_overlay_.skip_hovered = hit;
     if (button.type == SDL_MOUSEBUTTONDOWN) {
         if (hit) {
             potg_overlay_.skip_pressed = true;
             audio_mixer_.play_sfx(sim::SoundID::ButtonClick, 1.0f, 255);
-            return true;
         }
-        return false;
+        return true;
     }
     if (button.type == SDL_MOUSEBUTTONUP) {
         const bool was_pressed = potg_overlay_.skip_pressed;
         potg_overlay_.skip_pressed = false;
         if (was_pressed && hit) {
             skip_potg();
-            return true;
         }
-        return was_pressed;
+        return true;
     }
-    return false;
+    return true;
 }
 
 void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {

@@ -785,7 +785,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(r.top_thief.present && r.top_thief.seat == 1 && r.top_thief.value == 1 && r.loot_home[1] == -30);
     } TEST_END();
 
-    TEST_CASE("MR1.6 The Play of the game is a seat's best connected 15 seconds: 10 base + escalating combo + rapid burst, 2s watch lead, and weighted action centroid") {
+    TEST_CASE("MR1.6 The Play of the game is a seat's best connected 30 seconds: 10 base + escalating combo + rapid burst, 2s watch lead, and weighted action centroid") {
         MatchStats one = empty_stats();                                            // one kill is a play when it is all there is: there is no minimum
         add_kill(one, kill_of(330, 1, 2, 11, 12));
         MatchReport r = report_of(one, seat_wins(0));
@@ -803,17 +803,17 @@ int main(int argc, char* argv[]) {
         add_kill(nobody, kill_of(500, 3, 0, 4, 5));
         r = report_of(nobody, seat_wins(0));
         ASSERT_TRUE(r.play.present && r.play.seat == 3 && r.play.kills == 1 && r.play.points == 10 && r.play.turn == 500);      // (a seat that did not win can have it: the play is about every seat)
-        // A five-second gap links events. Longer pauses break the chain.
+        // A fifteen-second gap links RTS beats inside a 30s moment. Longer pauses break the chain.
         MatchStats edge = empty_stats();
         add_kill(edge, kill_of(1000, 0, 1));
-        add_kill(edge, kill_of(1100, 0, 1));
+        add_kill(edge, kill_of(1300, 0, 1));
         r = report_of(edge, seat_wins(1));
-        ASSERT_TRUE(r.play.kills == 2 && r.play.points == 26 && r.play.bonuses == 0 && r.play.turn == 1000 && r.play.seconds == 5);
+        ASSERT_TRUE(r.play.kills == 2 && r.play.points == 26 && r.play.bonuses == 0 && r.play.turn == 1000 && r.play.seconds == 15);
         MatchStats apart = empty_stats();
         add_kill(apart, kill_of(1000, 0, 1));
-        add_kill(apart, kill_of(1101, 0, 1));
+        add_kill(apart, kill_of(1301, 0, 1));
         r = report_of(apart, seat_wins(1));
-        ASSERT_TRUE(r.play.kills == 1 && r.play.points == 10 && r.play.turn == 1101 && r.play.seconds == 0);          // (two equal 10-point moments: later turn wins)
+        ASSERT_TRUE(r.play.kills == 1 && r.play.points == 10 && r.play.turn == 1301 && r.play.seconds == 0);          // (two equal 10-point moments: later turn wins)
         // the seconds from the first kill to the last, rounded up, at least 1 for two kills or more, 0 for one
         const struct { uint32_t span, seconds; } spans[] = {{0, 1}, {1, 1}, {20, 1}, {21, 2}, {40, 2}, {41, 3}, {100, 5}};
         for (const auto& s : spans) {
@@ -838,15 +838,15 @@ int main(int argc, char* argv[]) {
         add_kill(later, kill_of(1020, 1, 0, 10, 10));
         r = report_of(later, seat_wins(0));
         ASSERT_TRUE(r.play.seat == 1 && r.play.kills == 3 && r.play.points == 64 && r.play.bonuses == MatchReport::kMultiBurst && r.play.turn == 1000 && r.play.tile_x == 9 && r.play.tile_y == 9 && r.play.seconds == 1);
-        MatchStats slide = empty_stats(); // The later chain wins after a long pause.
-        for (const uint32_t turn : {0u, 150u, 250u, 260u}) add_kill(slide, kill_of(turn, 3, 0));
+        MatchStats slide = empty_stats(); // The later chain wins after a long pause (> 15s).
+        for (const uint32_t turn : {0u, 350u, 450u, 460u}) add_kill(slide, kill_of(turn, 3, 0));
         r = report_of(slide, seat_wins(0));
-        ASSERT_TRUE(r.play.seat == 3 && r.play.kills == 3 && r.play.points == 56 && r.play.turn == 150 && r.play.seconds == 6);
+        ASSERT_TRUE(r.play.seat == 3 && r.play.kills == 3 && r.play.points == 56 && r.play.turn == 350 && r.play.seconds == 6);
         // kills in turn order or not, and several in one turn: the moment is the same
         MatchStats shuffled = empty_stats();
-        for (const uint32_t turn : {260u, 0u, 250u, 150u}) add_kill(shuffled, kill_of(turn, 3, 0));
+        for (const uint32_t turn : {460u, 0u, 450u, 350u}) add_kill(shuffled, kill_of(turn, 3, 0));
         r = report_of(shuffled, seat_wins(0));
-        ASSERT_TRUE(r.play.kills == 3 && r.play.points == 56 && r.play.turn == 150);
+        ASSERT_TRUE(r.play.kills == 3 && r.play.points == 56 && r.play.turn == 350);
     } TEST_END();
 
     TEST_CASE("MR1.7 A kill that knocked a seat out is worth 18 more: the last ant that the seat lost before it was out of the match, when a seat killed it; a seat that came back from an egg was not out then, and a drowned last ant is nobody's") {
@@ -987,8 +987,8 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(p.points == 70 && p.bonuses == MatchReport::kMultiBurst);
         p = group({kill_with(100, 0, 1, 10, 10, 1), kill_with(110, 2, 1, 11, 10, 1), kill_with(120, 0, 1, 12, 10, 0)});
         ASSERT_TRUE(p.points == 34 && p.seat == 0 && p.bonuses == MatchReport::kMultiBurst);  // (seat 2's kill is its own moment)
-        // the ants of the moment: a group whose first ants fell before the moment began is not wiped out in it (0..100 is 5s vs 100..250 is 8s -> tighter seconds wins)
-        p = group({kill_with(0, 0, 1, 10, 10, 1), kill_with(100, 0, 1, 11, 10, 1), kill_with(250, 0, 1, 12, 10, 0)});
+        // the ants of the moment: a group whose first ants fell before the moment began is not wiped out in it (0..100 is 5s vs 100..450 gap > 15s -> chain breaks before 450)
+        p = group({kill_with(0, 0, 1, 10, 10, 1), kill_with(100, 0, 1, 11, 10, 1), kill_with(450, 0, 1, 12, 10, 0)});
         ASSERT_TRUE(p.points == 26 && p.turn == 0 && p.seconds == 5 && p.bonuses == 0);
         // once for a place: five ants die where they stand, the last three leave none near; the wipe bonus is once (50+6+12+18+22=108 + 32 rapid + 18 wipe = 158)
         p = group({kill_with(100, 0, 1, 10, 10, 2), kill_with(100, 0, 1, 11, 10, 2), kill_with(100, 0, 1, 12, 10, 0), kill_with(100, 0, 1, 11, 11, 0), kill_with(100, 0, 1, 12, 11, 0)});
@@ -1031,11 +1031,11 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(r.play.seat == 3 && r.play.turn == 500 && r.play.tile_x == 5);
         r = report_of(tie_side, seat_wins(0));
         ASSERT_TRUE(r.play.seat == 1 && r.play.turn == 500 && r.play.tile_x == 6);
-        // within one seat too: two identical moments of 26 points / 3s, the later turn wins
+        // within one seat too: two identical moments of 26 points / 3s separated by > 15s, the later turn wins
         MatchStats own = empty_stats();
-        for (const uint32_t turn : {100u, 150u, 400u, 450u}) add_kill(own, kill_of(turn, 2, 0));
+        for (const uint32_t turn : {100u, 150u, 500u, 550u}) add_kill(own, kill_of(turn, 2, 0));
         r = report_of(own, seat_wins(0));
-        ASSERT_TRUE(r.play.seat == 2 && r.play.kills == 2 && r.play.turn == 400 && r.play.points == 26);
+        ASSERT_TRUE(r.play.seat == 2 && r.play.kills == 2 && r.play.turn == 500 && r.play.points == 26);
         // nobody killed anything and no big banked heist (>= 100 pts): no play, whatever else was counted
         MatchStats quiet = empty_stats();
         quiet.damage_dealt = {40, 30, 0, 0};
@@ -1212,44 +1212,134 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(corner.view_y + (16.0 - corner.y) * corner.zoom > banner_bottom);
     } TEST_END();
 
-    TEST_CASE("POTG eases through fractional ticks and holds 0.35x for two seconds across impact") {
+    TEST_CASE("POTG time-remapping eases brisk pre-roll to crisp 1.0x across final hits and holds 1.0x outro") {
         MatchReport::Play play;
-        play.peak_turn = 100;
-        ASSERT_EQ(Application::potg_speed(70, play), 1.0f);
-        ASSERT_EQ(Application::potg_speed(75, play), 0.675f);
-        for (int i = 80; i <= 120; ++i) ASSERT_EQ(Application::potg_speed(i, play), 0.35f);
-        ASSERT_EQ(Application::potg_speed(125, play), 1.925f);
-        ASSERT_EQ(Application::potg_speed(130, play), 3.5f);
-        ASSERT_TRUE(Application::potg_speed(75.5, play) < Application::potg_speed(75, play));
+        play.turn = play.peak_turn = play.end_turn = 100;
+        // Pre-roll > 28 turns before beat cruises at 2.5x, eases monotonically through [72, 80] to crisp 1.0x
+        ASSERT_NEAR(Application::potg_speed(60, play), 2.5f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(72, play), 2.5f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(76, play), 1.75f, 1e-4f);
+        ASSERT_TRUE(Application::potg_speed(76.5, play) < Application::potg_speed(76.0, play));
+        // Crisp 1.0x across the final ~2 hits [80, 100] and through natural outro [100, 124]
+        for (int i = 80; i <= 124; ++i) ASSERT_NEAR(Application::potg_speed(i, play), 1.0f, 1e-4f);
     } TEST_END();
 
-    TEST_CASE("POTG slows at every impact and accelerates between and after them") {
-        MatchReport::Play play;
-        for (uint32_t peak : {100u, 160u, 220u, 280u, 340u}) {
-            play.focus.push_back({peak, 0, 0, 1});
-            ASSERT_EQ(Application::potg_speed(60, play), 1.0f);
-            for (const auto& event : play.focus) {
-                ASSERT_EQ(Application::potg_speed(event.turn, play), 0.35f);
-                ASSERT_EQ(Application::potg_speed(event.turn + 30, play), 3.5f);
-                if (play.focus.size() > 1) {
-                    ASSERT_TRUE(Application::potg_speed(event.turn + 10.5, play) < Application::potg_speed(event.turn + 11, play));
-                }
-            }
+    TEST_CASE("POTG multi-beat speed-ramping drops to 1.0x at every beat, fast-forwards gaps, and packs 30s 3-kill plays into ~6-11 wall seconds") {
+        // 3 kills across a 28-second rolling battlefront push (18 tiles across) stay linked as one Play
+        MatchStats rolling = empty_stats();
+        add_kill(rolling, kill_of(1000, 1, 0, 10, 10));
+        add_kill(rolling, kill_of(1280, 1, 0, 19, 12));
+        add_kill(rolling, kill_of(1560, 1, 0, 28, 14));
+        add_kill(rolling, kill_of(1300, 1, 2, 70, 70));  // distant unrelated skirmish excluded
+        const auto play = report_of(rolling, seat_wins(0)).play;
+        ASSERT_TRUE(play.present && play.kills == 3 && play.turn == 1000 && play.end_turn == 1560 && play.seconds == 28);
+        ASSERT_EQ(play.focus.size(), 3u);
+
+        // Pre-roll cruises at 2.5x; every kill beat drops cleanly to 1.0x; mid-gaps fast-forward (>= 3.5x)
+        ASSERT_NEAR(Application::potg_speed(950, play), 2.5f, 1e-4f);
+        for (const auto& ev : play.focus) {
+            ASSERT_NEAR(Application::potg_speed(ev.turn - 15, play), 1.0f, 1e-4f);
+            ASSERT_NEAR(Application::potg_speed(ev.turn, play), 1.0f, 1e-4f);
         }
+        ASSERT_GT(Application::potg_speed(1140, play), 3.5f);
+        ASSERT_GT(Application::potg_speed(1420, play), 3.5f);
+        // Smooth ramp-up between Kill #1 and mid-gap
+        ASSERT_TRUE(Application::potg_speed(1010.5, play) > Application::potg_speed(1010.0, play));
+        // Natural 1.0x outro after Kill #3
+        ASSERT_NEAR(Application::potg_speed(1572, play), 1.0f, 1e-4f);
+
+        // Integrate wall-clock duration at 60 FPS for a 20s 3-kill play -> lands right in 6-10.5s!
+        MatchStats twenty = empty_stats();
+        add_kill(twenty, kill_of(1000, 1, 0, 10, 10));
+        add_kill(twenty, kill_of(1200, 1, 0, 18, 12));
+        add_kill(twenty, kill_of(1400, 1, 0, 26, 14));
+        const auto p20 = report_of(twenty, seat_wins(0)).play;
+        ASSERT_EQ(p20.kills, 3u);
+        const auto clip20 = Application::potg_clip(p20, 3000);
+        double turn = static_cast<double>(clip20.start);
+        int frames = 0;
+        while (turn < static_cast<double>(clip20.end) && frames < 15 * 60) {
+            turn += static_cast<double>(Application::potg_speed(turn, p20)) * MatchReport::kTurnsPerSecond / 60.0;
+            ++frames;
+        }
+        const double wall_sec = static_cast<double>(frames) / 60.0;
+        ASSERT_TRUE(wall_sec >= 6.0 && wall_sec <= 11.0);
+    } TEST_END();
+
+    TEST_CASE("POTG live-action camera follows moving/attacking hero ants across kills, ignores distant noise, and smooths without snapping") {
+        MatchReport::Play play;
+        play.present = true;
+        play.seat = 1;
+        play.turn = 1000;
+        play.peak_turn = 1000;
+        play.end_turn = 1200;
+        play.tile_x = 15;
+        play.tile_y = 15;
+        play.focus = {{1000, 10, 10, 10}, {1200, 20, 10, 10}};
+
+        sim::WorldState world;
+        // Empty world falls back cleanly to interpolated beat trajectory
+        const auto empty_mid = Application::potg_live_focus(play, world, 1100.0);
+        ASSERT_NEAR(empty_mid.x, 496.0, 2.0);
+        ASSERT_NEAR(empty_mid.y, 336.0, 2.0);
+
+        // Hero ant actively marching/attacking at (14, 12) pulls live focus toward live action;
+        // distant hero worker at (55, 55) and enemy at (50, 50) are ignored.
+        sim::AntSnapshot hero{};
+        hero.id = 1;
+        hero.player_id = 1;
+        hero.px = 14 * 32 + 16;
+        hero.py = 12 * 32 + 16;
+        hero.hp = 100;
+        hero.action = sim::AntUnit::kActionAttack;
+        hero.engaged = true;
+        world.ants.push_back(hero);
+
+        sim::AntSnapshot distant_hero{};
+        distant_hero.id = 2;
+        distant_hero.player_id = 1;
+        distant_hero.px = 55 * 32 + 16;
+        distant_hero.py = 55 * 32 + 16;
+        distant_hero.hp = 100;
+        distant_hero.action = sim::AntUnit::kActionAttack;
+        world.ants.push_back(distant_hero);
+
+        sim::AntSnapshot nearby_enemy{};
+        nearby_enemy.id = 3;
+        nearby_enemy.player_id = 0;
+        nearby_enemy.px = 15 * 32 + 16;
+        nearby_enemy.py = 12 * 32 + 16;
+        nearby_enemy.hp = 40;
+        nearby_enemy.action = sim::AntUnit::kActionHit;
+        nearby_enemy.engaged = true;
+        world.ants.push_back(nearby_enemy);
+
+        const auto live_pt = Application::potg_live_focus(play, world, 1080.0);
+        ASSERT_TRUE(live_pt.x > 420.0 && live_pt.x < 510.0);
+        ASSERT_TRUE(live_pt.y > 370.0 && live_pt.y < 410.0);
+
+        // Smooth camera tracking moves monotonically toward target with bounded pan speed & zero overshoot
+        AutoCamera::Point cam{336.0, 336.0};
+        const AutoCamera::Point target{656.0, 336.0};
+        const AutoCamera::Point step_1x = Application::potg_smooth_focus(cam, target, 1.0f / 60.0f, 1.0f);
+        const AutoCamera::Point step_ff = Application::potg_smooth_focus(cam, target, 1.0f / 60.0f, 3.5f);
+        ASSERT_TRUE(step_1x.x > cam.x && step_1x.x < target.x);
+        ASSERT_TRUE(step_ff.x > step_1x.x && step_ff.x < target.x);
+        ASSERT_TRUE((step_1x.x - cam.x) <= 7.0);
     } TEST_END();
 
     TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {
         MatchStats st = empty_stats();
         add_kill(st, kill_of(500, 1, 0));
-        const auto short_clip = Application::potg_clip(report_of(st, seat_wins(0)).play, 1000);
-        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 509);
-        for (uint32_t t : {600u, 700u, 799u}) add_kill(st, kill_of(t, 1, 0));
+        const auto short_clip = Application::potg_clip(report_of(st, seat_wins(0)).play, 2000);
+        ASSERT_TRUE(short_clip.start == 450 && short_clip.end == 524);
+        for (uint32_t t : {700u, 900u, 1099u}) add_kill(st, kill_of(t, 1, 0));
         const auto play = report_of(st, seat_wins(0)).play;
-        ASSERT_TRUE(play.turn == 500 && play.end_turn == 799 && play.kills == 4);
-        const auto clip = Application::potg_clip(play, 1000);
-        ASSERT_TRUE(clip.start == 460 && clip.end == 808);
-        ASSERT_EQ(Application::potg_clip(play, 804).end, 804u);
-        st.kills.back().turn = 800;
+        ASSERT_TRUE(play.turn == 500 && play.end_turn == 1099 && play.kills == 4);
+        const auto clip = Application::potg_clip(play, 2000);
+        ASSERT_TRUE(clip.start == 450 && clip.end == 1123);
+        ASSERT_EQ(Application::potg_clip(play, 1110).end, 1110u);
+        st.kills.back().turn = 1100;
         ASSERT_EQ(report_of(st, seat_wins(0)).play.kills, 3u);
     } TEST_END();
 
@@ -1586,20 +1676,45 @@ int main(int argc, char* argv[]) {
             ASSERT_FALSE(app.potg_overlay().summary_line.empty());
             ASSERT_FALSE(app.scorecard().is_open());
 
-            // Drive real frames across the kill. At 20 Hz, 0.35x advances seven turns per screen second.
-            const int peak = static_cast<int>(app.match_report().play.peak_turn);
-            const int start = peak - static_cast<int>(MatchReport::kTurnsPerSecond);
-            for (int i = 0; i < 1200 && app.replay_value(ReplayValue::Turn) < start; ++i) {
+            // While seeking to clip.start (> 0), loading veil is active and Space/Esc/Enter can skip immediately.
+            const auto clip = Application::potg_clip(app.match_report().play, static_cast<uint32_t>(app.replay_value(ReplayValue::Total)));
+            if (clip.start > 0u) {
+                ASSERT_TRUE(app.potg_loading_active());
+                ASSERT_TRUE(app.potg_overlay().loading);
+                press(app, SDLK_RETURN);
+                ASSERT_FALSE(app.potg_active());
+                ASSERT_FALSE(app.potg_loading_active());
+                ASSERT_TRUE(app.scorecard().is_open());
+                // Re-enter POTG via Watch to verify full seek -> live playback -> Space/Esc skip -> natural outro
+                app.watch_play(app.scorecard().report().play.watch_turn(),
+                               app.scorecard().report().play.tile_x,
+                               app.scorecard().report().play.tile_y);
+                ASSERT_TRUE(app.potg_active());
+                ASSERT_TRUE(app.potg_loading_active());
+            }
+
+            // Finish pre-clip seek and verify loading veil clears cleanly at clip.start
+            for (int i = 0; i < 120 && app.potg_loading_active(); ++i) {
                 app.update_simulation(1.0f / 60.0f);
             }
-            ASSERT_EQ(app.replay_value(ReplayValue::Turn), start);
-            for (int second = 1; second <= 3; ++second) {
-                for (int frame = 0; frame < 60; ++frame) {
-                    app.update_simulation(1.0f / 60.0f);
-                    ASSERT_TRUE(app.potg_overlay().slow_motion);
-                }
-                ASSERT_EQ(app.replay_value(ReplayValue::Turn), start + 7 * second);
+            ASSERT_FALSE(app.potg_loading_active());
+            ASSERT_FALSE(app.potg_overlay().loading);
+            ASSERT_TRUE(app.potg_camera_focus().x > 0.0 || app.potg_camera_focus().y > 0.0);
+
+            // Drive real frames across the kill beat. At 20 Hz, crisp 1.0x advances 20 turns per screen second.
+            const int peak = static_cast<int>(app.match_report().play.peak_turn);
+            const int beat_start = std::max(static_cast<int>(clip.start), peak - static_cast<int>(MatchReport::kTurnsPerSecond));
+            for (int i = 0; i < 1200 && app.potg_active() && app.replay_value(ReplayValue::Turn) < beat_start; ++i) {
+                app.update_simulation(1.0f / 60.0f);
             }
+            ASSERT_TRUE(app.potg_active());
+            ASSERT_EQ(app.replay_value(ReplayValue::Turn), beat_start);
+            for (int frame = 0; frame < 60; ++frame) {
+                app.update_simulation(1.0f / 60.0f);
+                ASSERT_FALSE(app.potg_overlay().slow_motion);
+                ASSERT_FALSE(app.potg_overlay().fast_forward);
+            }
+            ASSERT_EQ(app.replay_value(ReplayValue::Turn), beat_start + static_cast<int>(MatchReport::kTurnsPerSecond));
 
             // Pressing Space skips straight to the Victory scorecard with Watch enabled
             press(app, SDLK_SPACE);
@@ -1610,14 +1725,15 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(app.can_watch_play());
             ASSERT_TRUE(app.scorecard().watch_available());
 
-            // Esc remains immediate during slow motion on a rewatch.
+            // Esc remains immediate during active beat playback on a rewatch.
             app.watch_play(app.scorecard().report().play.watch_turn(),
                            app.scorecard().report().play.tile_x,
                            app.scorecard().report().play.tile_y);
-            for (int i = 0; i < 600 && app.potg_active() && !app.potg_overlay().slow_motion; ++i) {
+            for (int i = 0; i < 600 && app.potg_loading_active(); ++i) {
                 app.update_simulation(0.05f);
             }
-            ASSERT_TRUE(app.potg_overlay().slow_motion);
+            ASSERT_TRUE(app.potg_active());
+            ASSERT_FALSE(app.potg_loading_active());
             press(app, SDLK_ESCAPE);
             ASSERT_FALSE(app.potg_active());
             ASSERT_TRUE(app.scorecard().is_open());
@@ -1631,7 +1747,7 @@ int main(int argc, char* argv[]) {
             const int last = static_cast<int>(app.scorecard().report().play.end_turn);
             int outro_frames = 0;
             for (int i = 0; i < 600 && app.potg_active(); ++i) {
-                if (app.replay_value(ReplayValue::Turn) >= last) ++outro_frames;
+                if (!app.potg_loading_active() && app.replay_value(ReplayValue::Turn) >= last) ++outro_frames;
                 app.update_simulation(0.05f);
                 app.update_results(0.05f);
             }
