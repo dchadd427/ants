@@ -565,3 +565,40 @@ test('a guest welcome retries the current socket only once after verified login'
   assert.equal(retries, 1);
   assert.equal(ctx.state.wsAuthenticated, false, 'the new socket must authenticate itself');
 });
+
+test('Issue #740: HubWsController.wake reconnects bfcache-closed socket whose readyState is no longer OPEN', () => {
+  const clock = createFakeClock();
+  const sockets = [];
+  let pings = 0;
+
+  const ctrl = createHubWsController({
+    createSocket: () => {
+      const ws = new FakeWebSocket();
+      sockets.push(ws);
+      return ws;
+    },
+    ...clock,
+    randomFn: () => 0.5,
+    onPing: () => { pings += 1; },
+  });
+
+  ctrl.connect();
+  assert.equal(sockets.length, 1);
+  sockets[0].triggerOpen();
+  sockets[0].triggerMessage({ t: 'welcome', online: 1 });
+  assert.equal(ctrl.getState().connected, true);
+
+  // Healthy OPEN socket wakes via ping without opening a new socket
+  assert.equal(ctrl.wake('pageshow', { force: true }), true);
+  assert.equal(sockets.length, 1);
+  assert.equal(pings, 1);
+
+  // Simulate bfcache-closed socket where readyState became CLOSED (3) without delivering onclose
+  sockets[0].readyState = 3;
+  assert.equal(ctrl.wake('pageshow', { force: true }), true);
+  assert.equal(sockets.length, 2, 'must reconnect immediately instead of pinging a closed socket');
+  assert.equal(ctrl.getState().connecting, true);
+  assert.equal(pings, 1, 'must not call onPing on a non-OPEN socket');
+
+  ctrl.disconnect();
+});

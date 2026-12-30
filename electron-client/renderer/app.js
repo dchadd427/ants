@@ -629,6 +629,7 @@
     guestAuthRetry: false,
     cloudSettingsSyncedFor: '',
     unmatchedPlaySince: new Map(),
+    lastSelfOpaquePlayResyncSig: '',
     wsReconnecting: false,
     splashDone: false,
     initialAuthResolved: false,
@@ -2138,10 +2139,15 @@
   }
 
   // A browser history restore can resume the pre-launch page with its old flags.
-  function restoreWebLobbyAfterPlay() {
-    if (!state.gameRunning && !state.gameLaunching && !state.rejoinLaunching &&
-        !state.activeMatchMeta && !(state.activeView === 'lobby' && !state.lobbyClient)) return;
-    if (state.gameRunning || state.gameLaunching || state.rejoinLaunching || state.activeMatchMeta) {
+  function restoreWebLobbyAfterPlay(ev) {
+    const persisted = Boolean(ev && ev.persisted);
+    const hasStalePlayState = Boolean(
+      state.gameRunning || state.gameLaunching || state.rejoinLaunching ||
+      state.activeMatchMeta || state.gameLaunchKind || state.lobby.starting
+    );
+    const hasOrphanedLobby = Boolean(state.activeView === 'lobby' && !state.lobbyClient);
+    if (!persisted && !hasStalePlayState && !hasOrphanedLobby) return;
+    if (hasStalePlayState) {
       state.gameRunning = false;
       state.gameLaunching = false;
       state.rejoinLaunching = false;
@@ -2149,11 +2155,11 @@
       state.spectateMap = '';
       state.activeMatchMeta = null;
       state.lobby.starting = false;
+      state.lastSelfOpaquePlayResyncSig = '';
       updateProfileHeader();
       updateLaunchSummary();
-      sendHubPresence(true);
     }
-    if (state.activeView === 'lobby' && !state.lobbyClient) {
+    if (hasOrphanedLobby) {
       state.lobby.roomCode = '';
       state.lobby.slotNumber = null;
       state.lobby.connected = false;
@@ -2162,8 +2168,12 @@
       state.lobby.starting = false;
       setActiveView('hub');
     }
-    wakeOnlineConnections('pageshow', { force: true });
-    pollHubState();
+    if (persisted || hasStalePlayState) {
+      sendHubPresence(true);
+    }
+    wakeOnlineConnections('pageshow', { force: true, reconnectIfStopped: true });
+    if (typeof startHubPolling === 'function') startHubPolling();
+    else pollHubState();
     refreshRejoinMatchOffer(true);
   }
 
@@ -2398,7 +2408,16 @@
     } else if (!roomChatAvailable()) {
       setActiveChatTab('global');
     }
-    if (view === 'hub') renderHubView();
+    if (view === 'hub') {
+      if (!state.gameRunning && !state.gameLaunching && !state.rejoinLaunching && !(state.lobby && state.lobby.starting)) {
+        if (state.activeMatchMeta || state.gameLaunchKind) {
+          state.activeMatchMeta = null;
+          state.gameLaunchKind = '';
+        }
+        if (typeof sendHubPresence === 'function') sendHubPresence();
+      }
+      renderHubView();
+    }
     if (view === 'history') historyCtrl.refresh();
     if (view === 'mapmaker') {
       const frame = $('mapMakerFrame');
@@ -8082,6 +8101,7 @@
     }
     state.myWhoRowId = null;
     state.myGuestHandle = '';
+    state.lastSelfOpaquePlayResyncSig = '';
     state.myPingMs = null;
     state.lastHubReportedPingMs = null;
     state.wsPingSentAt = 0;
@@ -8959,6 +8979,7 @@
     state.ws = ws;
     state.wsConnected = true;
     state.wsNextRetryAt = 0;
+    state.lastSelfOpaquePlayResyncSig = '';
     renderGlobalChatStatus('connected');
     updateNavStats();
     if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
@@ -9136,6 +9157,7 @@
     if (state.moderated) return;
     if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return;
     const force = Boolean(opts && opts.force);
+    const reconnectIfStopped = Boolean(opts && opts.reconnectIfStopped);
     const now = Date.now();
     if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
       return;
@@ -9143,7 +9165,13 @@
     state.lastWakeAt = now;
 
     if (state.wsController) {
-      state.wsController.wake(reason, { force });
+      const woke = state.wsController.wake(reason, { force });
+      if (!woke && reconnectIfStopped) {
+        const wsState = typeof state.wsController.getState === 'function' ? state.wsController.getState() : null;
+        if (!wsState || (!wsState.connected && !wsState.connecting)) {
+          connectGlobalChat();
+        }
+      }
     } else if (state.wsReconnectTimer || (!state.ws && !state.wsConnected)) {
       if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
       state.wsBackoffAttempt = 0;
@@ -9322,15 +9350,28 @@
     const trackKey = p && (p.rowId ? `id:${p.rowId}` : `n:${String(p.name || '').toLowerCase()}`);
 
     if (st.includes('play') || st.includes('game')) {
+      const isSelfIdle = Boolean(
+        o.isSelfRow &&
+        !state.gameRunning &&
+        !state.gameLaunching &&
+        !state.rejoinLaunching &&
+        !(state.lobby && state.lobby.starting)
+      );
       const matchedLive = !isPrivate && !isSolo ? findLiveMatchForPresence(p) : null;
       if (matchedLive && !slotNum && Number.isInteger(matchedLive.slot) && matchedLive.slot > 0) {
         slotNum = matchedLive.slot;
+      }
+      if ((isPrivate || isSolo) && isSelfIdle && typeof o.onSelfStalePlay === 'function') {
+        const selfPlaySig = `${isSolo ? 'solo' : 'priv'}|${p && p.map ? p.map : ''}`;
+        if (state.lastSelfOpaquePlayResyncSig !== selfPlaySig) {
+          state.lastSelfOpaquePlayResyncSig = selfPlaySig;
+          o.onSelfStalePlay();
+        }
       }
       if (!isPrivate && !isSolo && state.hub && state.hub.online === true) {
         if (matchedLive) {
           if (trackKey && state.unmatchedPlaySince) state.unmatchedPlaySince.delete(trackKey);
         } else {
-          const isSelfIdle = Boolean(o.isSelfRow && !state.gameRunning && !state.gameLaunching);
           const nowMs = Date.now();
           let firstAt = nowMs;
           if (trackKey && state.unmatchedPlaySince) {
@@ -9394,6 +9435,9 @@
         joinCode: '',
         slot: slotNum,
       };
+    }
+    if (o.isSelfRow && state.lastSelfOpaquePlayResyncSig) {
+      state.lastSelfOpaquePlayResyncSig = '';
     }
     if (trackKey && state.unmatchedPlaySince) {
       state.unmatchedPlaySince.delete(trackKey);
@@ -9493,6 +9537,10 @@
         else looking.push(enriched);
       }
       if (needSelfPresenceResync) {
+        if (!state.gameRunning && !state.gameLaunching && !state.rejoinLaunching && !(state.lobby && state.lobby.starting)) {
+          state.activeMatchMeta = null;
+          state.gameLaunchKind = '';
+        }
         sendHubPresence(true);
       }
     } else {
@@ -10800,6 +10848,13 @@
       } else if (payload.state === 'launch-aborted') {
         state.gameLaunching = false;
         state.rejoinLaunching = false;
+        if (!state.gameRunning) {
+          state.gameLaunchKind = '';
+          state.spectateMap = '';
+          state.activeMatchMeta = null;
+          state.lobby.starting = false;
+          sendHubPresence(true);
+        }
         $('launchStatusBadge').textContent = 'Returns to lobby on exit';
       } else if (payload.state === 'running') {
         state.gameLaunching = false;
@@ -11040,8 +11095,8 @@
           }).catch(() => {});
         }
       };
-      window.addEventListener('pageshow', () => {
-        restoreWebLobbyAfterPlay();
+      window.addEventListener('pageshow', (ev) => {
+        restoreWebLobbyAfterPlay(ev);
         refreshWebSettingsFromStorage();
       });
       window.addEventListener('storage', (ev) => {
@@ -11067,7 +11122,7 @@
       });
     }
 
-    window.addEventListener('beforeunload', () => {
+    const teardownOnPageExit = (isPageHide) => {
       if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.stop === 'function') {
         state.webTabGuardCtrl.stop();
       }
@@ -11079,7 +11134,17 @@
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }
-    });
+      if (isPageHide && !platform.isElectron) {
+        if (!state.gameRunning && !state.gameLaunching && !state.lobby.starting && !state.activeMatchMeta) {
+          sendCustomPresence({ at: 'look' }, true);
+        }
+        disconnectGlobalChat();
+      }
+    };
+    window.addEventListener('beforeunload', () => teardownOnPageExit(false));
+    if (!platform.isElectron) {
+      window.addEventListener('pagehide', () => teardownOnPageExit(true));
+    }
   }
 
   function isCurrentTabInActiveMatch() {

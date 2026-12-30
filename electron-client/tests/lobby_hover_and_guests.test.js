@@ -1215,6 +1215,16 @@ test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, 
     assert.equal(aliceSolo.map, 'GAUNTLET.LVL');
     assert.equal('pub' in aliceSolo, false);
 
+    // 4b. Issue #740: newer wait supersedes older play (matches hub/presence.py WEIGHT wait == play == 2)
+    bob.msgs.length = 0;
+    const newerLobbyWaitP = bob.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevAlice' && r.at === 'wait' && r.map === 'TREASURE.LVL'));
+    alice1.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 1, of: 4, code: 'room-1' }));
+    const newerLobbyWait = await newerLobbyWaitP;
+    const aliceNewWait = newerLobbyWait.rows.find((r) => r.name === 'DevAlice');
+    assert.equal(aliceNewWait.at, 'wait');
+    assert.equal(aliceNewWait.map, 'TREASURE.LVL');
+    assert.equal('solo' in aliceNewWait, false);
+
     // 5. Watch emits at:'watch', pub:true, map (NOT 'look')
     alice1.msgs.length = 0;
     const watchWhoP = alice1.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevBob' && r.at === 'watch'));
@@ -1542,4 +1552,91 @@ test('#518 custom guest ban dialog sends whole minutes or permanent for the sele
     form.listeners.submit[0]({ preventDefault() {} });
   }
   assert.deepEqual(sent, ['/ban guest:g42 3', '/ban guest:g42 180', '/ban guest:g42 permanent']);
+});
+
+test('Issue #740: idle Web lobby heals stale Playing Solo via sidebar self-resync, setActiveView(hub), pagehide disconnect, and launch-aborted', () => {
+  // 1. renderSidebarPlayers clears stale solo activeMatchMeta and forces sendHubPresence(true) when idle self row says Playing Solo
+  const playerList = new FakeNode('div');
+  const sent = [];
+  const state = {
+    ws: { readyState: 1, send: (s) => sent.push(JSON.parse(s)) },
+    wsConnected: true,
+    wsAuthenticated: true,
+    activeView: 'hub',
+    sidebarFilter: 'all',
+    lastSidebarPlayersSig: '',
+    lastPresenceKey: JSON.stringify({ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }),
+    lastHubReportedPingMs: null,
+    myPingMs: null,
+    gameRunning: false,
+    gameLaunching: false,
+    rejoinLaunching: false,
+    gameLaunchKind: 'local',
+    activeMatchMeta: { pub: false, solo: true, map: 'TREASURE.LVL', slot: 0, n: null },
+    lastSelfOpaquePlayResyncSig: '',
+    unmatchedPlaySince: new Map(),
+    hub: { online: true, live: [], lobbies: [] },
+    lobbyClient: null,
+    lobby: { connected: false, serverRoom: null, roomCode: '', starting: false },
+    discordUser: { name: 'dAwGy' },
+    myWhoRowId: 1,
+    settings: { serverUrl: 'https://play.playants.org' },
+    onlinePlayers: [{ rowId: 1, name: 'dAwGy', at: 'play', solo: true, map: 'TREASURE.LVL' }],
+  };
+  const ctx = {
+    WebSocket: { OPEN: 1 },
+    state,
+    $: (id) => (id === 'playerList' ? playerList : null),
+    el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
+    document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
+    clearNode: (n) => { n.children = []; },
+    normalizePingMs: () => null,
+    pingBarTier: () => 'ping-unknown',
+    syncDiscordPresence: () => {},
+    isAdminRole: () => false,
+    isModRole: () => false,
+    getActivePlayerName: () => 'dAwGy',
+    platform: { normalizeServerUrl: (u) => u, isElectron: false },
+    chatPlusCtrl: null,
+    isSelfWhoRow: (p) => p && p.rowId === 1,
+    lookupActiveLobbySeatPing: () => null,
+    resolveRenderableAvatarUrl: () => '',
+    getAvatarInitialSafe: (n) => String(n || '?').slice(0, 1).toUpperCase(),
+    buildPingBars: () => ({ node: new FakeNode('span'), tooltip: 'Ping' }),
+    appendNameWithTagSafe: (parent, name) => parent.appendChild(new FakeNode('#text', '', name)),
+    appendRoleBadge: () => {},
+    formatMapLabel: (m) => String(m || '').replace(/\.lvl$/i, ''),
+    parseRoomSlotSafe: () => 0,
+    setActiveView: () => {},
+    joinOnlineRoom: () => {},
+  };
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'sendCustomPresence'),
+      extractFunctionSource(APP_SRC, 'sendHubPresence'),
+      extractFunctionSource(APP_SRC, 'findLiveMatchForPresence'),
+      extractFunctionSource(APP_SRC, 'findLobbyForPresence'),
+      'const STALE_PLAY_RECONCILE_GRACE_MS = 10000;',
+      extractFunctionSource(APP_SRC, 'resolvePlayerPresence'),
+      extractFunctionSource(APP_SRC, 'renderSidebarPlayers'),
+      'this.out = { renderSidebarPlayers, sendHubPresence };',
+    ].join('\n'),
+    ctx
+  );
+
+  ctx.out.renderSidebarPlayers();
+  assert.equal(state.activeMatchMeta, null, 'stale solo activeMatchMeta cleared on idle self resync');
+  assert.equal(state.gameLaunchKind, '');
+  assert.deepEqual(sent, [{ t: 'here', at: 'look' }], 'idle self stuck on Playing Solo immediately sends at:look');
+
+  // 2. Source-level lifecycle guards: pagehide closes Web hub WS, pageshow passes event, launch-aborted clears activeMatchMeta, setActiveView('hub') clears stale match meta
+  assert.match(APP_SRC, /window\.addEventListener\('pageshow', \(ev\) => \{\s*restoreWebLobbyAfterPlay\(ev\);/);
+  assert.match(APP_SRC, /window\.addEventListener\('pagehide', \(\) => teardownOnPageExit\(true\)\)/);
+  assert.match(APP_SRC, /if \(isPageHide && !platform\.isElectron\)[\s\S]*disconnectGlobalChat\(\);/);
+  const abortIdx = APP_SRC.indexOf("else if (payload.state === 'launch-aborted')");
+  assert.ok(abortIdx !== -1);
+  const abortBlock = APP_SRC.slice(abortIdx, abortIdx + 450);
+  assert.match(abortBlock, /state\.activeMatchMeta = null;/);
+  assert.match(abortBlock, /sendHubPresence\(true\);/);
 });
