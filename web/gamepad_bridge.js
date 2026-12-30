@@ -172,6 +172,7 @@
         clear();
         menu = next;
         pad.setAttribute('data-menu', menu ? 'on' : 'off');
+        pad.setAttribute('data-settings', menu && menu.id === 'game-menu' ? 'on' : 'off');
       }
       return menu;
     }
@@ -193,6 +194,7 @@
     return {
       get: function () { return enabled; },
       set: set,
+      syncMenu: syncMenu,
       sample: function (heap, offset) {
         if (!enabled || syncMenu() || doc.hidden) return -1;
         heap.set(axes, offset);

@@ -58,6 +58,20 @@ test('hidden initially, only Settings enables the pad, replay never mounts', () 
     assert.equal(page(saved, false, false).stage.children.length, 1);
 });
 
+test('Start switches to Settings immediately and closing restores gameplay', () => {
+    const p = page();
+    p.pad.set(true);
+    p.win.antsGameMenuAsk = () => { p.doc.menu = { id: 'game-menu' }; };
+    const start = p.buttons.find(b => b.textContent === 'Start');
+    start.pointer('pointerdown', 1);
+    assert.equal(p.overlay['data-settings'], 'on');
+    assert.equal(p.pad.menuPad().buttons[9].pressed, false);
+    p.doc.menu = null;
+    p.pad.syncMenu();
+    assert.equal(p.overlay['data-settings'], 'off');
+    assert.equal(p.sample(), 0);
+});
+
 test('standard button indices and taps shorter than a game frame', () => {
     const p = page();
     p.pad.set(true);
