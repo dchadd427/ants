@@ -4,7 +4,9 @@
 #include <set>
 
 #include "ants_ai/commander_bot.hpp"
+#include "ants_ai/bomb_detour.hpp"
 #include "ants_ai/brawl_task.hpp"
+#include "ants_ai/explore_task.hpp"
 #include "ants_ai/fight_plan.hpp"
 #include "ants_ai/gate_task.hpp"
 #include "ants_ai/field_task.hpp"
@@ -80,6 +82,8 @@ struct CommanderBot::State {
             uint64_t shun_until{};         // per-ant shun expiry tick
             uint64_t leash_until{};        // cooldown after a leash recall so Part 2 never re-clicks retreating ants
             uint64_t ordered_move_until{}; // tick until which Walking is an explicit GroupMove, not an engine 0x0F auto-engage
+            uint32_t combo_target{};       // Phase 26.3: victim being combo-chased across knockback/stun
+            uint64_t combo_until{};        // expiry tick for holding combo_target off economy()
         } memory;
     };
     struct Budget {
@@ -143,6 +147,8 @@ struct CommanderBot::State {
     size_t chain_left{};
     std::vector<uint32_t> focus;
     RefusalMemory refusals;
+    BombDetour live_detour;
+    bool bypass_detour_check{};
     static constexpr TaskId reserved = 2;
     HarvestTask harvest;
     AntLedger ledger;
@@ -163,6 +169,9 @@ struct CommanderBot::State {
     GateTask doorway;
     BridgeHeadOnTask headon{24, tactics};
     StripTask strip{25, tactics};
+    static constexpr TaskId kExploreId = 29;
+    ExploreTask explore{kExploreId};
+    uint64_t deny_after{};
     bool contested{}, connected{}, escort_opening{}, can_escort{};
     bool maintain_wall{}, repairing{};
     int32_t last_score{};
@@ -258,6 +267,7 @@ struct CommanderBot::State {
     bool cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action);
     bool pickup(const BotView& v, Orders& out);
     bool dispatch_task(Task& task, const BotView& v, Orders& out);
+    bool dispatch_explore(const BotView& v, Orders& out);
     void economy(const BotView& v, Orders& out);
     static HarvestTask::Params harvesting();   // HarvestTask's CommanderBot settings
     Owner harvest_owner(const BotView& v, const AntView& a, const Member& m) const;   // economy()'s one owner per ant
@@ -437,6 +447,7 @@ struct CommanderBot::State {
     std::vector<uint8_t> lane_mask;       // tiles within bomb_lane_gap of our busiest walks
     size_t lane_width{}, perimeter_piles{};
     bool locking{};
+    bool enemy_hill_locked{};             // Phase 26.3: at least one enemy hill's lock ring is currently shut
     Tile lock_guard{-1, -1};              // where an enemy Combat Ant would guard the active lock
     uint64_t next_perimeter{}, fight_bomb_after{}, torch_hunt_after{};
 
@@ -509,8 +520,12 @@ struct CommanderBot::State {
     Tile pending_attack_anchor{-1, -1};                          // optional caller-supplied chase anchor
     int32_t pending_attack_leash{};                              // optional caller-supplied chase leash
     uint64_t rush_peel_after{};                                  // brief anti-spam throttle on rally moves
+    uint64_t rush_peel_chain_after{};                            // Phase 26.3: fast chain-hit anti-spam guard
+    uint64_t home_invasion_until{};                              // Phase 26.3: suppress economy stealing home rush defenders
     uint64_t shore_dodge_after{};                                // brief anti-spam throttle on shoreline dodges
     uint64_t cage_attack_after{};                                // brief anti-spam throttle on cage-alert focus-fire
+    bool hat_camped(const BotView& v, Tile t) const;
+    bool trapped_in_fire_cage(const BotView& v, const AntView& a) const;
     bool has_walkable_neighbor(const BotView& v, Tile t) const;
     bool can_reach_home(const BotView& v, const AntView& a) const;
     bool has_tight_home_fire_cage(const BotView& v) const;

@@ -617,4 +617,353 @@ void run_commander_p26_tests() {
             ASSERT_TRUE(heal_clicks == 0);
         }
     } TEST_END();
+
+    TEST_CASE("Commander P26.16 Live make_bot routes Easy/Medium/Hard to CommanderBot and answers alliance invites") {
+        for (const Level lv : {Level::Easy, Level::Medium, Level::Hard}) {
+            BotSpec spec;
+            spec.seat = 1;
+            spec.kind = "standard";
+            spec.level = lv;
+            const auto bot = make_bot(spec);
+            ASSERT_TRUE(bot != nullptr);
+            ASSERT_EQ(std::string(bot->kind()), std::string("commander"));
+            ASSERT_TRUE(dynamic_cast<const CommanderBot*>(bot.get()) != nullptr);
+        }
+        // Alliance invite handling: live CommanderBot responds with AllianceAccept or AllianceDeny.
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Worker, {10, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {45, 10});
+        sim.spawn_unit(2, sim::AntType::Worker, {10, 45});
+        sim.propose_alliance(1, 0);
+        Rig rig(sim, 0, Level::Hard, make_bot(BotSpec{0, "standard", Level::Hard}), 1, 1);
+        rig.run(40);
+        bool answered = false;
+        for (const auto& p : rig.proposed) {
+            if (p.second.type == CommandType::AllianceAccept || p.second.type == CommandType::AllianceDeny) {
+                answered = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(answered);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.17 Late-game fire-cage hatch guard prevents throwing a lead and trapped ants do not bounce CantGo") {
+        // Part A: with <2400 ticks left (or while leading tightly with 0 living Fire Ants), fire_caged does NOT hatch!
+        {
+            sim::SimulationEngine sim;
+            sim.init_test_world(60, 60, 7791, 1200 * sim::TICK_MS);  // 60 seconds left (< 2400 ticks)
+            sim.grid_mut().set_anthill(0, {4, 4});
+            sim.grid_mut().set_anthill(1, {50, 4});
+            add_pile(sim, 22, 12, 100, 25);
+            sim.set_player_score(0, 500);
+            sim.set_player_score(1, 220);
+            const uint32_t w = sim.spawn_unit(0, sim::AntType::Worker, {6, 8});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            rig.run(10);
+            cage_home_starts(sim, 0);
+            rig.run(240);
+            bool hatched = false;
+            int trapped_moves = 0;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::Hatch) hatched = true;
+                if (p.first > 30 && p.second.type == CommandType::GroupMove && has_ant(p.second, w) &&
+                    TileCoord{p.second.tile_x, p.second.tile_y}.chebyshev_dist({6, 6}) > 4) {
+                    ++trapped_moves;
+                }
+            }
+            ASSERT_FALSE(hatched);
+            ASSERT_EQ(trapped_moves, 0);
+        }
+        // Part B: mid-game leading by +100 with 0 living Fire Ants and no reachable Fire hat does not throw away lead.
+        {
+            sim::SimulationEngine sim;
+            sim.init_test_world(60, 60, 7792, 4800 * sim::TICK_MS);
+            sim.grid_mut().set_anthill(0, {4, 4});
+            sim.grid_mut().set_anthill(1, {50, 4});
+            add_pile(sim, 22, 12, 100, 25);
+            sim.set_player_score(0, 500);
+            sim.set_player_score(1, 400);
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 8});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            rig.run(10);
+            cage_home_starts(sim, 0);
+            rig.run(240);
+            bool hatched = false;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::Hatch) hatched = true;
+            }
+            ASSERT_FALSE(hatched);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.18 Permanent fire walls (timer == 0) never trigger relight_due statue freeze") {
+        sim::SimulationEngine sim;
+        sim.init_test_world(60, 60, 7793, 3000 * sim::TICK_MS);  // last 150s: walls are permanent (timer == 0)
+        sim.grid_mut().set_anthill(0, {4, 4});
+        sim.grid_mut().set_anthill(1, {50, 4});
+        add_pile(sim, 12, 12, 100, 25);
+        const uint32_t torch = sim.spawn_unit(0, sim::AntType::Fire, {42, 10});
+        sim.spawn_unit(0, sim::AntType::Worker, {8, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+        const MapInfo before(sim);
+        const auto& starts = before.hill(1).starts;
+        const auto open = MapInfo::walkable_mask(sim.grid(), 1);
+        for (int y = 0; y < 60; ++y) {
+            for (int x = 0; x < 60; ++x) {
+                const TileCoord t{x, y};
+                int32_t d = 1 << 20;
+                for (const TileCoord s : starts) d = std::min(d, s.chebyshev_dist(t));
+                if (d == 1 && open[static_cast<size_t>(y) * 60 + static_cast<size_t>(x)]) {
+                    sim.set_fire_at(t, 0u);  // permanent wall!
+                }
+            }
+        }
+        Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"thief_guard", 0}, {"ring_lock", 2}}), 1, 1);
+        rig.run(400);
+        // Zero torch standbys on permanent walls and Fire Ant actually harvests/moves instead of freezing!
+        ASSERT_EQ(rig.as<CommanderBot>().stats().torch_standbys, 0u);
+        bool torch_moved_home = false;
+        for (const auto& p : rig.proposed) {
+            if (p.second.type == CommandType::GroupMove && has_ant(p.second, torch) && p.second.tile_x < 25) {
+                torch_moved_home = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(torch_moved_home);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.19 Team opportunistic mid-game fire-lock fires when holding >=2 team Fire Ants after enemy Fire kill") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        add_pile(sim, 10, 30, 200, 10);
+        const uint32_t torch = sim.spawn_unit(0, sim::AntType::Fire, {40, 12});
+        sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+        sim.spawn_unit(2, sim::AntType::Fire, {10, 44});  // 2nd team Fire Ant!
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+        const uint32_t theirs = sim.spawn_unit(1, sim::AntType::Fire, {30, 40});
+        Rig rig(sim, 0, Level::Hard, p26_commander({{"torch_opportunist", 1}, {"bomber_meta", 0}, {"torch_hunt_reach", 0}}), 1, 1);
+        const auto& their = rig.map().hill(1);
+        rig.run(20);
+        sim.kill_unit(theirs);
+        bool locked = false;
+        for (int i = 0; i < 200 && !locked; ++i) {
+            rig.tick();
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupSpecial && has_ant(p.second, torch)) {
+                    for (const TileCoord s : their.starts) {
+                        if (s.chebyshev_dist({p.second.tile_x, p.second.tile_y}) <= 1) locked = true;
+                    }
+                }
+            }
+        }
+        ASSERT_TRUE(locked);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().torch_opportunist_plans > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.20 Anti-feeding, camped-hat skip, and repairing Fire Ant self-defense") {
+        // Part A: A lone Combat Ant does NOT contest a pile beside an enemy hill crowded by 5 enemy Workers.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 12, 12, 100, 10);   // safe home pile
+            add_pile(sim, 46, 10, 100, 25);   // enemy-hill pile (within 8 tiles of (50,4))
+            const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, {28, 10});
+            sim.spawn_unit(0, sim::AntType::Worker, {10, 10});
+            for (int i = 0; i < 5; ++i) sim.spawn_unit(1, sim::AntType::Worker, {45 + i % 3, 9 + i / 3});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"combat_harvest", 2}, {"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            rig.run(120);
+            bool dove_enemy_pile = false;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupMove && has_ant(p.second, combat) &&
+                    TileCoord{p.second.tile_x, p.second.tile_y}.chebyshev_dist({46, 10}) <= 3) {
+                    dove_enemy_pile = true;
+                }
+            }
+            ASSERT_FALSE(dove_enemy_pile);
+        }
+        // Part B: A Fire Ant repairing our east wall can still self-defend with an adjacent urgent GroupAttack.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_player_score(0, 400);
+            add_pile(sim, 20, 20, 100, 10);
+            const MapInfo map(sim);
+            const auto ring = east_tiles(map.hill(0));
+            sim.set_fire_at(ring[0], 6000u);  // latches maintain_wall & repairing (ring[1..2] open)
+            const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, {ring[1].x + 1, ring[1].y});
+            const uint32_t raider = sim.spawn_unit(1, sim::AntType::Thief, ring[1]);
+            (void)raider;
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(80);
+            bool fought_back = false;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupAttack && has_ant(p.second, fire) &&
+                    TileCoord{p.second.tile_x, p.second.tile_y} == ring[1]) {
+                    fought_back = true;
+                    break;
+                }
+            }
+            ASSERT_TRUE(fought_back);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.21 Thief guard mobilizes specialists when 0 Combat/Workers are free and ally_ring triggers at 1 theft with 0 ally Fire") {
+        // Part A: 0 Combat and 0 Workers, only a Bomber beside our open 300-pt hill when an enemy Thief closes in -> Bomber peels!
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_player_score(0, 300);
+            add_pile(sim, 30, 30, 200, 10);
+            const uint32_t bomber = sim.spawn_unit(0, sim::AntType::Bomber, {11, 7});
+            const uint32_t thief = sim.spawn_unit(1, sim::AntType::Thief, {15, 6});
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 8, 6));
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            bool bomber_attacked = false;
+            for (int i = 0; i < 80 && !bomber_attacked; ++i) {
+                rig.tick();
+                for (const auto& p : rig.proposed) {
+                    if (p.second.type == CommandType::GroupAttack && has_ant(p.second, bomber)) bomber_attacked = true;
+                }
+            }
+            ASSERT_TRUE(bomber_attacked);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().thief_guards > 0);
+        }
+        // Part B: 1 theft on a 200-pt ally with 0 Fire Ants triggers ally_ring even when ring_thefts == 4.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            sim.set_player_score(2, 200);
+            add_pile(sim, 14, 16, 200, 10);
+            sim.spawn_unit(0, sim::AntType::Fire, {12, 20});
+            sim.spawn_unit(0, sim::AntType::Worker, {12, 14});
+            sim.spawn_unit(2, sim::AntType::Worker, {14, 44});
+            const MapInfo map(sim);
+            const auto& ally_hill = map.hill(2);
+            sim.spawn_unit(1, sim::AntType::Thief, {ally_hill.raid.x + 1, ally_hill.raid.y});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"ring_keep", 1}, {"ally_ring", 1}, {"ring_thefts", 4},
+                                                        {"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(10);
+            sim.set_player_score(2, 150);  // 1 theft observed!
+            rig.run(120);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().ally_ring_plans > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.22 Outnumbered 4v6 home rush counter-focus-fires the lowest-HP invader instead of paralyzing") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 18, 18, 200, 25);
+        // 4 full-HP defending Workers near home entrance (6,6) vs 6 invading Workers (one wounded at 4 HP).
+        for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, {8 + i, 9});
+        const uint32_t weak = sim.spawn_unit(1, sim::AntType::Worker, {11, 7});
+        sim.get_unit(weak).hp = 4;
+        for (int i = 0; i < 5; ++i) sim.spawn_unit(1, sim::AntType::Worker, {12 + i % 3, 6 + i / 3});
+        Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+        rig.run(120);
+        bool focused_weak = false;
+        for (const auto& p : rig.proposed) {
+            if (p.second.type == CommandType::GroupAttack && p.second.ants.size() >= 3u &&
+                TileCoord{p.second.tile_x, p.second.tile_y}.chebyshev_dist({11, 7}) <= 1) {
+                focused_weak = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(focused_weak);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().rush_peels > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.23 #395 fixes: Knockback continuation avoids Withdraw, knockback-onto-bomb triggers step-off, and fire-caged rally stays inside") {
+        // Part A: An ant with an enemy bomb directly behind it and an adjacent enemy steps off instead of getting knocked onto the mine.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 40, 40, 100, 10);
+            const uint32_t w = sim.spawn_unit(0, sim::AntType::Worker, {20, 20});
+            sim.spawn_unit(1, sim::AntType::Worker, {19, 20});
+            sim.grid_mut().place_bomb(21u, 20u, 1u);  // enemy bomb 1 tile behind w along knockback vector!
+            // Part A: #395 knockback-onto-enemy-bomb awareness triggers step-off for vulnerable ant (<=6 HP).
+            sim.get_unit(w).hp = 6;
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(40);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().drown_dodges > 0);
+            const auto* u = snapshot_of(sim, w);
+            ASSERT_TRUE(u != nullptr && !(u->tile_x == 21 && u->tile_y == 20));
+        }
+        // Part B: While fire_caged, hill_points() never sets SetRallyPoint outside the fire ring.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 24, 18, 100, 25);
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 8});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            rig.run(10);
+            cage_home_starts(sim, 0);
+            rig.run(260);
+            const TileCoord rally = BotView::build(sim, 0, &rig.map()).hill_orders().rally;
+            ASSERT_TRUE(rally.x < 0 || rally.chebyshev_dist(rig.map().hill(0).entrance) <= 2);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.24 Phase 26.3 (#779): Live make_bot routes Easy/Medium/Hard to CommanderBot, and 187 brawls enforce human-fair focus_ticks pacing") {
+        // Part A: Live registry make_bot("standard") routes Easy, Medium, and Hard to CommanderBot.
+        for (const Level lvl : {Level::Easy, Level::Medium, Level::Hard}) {
+            BotSpec spec;
+            spec.kind = "standard";
+            spec.level = lvl;
+            const auto bot = make_bot(spec);
+            ASSERT_TRUE(bot != nullptr);
+            ASSERT_EQ(std::string(bot->kind()), std::string("commander"));
+        }
+        // Part B: In Kills187 with walking enemies (battle_started=true), every selection switch between distinct
+        // ant groups respects params.focus_ticks (no 4-5 separate ant micro-switches per second).
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_game_mode(sim::GameMode::Kills187);
+            const std::array<TileCoord, 6> ours{{{16, 16}, {17, 16}, {18, 16}, {16, 22}, {17, 22}, {18, 22}}};
+            for (const TileCoord t : ours) sim.spawn_unit(0, sim::AntType::Combat, t);
+            const std::array<TileCoord, 6> foes{{{24, 16}, {25, 16}, {26, 16}, {24, 22}, {25, 22}, {26, 22}}};
+            std::vector<uint32_t> enemy_ids;
+            for (const TileCoord t : foes) enemy_ids.push_back(sim.spawn_unit(1, sim::AntType::Combat, t));
+            // Order enemy ants to walk so battle_started triggers immediately on tick 1.
+            ASSERT_TRUE(sim.apply_command(command_of(CommandType::GroupMove, 1, enemy_ids, 20, 19)).status ==
+                        sim::CommandResult::Status::Applied);
+
+            const auto params = CommanderParams::for_level(Level::Hard);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.run(260);
+
+            std::vector<std::pair<uint64_t, std::vector<uint32_t>>> sent;
+            for (const auto& entry : rig.sent) {
+                if (entry.second.issuer != 0 || entry.second.ants.empty()) continue;
+                sent.emplace_back(entry.first, entry.second.ants);
+            }
+            ASSERT_TRUE(sent.size() >= 2u);
+            // Track parent focus selection the same way CommanderBot does (subsets of the active squad do not shrink
+            // focus), and verify every disjoint selection switch waits >= focus_ticks / 2 (400 ms on Hard).
+            const uint64_t min_switch = std::max<uint64_t>(1u, params.focus_ticks / 2u);
+            std::vector<uint32_t> active_focus = sent[0].second;
+            uint64_t last_switch_tick = sent[0].first;
+            for (size_t i = 1; i < sent.size(); ++i) {
+                size_t overlap = 0;
+                for (const uint32_t id : sent[i].second) {
+                    if (std::find(active_focus.begin(), active_focus.end(), id) != active_focus.end()) ++overlap;
+                }
+                const bool same_group = sent[i].second == active_focus ||
+                                        overlap == sent[i].second.size() || overlap >= 2u;
+                if (!same_group) {
+                    ASSERT_TRUE(sent[i].first >= last_switch_tick + min_switch);
+                    active_focus = sent[i].second;
+                }
+                last_switch_tick = sent[i].first;
+            }
+        }
+    } TEST_END();
 }

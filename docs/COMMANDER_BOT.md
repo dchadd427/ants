@@ -1,6 +1,39 @@
-# CommanderBot in the Arena
+# CommanderBot in the Arena and Live Play
 
-Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
+Issue #779 routes all live gameplay difficulties (`Easy`, `Medium`, and `Hard` via `make_bot()` in `src/ants_ai/bot.cpp`) to `CommanderBot`, keeping `StandardBot` strictly for internal `bot_arena` / `bot_watch` benchmarking and legacy `StandardBot`-specific unit tests.
+
+## Phase 26.3 All-Difficulty Live Routing, Replay Dissection Fixes & 187 Human Fairness (Closes #779)
+
+**TL;DR** Ships `CommanderBot` as the live opponent across `Easy`, `Medium`, and `Hard` (with Fog of War scouting via `ExploreTask` and alliance invitation handling via `team_up_answer`), fixes every root cause from the 1v2 staging replay and 1v1 human-rush playtests, enforces human-fair `Kills187` squad selection pacing, and splits Phases 18–22 into [CommanderBot Phases 18 to 22](COMMANDER_BOT_PHASES_18_22.md). All seven Phase 26 knobs at `0` remain bit-for-bit Phase 25 parity, and `StandardBot` remains untouched for Arena/Watch comparisons.
+
+- **All-Difficulty Live Routing, FoW & Alliances (`bot.cpp`, `arena.cpp`, `commander_bot.cpp`, `commander_steps.cpp`, `commander_economy.cpp`, `commander_dispatch.cpp`, `tools/bot_arena.cpp`, `tools/bot_watch.cpp`):** Routes live `make_bot()` (`"standard"` at `Easy`, `Medium`, `Hard`) to `CommanderBot` while `bot_arena` and `bot_watch` continue instantiating `StandardBot` explicitly for `"standard"`. Adds Fog of War `ExploreTask` scouting (strictly gated on `v.fog_of_war()` — zero effect in open-vision matches) and `team_up_answer()` alliance accept/deny handling.
+- **1v2 Staging & 1v1 Human-Rush Replay Dissection Fixes (`commander_survival.cpp`, `commander_torch.cpp`, `commander_squad.cpp`, `commander_bot.cpp`, `commander_routes.cpp`, `commander_roles.cpp`, `commander_support.cpp`, `commander_bomber.cpp`, `commander_combat_food.cpp`, `commander_thief_guard.cpp`, `commander_ring.cpp`, `commander_economy.cpp`, `commander_reflex.cpp`):**
+  - **Late-game fire-cage hatch guard & trapped `CantGo` park:** Delegates fire-caged hatching through `strategic_hatch()` (`lead_safe || thief_raiding`, `3,600`-tick floor when 0 Fire Ants and no reachable Fire hat unless a Thief threatens), blocks unreachable moves/attacks across `fire_caged` rings (`"fire_cage"`), parks trapped `CantGo` non-Fire ants, and keeps `SetRallyPoint` inside the fire ring.
+  - **Permanent fire-wall relight fix & 2v2 opportunistic lock:** Skips permanent (`timer == 0`) or outlasting walls in `relight_due()`, returns `true` on open occupied ring tiles, and enables 2v2 opportunistic mid-game enemy-hill fire locks after a confirmed enemy Fire Ant kill when holding `>= 2` team Fire Ants or a shut own east ring.
+  - **All-in rush peel, Knockback continuation & anti-feeding:** Fixes `step_rush_peel()` to counter-focus-fire the lowest-HP invader on all-in multi-ant home rushes (`>= 55%` local power, `all_in_rush` fast re-order + `home_invasion_until`), keeps `SquadPhase::Engage` alive across victim `Knockback` flights instead of withdrawing, expands lone-defender `Defend` to `<= 10` tiles, adds vulnerable (`<= 6` HP) knockback-onto-enemy-bomb step-off, blocks `attack_ally` stacked-tile clicks (`0` filtered orders in 2v2), adds `hat_camped()` anti-camp/shoreline hat trap checks, lets repairing Fire Ants self-defend at `d <= 1`, mobilizes open-map specialists/carriers in `guard_hill()` when 0 fighters/workers are available, and adds 1-theft 0-ally-Fire `ally_ring` coverage.
+- **Human-Fair `Kills187` Selection Pacing (`commander_steps.cpp`, `commander_bot.cpp`, `commander_dispatch.cpp`):** Stops wiping `next_focus` every tick once `battle_started` trips in `Kills187`, groups default brawls into cohesive 3–4 ant squads (`per_target = 3, crowd = 4`), preserves parent squad selection across same-squad mid-swing follow-ups, and enforces `focus_ticks / 2` (`400 ms` Hard / `1.1 s` Medium / `3.0 s` Easy) on every disjoint group switch.
+
+### Phase 26.3 Benchmarks (`bot_arena`, Hard unless noted, mirrored seats, `0` filtered / `0` rejected)
+
+| Matchup | Phase 26.2 | Phase 26.3 | Avg Score (Delta) |
+| --- | ---: | ---: | ---: |
+| `ISLANDS 1v1` vs P25 (40g, seeds 1–20) | 67.5% (+235) | **28W-0D-12L (70.0%)** | 2551.8 vs 2268.2 (**+283.6**) |
+| `ISLANDS 1v1` vs `standard:hard` (40g) | 62.5% (+103) | **25W-0D-15L (62.5%)** | 2587.8 vs 2483.0 (**+104.8**) |
+| `ISLANDS 2v2` vs P25 (24g, `--teams 0+3`) | 75.0% (+499) | **18W-0D-6L (75.0%)** | 3058.3 vs 2495.4 (**+562.9**) |
+| `TREASURE 1v1` vs P25 (32g) | 62.5% (+185) | **20W-0D-12L (62.5%)** | 2535.2 vs 2425.2 (**+110.0**) |
+| `TREASURE 2v2` vs P25 (24g, `--teams 0+3`) | 66.7% (+230) | **12W-0D-12L (50.0%)** | 4274.6 vs 4143.1 (**+131.5**) |
+| `TREASURE 2v2` vs `standard:hard` (24g) | 62.5% (+442) | **17W-0D-7L (70.8%)** | 4434.4 vs 3837.5 (**+596.9**) |
+| `SMALL 1v1` vs P25 (24g) | 54.2% | **16W-0D-8L (66.7%)** | 1556.0 vs 1495.0 (**+61.0**) |
+| `TINY 1v1` vs P25 (24g) | 50.0% | **12W-0D-12L (50.0%)** | 1470.8 vs 1472.1 (-1.3) |
+| `187` 4-map 1v1 vs P25 (80g, human-fair pacing) | 51.0% | **38W-2D-40L (48.8%)** | 7.5 vs 7.5 (**0.0**) |
+| `cager:hard` [TREASURE] (16g) | 75.0% (+727) | **14W-0D-2L (87.5%)** | 1572.8 vs 456.2 (**+1116.6**) |
+| `bombscreen:hard` [TREASURE] (16g) | 75.0% (+427) | **15W-0D-1L (93.8%)** | 1804.4 vs 938.4 (**+866.0**) |
+| `rusher6:hard` [TREASURE] (16g) | 100.0% | **15W-0D-1L (93.8%)** | 1785.3 vs 166.9 (**+1618.4**) |
+| `shover:hard` [TREASURE] (16g) | 87.5% | **13W-0D-3L (81.2%)** | 2152.5 vs 1429.7 (**+722.8**) |
+| `rusher` / `aggressor` / `saboteur` / `gang` (64g) | 62-2 (96.9%) | **62W-0D-2L (96.9%)** | 16-0 / 16-0 / 16-0 / 14-2 |
+| Difficulty Ladder: `Med vs Easy` / `Hard vs Med` (24g each) | — | **79.2% / 91.7%** | +273.7 / +592.5 |
+
+Verification: strict GCC 15 (`0` warnings), strict Emscripten `em++` across 25 `ants_ai` translation units (`0` warnings), `test_ai` **911/911** (`939,784` assertions, `P26.1`–`P26.24`), `test_fog_bots` **9/9** (`4,458` assertions), `test_ai_islands` **3/3** (`109` assertions), `bot_arena --selftest` **193/193**, `test_server` **365/365** (`394,674` assertions), `test_replay` **54/54** (`14,923` assertions), `league.py --smoke` **11/11**, `check_hygiene.py` / `check_portable_paths.py` / `library_guard.py` / `test_hygiene.py` + `test_mutant_specs.py` (**78/78**), and LF `mutate.py --check` across all **11** touching mutant specs (**291/291** applied, `0` inapplicable).
 
 ## Phase 26.2 ISLANDS, 2v2 Deadlock/Tactics & Human-Exploit Bench Bots (Refs #724)
 

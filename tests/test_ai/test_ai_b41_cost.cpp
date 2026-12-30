@@ -174,7 +174,7 @@ void run_b41_cost_tests() {
                 ASSERT_TRUE(within_budget(ticks, p));
                 ASSERT_EQ(ticks.size(), static_cast<size_t>(r.seats[seat].stats.released));
                 ASSERT_TRUE(r.seats[seat].stats.rejected == 0 && r.seats[seat].stats.filtered == 0);                  // nothing that a person could not click, nothing refused by the engine
-                ASSERT_TRUE(r.seats[seat].spec.kind == "standard" && r.seats[seat].runs == "standard" && !r.seats[seat].style.empty());
+                ASSERT_TRUE(r.seats[seat].spec.kind == "standard" && r.seats[seat].runs == "commander" && !r.seats[seat].style.empty());
             }
             const ArenaResult again = play_match(spec);
             ASSERT_TRUE(again.hash == r.hash && again.checkpoints == r.checkpoints && again.log.size() == r.log.size());          // bit-reproducible, styles and all

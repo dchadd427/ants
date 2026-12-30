@@ -735,6 +735,9 @@ void run_gate_goal_tests() {
                 b.kind = "standard";
                 b.level = lvl;
                 spec.bots.push_back(b);
+                spec.factory = [](const BotSpec& s) -> std::unique_ptr<Bot> {
+                    return std::make_unique<StandardBot>(s.level, s.style);
+                };
                 const ArenaResult r = play_match(spec);
                 ASSERT_TRUE(r.error.empty());
                 ASSERT_EQ(r.seats.size(), 1u);
@@ -760,6 +763,9 @@ void run_gate_goal_tests() {
                 b.level = Level::Medium;
                 spec.bots.push_back(b);
             }
+            spec.factory = [](const BotSpec& s) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(s.level, s.style);
+            };
             const ArenaResult r = play_match(spec);
             ASSERT_TRUE(r.error.empty());
             ASSERT_TRUE(r.seats[1].score >= 100);
@@ -1323,6 +1329,9 @@ void run_gate_goal_tests() {
                             owner[i] = now ? e.grid().get_cell(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).interactive_owner : uint8_t{255};
                         }
                     }
+                };
+                spec.factory = [](const BotSpec& s) -> std::unique_ptr<Bot> {
+                    return std::make_unique<StandardBot>(s.level, s.style);
                 };
                 const ArenaResult r = play_match(spec);
                 ASSERT_TRUE(r.error.empty());

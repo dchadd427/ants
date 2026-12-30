@@ -5,8 +5,11 @@
 #include <cstdlib>
 
 #include "ants_ai/contact_eta.hpp"
+#include "commander_util.hpp"
 
 namespace ants::ai {
+
+using commander_util::power;
 
 bool CommanderBot::State::repair(const BotView& v, Orders& out) {
     if (!repairing) return false;
@@ -25,7 +28,24 @@ bool CommanderBot::State::repair(const BotView& v, Orders& out) {
                     aside.move({a.id}, step, Priority::Urgent);
                     if (issue(v, out, aside.intents().front())) return true;
                 }
-            } else if (cast(v, out, a, m, t, Action::Ignite)) return true;
+            } else {
+                if (params.peel_defense && a.hp >= 5 && a.tile.chebyshev_dist(t) <= 3) {
+                    const AntView* blocker = nullptr;
+                    for (const AntView* e : enemies(v)) {
+                        if (e->tile == t && threat_ok(v, *e, kSkipHats | kSkipMound)) {
+                            blocker = e;
+                            break;
+                        }
+                    }
+                    if (blocker && (blocker->type == Type::Thief || blocker->type == Type::Worker ||
+                                    power(a) + ally_strength(v, t, 2) >= enemy_strength(v, t, 2))) {
+                        Orders peel;
+                        peel.attack({a.id}, t, Priority::Urgent, true);
+                        if (issue(v, out, peel.intents().front())) return true;
+                    }
+                }
+                if (cast(v, out, a, m, t, Action::Ignite)) return true;
+            }
         }
     }
     return false;
@@ -210,11 +230,19 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             return m.second.retry > v.tick() && m.second.site.chebyshev_dist(p.tile) <= 2;
         })) continue;
         const bool urgent_fire_hat = params.cage_breach && fire_caged && p.kind == Type::Fire;
+        if (!urgent_fire_hat && hat_camped(v, p.tile)) {
+            ++stats.camped_hats_skipped;
+            continue;
+        }
+        const auto& home_hill = v.map()->hill(v.seat());
         for (const auto& a : v.mine()) {
             if ((long_haul || crossing.active()) && (v.has_pending_path(a.id) || v.tick() < members[a.id].retry)) continue;
             const bool type_ok = a.type == Type::Worker || (urgent_fire_hat && a.type != Type::Fire);
             if (!urgent_fire_hat && (assignment(a.id) != Role::Economy || members[a.id].role != Role::Economy || members[a.id].action != Action::Harvest)) continue;
             if (!type_ok || !a.idle() || a.holding || a.tile.chebyshev_dist(p.tile) >= distance) continue;
+            if (params.peel_defense && !urgent_fire_hat && v.tick() < home_invasion_until &&
+                home_hill.present && a.tile.chebyshev_dist(home_hill.entrance) <= 14 && a.tile.chebyshev_dist(p.tile) > 4) continue;
+            if (trapped_in_fire_cage(v, a) && EngineWalks(v).click(a, p.tile) == EngineWalks::Walk::None) continue;
             distance = a.tile.chebyshev_dist(p.tile);
             worker = &a;
             choice = &p;

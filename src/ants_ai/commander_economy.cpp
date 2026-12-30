@@ -33,6 +33,25 @@ CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, 
     if (minefield && a.hp <= GateInfo::kBombHp) return Owner::MineSafe;
     if (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) return Owner::Lockout;
     if (pursuit && a.type == Type::Swimmer) return Owner::Pursuit;
+    // Phase 26.3: trapped non-Fire ants inside a dynamic fire cage must not spam unreachable harvest clicks (CantGo loop).
+    if (params.cage_breach && fire_caged && a.type != Type::Fire && trapped_in_fire_cage(v, a)) return Owner::Order;
+    // Phase 26.3: hold an idle Combat attacker off food during its combo victim's brief knockback/stun flight so it chains hits.
+    if (params.peel_defense && a.type == Type::Combat && a.idle() && m.memory.combo_target != 0 && v.tick() < m.memory.combo_until) {
+        for (const AntView* e : enemies(v)) {
+            if (e->id == m.memory.combo_target && e->tile.chebyshev_dist(a.tile) <= 5 &&
+                (e->state == sim::UnitState::Knockback || e->state == sim::UnitState::Stunned) &&
+                threat_ok(v, *e, kTargetable)) {
+                return Owner::Order;
+            }
+        }
+    }
+    // Phase 26.3: while repelling an active home rush, keep healthy nearby home defenders off food so economy()
+    // cannot yank them back onto Cheerios between focus-fire swings.
+    if (params.peel_defense && v.tick() < home_invasion_until && a.hp >= 3 && !a.holding && !a.carried_points &&
+        v.map()->hill(v.seat()).present && a.tile.chebyshev_dist(v.map()->hill(v.seat()).entrance) <= 14 &&
+        (a.type == Type::Worker || a.type == Type::Combat)) {
+        return Owner::Squad;
+    }
     // Phase 23 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting.
     const bool squad_hold = m.role == Role::Assault && (contested || defend_until > v.tick());
     if (squad_hold && !(m.action == Action::Harvest && squad_free(v, a))) return Owner::Squad;
@@ -119,6 +138,7 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         }
     }
     if (reserve && keep_reserve(v, out)) return;
+    if (v.fog_of_war() && dispatch_explore(v, out)) return;
     dispatch_task(harvest, v, out);
 }
 

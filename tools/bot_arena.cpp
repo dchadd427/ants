@@ -462,15 +462,16 @@ std::unique_ptr<ai::Bot> arena_factory(const ai::BotSpec& spec) {
         return diag_wrap(std::make_unique<ai::StandardBot>(spec.level, spec.style, [keys](ai::LevelPlan& p) { apply_tuning(p, keys); }), spec);
     }
     if (std::unique_ptr<ai::Bot> bench = ai::bench::make_bench_bot(spec.kind, spec.level)) return bench;      // aggressor, aggressor2, rusher, saboteur, aggr1 .. aggr9, gang
-    if (spec.kind == "standard" && !g_tune.empty()) {
-        std::vector<std::pair<std::string, int64_t>> keys = g_tune;
-        return diag_wrap(std::make_unique<ai::StandardBot>(spec.level, spec.style, [keys](ai::LevelPlan& p) { apply_tuning(p, keys); }), spec);
+    if (spec.kind == "standard") {
+        if (!g_tune.empty()) {
+            std::vector<std::pair<std::string, int64_t>> keys = g_tune;
+            return diag_wrap(std::make_unique<ai::StandardBot>(spec.level, spec.style, [keys](ai::LevelPlan& p) { apply_tuning(p, keys); }), spec);
+        }
+        auto sb = std::make_unique<ai::StandardBot>(spec.level, spec.style);
+        if (std::getenv("BOT_DIAG") != nullptr) return diag_wrap(std::move(sb), spec);
+        return sb;
     }
-    std::unique_ptr<ai::Bot> made = ai::make_bot(spec);
-    if (made != nullptr && spec.kind == "standard" && std::getenv("BOT_DIAG") != nullptr) {                  // (the experiments count what a registry bot does too)
-        return diag_wrap(std::unique_ptr<ai::StandardBot>(static_cast<ai::StandardBot*>(made.release())), spec);
-    }
-    return made;
+    return ai::make_bot(spec);
 }
 
 bool parse_args(const std::vector<std::string>& a, Options& o, std::string& err) {

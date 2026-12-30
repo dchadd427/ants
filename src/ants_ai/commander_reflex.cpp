@@ -244,8 +244,12 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
         bool adjacent = false;
         for (const auto& a : v.mine()) {
             const auto d = a.tile.chebyshev_dist(e.tile);
-            if (d > 1 && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
-            if (d > 1 && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
+            const bool combo_follow = params.peel_defense && a.type == Type::Combat && a.idle() &&
+                members[a.id].memory.combo_target == e.id && v.tick() < members[a.id].memory.combo_until &&
+                e.state != sim::UnitState::Knockback && e.hp <= 4 && d <= 5 &&
+                !(params.chase_leash && near_enemy_hill_danger(v, a, &e));
+            if (d > 1 && !combo_follow && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
+            if (d > 1 && !combo_follow && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
                 d > (stranded ? 8 : a.type == Type::Combat ? combat_reach : 1))) continue;
             // Phase 20: in coordinated team play a Worker leaves an empty enemy Worker alone (team_worker_fights).
             if (spare_workers && a.type != Type::Combat && e.type == Type::Worker && !e.holding) continue;

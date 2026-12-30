@@ -532,6 +532,9 @@ void run_brawl_tests() {
                 b.level = Level::Hard;
                 s.bots.push_back(b);
             }
+            s.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(b.level, b.style);
+            };
             std::map<uint64_t, std::vector<std::array<int, 3>>> seen;                             // tick -> (team, x, y) of every ant, until the first orders have left
             s.on_tick = [&seen](const sim::SimulationEngine& sim) {
                 if (sim.current_tick() > 150) return;

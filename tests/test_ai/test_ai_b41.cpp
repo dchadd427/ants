@@ -1683,6 +1683,7 @@ void run_b41_tests() {
             spec.extra_kinds = {"aggressor2"};
             spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
                 if (b.kind == "aggressor2") return std::make_unique<bench::AggressorBot>(2);
+                if (b.kind == "standard") return std::make_unique<StandardBot>(b.level, b.style);
                 return make_bot(b);
             };
             size_t thieves_of_ours = 0;
@@ -1793,6 +1794,9 @@ void run_b41_tests() {
                 b.level = seat == 0 ? Level::Hard : Level::Medium;
                 spec.bots.push_back(b);
             }
+            spec.factory = [](const BotSpec& b) -> std::unique_ptr<Bot> {
+                return std::make_unique<StandardBot>(b.level, b.style);
+            };
             size_t ours = 0;
             spec.inspect = [&](const sim::SimulationEngine& e) {
                 for (const sim::AntSnapshot& a : e.get_world_state().ants) ours += a.player_id == 0 && a.raw_type == sim::AntType::Thief ? 1u : 0u;
