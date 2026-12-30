@@ -511,7 +511,7 @@ test('Issue #16 & #14: ui_modals unifies signed-in Discord Profile card and pers
   assert.equal(getEl('settingsProfileTag').textContent, '[bLiNd]');
   assert.equal(getEl('settingsProfileTag').classList.contains('hidden'), false);
   assert.equal(getEl('settingsProfileNick').textContent, 'dAwGy');
-  assert.equal(getEl('settingsProfileProviderBadge').textContent, 'Discord');
+  assert.equal(getEl('settingsProfileProviderBadge').textContent, 'Account');
 
   // Adjust Lobby & UI Audio controls
   getEl('sliderUiAudioVol').value = '45';

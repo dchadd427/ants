@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from . import limits as limitmod, shards as shardsmod
 from .store import mariadb_conn
+from .mailer import Mailer
 
 ACCOUNT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")           # a Discord id: digits, no leading zero
 CLIENT_ID = re.compile(r"[0-9]{5,30}\Z")                 # the number of the Discord application
@@ -46,6 +47,7 @@ class Config:
     role_images: str = dataclasses.field(default="", repr=False)            # the role that lets a person post images (docs/HUB_IMAGES.md): its id is only in the stack's environment, never printed
     role_recheck_seconds: int = RECHECK_SECONDS
     owner: str = dataclasses.field(default="", repr=False)                  # one account id that is always an administrator, whatever Discord says (or does not)
+    mailer: Mailer = dataclasses.field(default_factory=Mailer, repr=False, compare=False)
     test_login: bool = False
     turnstile_site_key: str = dataclasses.field(default="", repr=False)
     turnstile_secret_key: str = dataclasses.field(default="", repr=False)
@@ -223,6 +225,7 @@ def load(env):
     if not 0 <= port <= 65535:
         raise ConfigError("ANTS_HUB_PORT must be 0 to 65535")
     cfg = Config(host=env.get("ANTS_HUB_HOST", "127.0.0.1"), port=port, db=env.get("ANTS_HUB_DB", "/data/hub.db"), origin=parse_origin(env.get("ANTS_HUB_PUBLIC_URL", "")),
+                 mailer=Mailer(env),
                  test_login=env.get("ANTS_HUB_TEST_LOGIN", "") == "1",
                  turnstile_site_key=env.get("ANTS_TURNSTILE_SITE_KEY", "").strip(),
                  turnstile_secret_key=env.get("ANTS_TURNSTILE_SECRET_KEY", "").strip(),

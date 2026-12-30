@@ -776,7 +776,7 @@ class TheSiteConfiguration(Scratch):
         self.assertEqual(text.count("resolver_timeout 1s;"), text.count("resolver 127.0.0.11"), "a game server that is not there is not waited for for 30 seconds where Docker's resolver is not")
         start, end = wd.location_block(text, "location = /hub/config {")
         self.assertIn("access_log off;", text[start:end])
-        self.assertEqual(text.count("access_log off;"), 56)          # (the server block, /healthz, the doors rewritten from /var/log/ants/web.log, and all unlogged hub/AI/discord/shards/analytics/picture/image/login/rejoin/settings doors)
+        self.assertEqual(text.count("access_log off;"), 57)          # (the server block, /healthz, the doors rewritten from /var/log/ants/web.log, and all unlogged hub/AI/discord/shards/analytics/picture/image/login/rejoin/settings doors)
 
     def test_the_list_of_maps_is_answered_from_a_file_and_the_rest_of_the_conf_is_as_it_was(self):
         plain = wd.site_config(read("docker", "nginx.conf"), "/w/fs", "/w/cache", 1234)

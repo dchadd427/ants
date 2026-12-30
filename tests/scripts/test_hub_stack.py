@@ -185,6 +185,7 @@ class TheServices(unittest.TestCase):
         self.assertIn("ants-internal", top_level_keys(stack, "networks"))
 
     def test_the_settings_it_is_given(self):
+        smtp_vars = tuple("ANTS_HUB_SMTP_" + key for key in ("HOST", "PORT", "TLS", "USER", "PASS", "FROM"))
         db_vars = (
             "ANTS_DB_ANALYTICS", "ANTS_DB_CA_FILE", "ANTS_DB_HOST", "ANTS_DB_HUB", "ANTS_DB_PASSWORD",
             "ANTS_DB_PASSWORD_ANALYTICS", "ANTS_DB_PASSWORD_HUB", "ANTS_DB_POOL_SIZE", "ANTS_DB_PORT",
@@ -193,7 +194,7 @@ class TheServices(unittest.TestCase):
         for name, text in self.files.items():
             hub = service(text, "ants-hub")
             self.assertEqual(sorted(re.findall(r"(?m)^      (ANTS_[A-Z_]+):", hub)), sorted([
-                "ANTS_ADMIN_GATE_SECRET", *db_vars, "ANTS_DISCORD_BRIDGE", "ANTS_DISCORD_BRIDGE_GUILD", "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL",
+                "ANTS_ADMIN_GATE_SECRET", *smtp_vars, *db_vars, "ANTS_DISCORD_BRIDGE", "ANTS_DISCORD_BRIDGE_GUILD", "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL",
                 "ANTS_TURNSTILE_SITE_KEY", "ANTS_TURNSTILE_SECRET_KEY",
                 "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_CLIENT_ID", "ANTS_HUB_DISCORD_CLIENT_SECRET",
                 "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_GAME_ADMIN_URL", "ANTS_HUB_IMAGE_CONVERTER_URL", "ANTS_HUB_IMAGE_DIR",
@@ -201,7 +202,7 @@ class TheServices(unittest.TestCase):
                 "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_RECHECK_SECONDS",
                 "ANTS_HUB_TRUSTED_PROXIES", "ANTS_SERVER_SHARDS", "ANTS_SERVER_SHARDS_POLL_SECONDS",
             ]), name)
-            for secret in ("ANTS_TURNSTILE_SITE_KEY", "ANTS_TURNSTILE_SECRET_KEY", "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_OWNER", "ANTS_ADMIN_GATE_SECRET", *db_vars):
+            for secret in ("ANTS_TURNSTILE_SITE_KEY", "ANTS_TURNSTILE_SECRET_KEY", "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_OWNER", "ANTS_ADMIN_GATE_SECRET", *smtp_vars, *db_vars):
                 self.assertIn("%s: ${%s:-}\n" % (secret, secret), hub + "\n", name)                  # (secrets and optional external MariaDB settings come from the stack's environment only, empty by default)
             self.assertIn("ANTS_HUB_TRUSTED_PROXIES: ${ANTS_HUB_TRUSTED_PROXIES:-${ANTS_TRUSTED_PROXIES:-}}\n", hub + "\n", name)
             self.assertNotIn("ANTS_HUB_ADMIN_GATE_SECRET", hub, name)

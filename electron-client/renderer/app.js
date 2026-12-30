@@ -2449,14 +2449,14 @@
     left.appendChild(createLockIconSvg('chat-auth-lock-ico'));
 
     const copy = el('div', 'chat-auth-lock-copy');
-    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in the main lobby');
+    const title = el('span', 'chat-auth-lock-title', 'Sign in to chat in the main lobby');
     const sub = el('span', 'chat-auth-lock-sub', 'You can still play and watch without signing in \u00b7 Room chat is open to guests');
 
     copy.appendChild(title);
     copy.appendChild(sub);
     left.appendChild(copy);
 
-    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign in with Discord');
+    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign in');
     signInBtn.id = 'btnGlobalChatDiscordSignIn';
     signInBtn.type = 'button';
     signInBtn.addEventListener('click', handleDiscordLogin);
@@ -2493,11 +2493,11 @@
       } else if (w <= 860) {
         input.placeholder = signedIn
           ? `Message as ${getActivePlayerName()}...`
-          : 'Sign in with Discord to chat';
+          : 'Sign in to chat';
       } else {
         input.placeholder = signedIn
           ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention, # channel)`
-          : 'Sign in with Discord to chat in the main lobby';
+          : 'Sign in to chat in the main lobby';
       }
     }
     if (roomInput) {
@@ -7850,7 +7850,7 @@
 
   function describeHubError(code) {
     switch (String(code || '')) {
-      case 'login': return 'Sign in with Discord to send messages.';
+      case 'login': return 'Sign in to send messages.';
       case 'rate': return 'Slow down — you are sending messages too quickly.';
       case 'quota': return 'You reached your hourly or daily chat limit.';
       case 'muted': return 'You are currently muted in global chat.';
@@ -9206,7 +9206,7 @@
       state.guestAuthRetry = false;
       if (res.devUser) state.devUser = res.devUser;
       markInitialAuthResolved(true);
-      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
+      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in!');
       updateProfileHeader();
       if (state.activeView === 'lobby') renderLobbyView();
       connectGlobalChat();
@@ -10567,6 +10567,7 @@
     });
     $('chatTabGlobal').addEventListener('click', () => setActiveChatTab('global'));
     $('chatTabRoom').addEventListener('click', () => setActiveChatTab('room'));
+    $('btnLinkedMethods')?.addEventListener('click', () => platform.loginDiscord());
     $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
     $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
     const adminBtn = $('btnAdminPanel');
@@ -10774,7 +10775,7 @@
       if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthenticated) {
         try { state.ws.send(JSON.stringify({ t: 'say', text })); } catch (_err) { showToast('Could not send message.', true); }
       } else if (state.wsConnected && !state.wsAuthenticated) {
-        appendGlobalChatLine('System', 'Sign in with Discord to send messages.', 'sys');
+        appendGlobalChatLine('System', 'Sign in to send messages.', 'sys');
       } else {
         appendGlobalChatLine('System', 'Chat is offline right now.', 'sys');
       }

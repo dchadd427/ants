@@ -130,6 +130,7 @@ class Pictures:
     """The fetch, the pacing and the serving. `offer` is what the login calls; `serve` is the route of /hub/pic/<name>.png."""
 
     def __init__(self, store, discord, limits, log, clock, token="", roles=None):
+        self.resolve_discord = None
         self.store, self.discord, self.limits, self.log, self.clock = store, discord, limits, log, clock
         self.token = token                                   # the bot's token (None or empty: no lookup of a person's profile; the login and the roles' check still hand codes over)
         self.roles = roles                                   # hub/roles.py Roles (its answers carry codes; its bucket lends the lookups their turns) or None
@@ -418,7 +419,10 @@ class Pictures:
         if not await self.turn() or not await self._run_db(self.allowed, account):
             return False, None                                   # (no turn; or the picture was switched off, hidden, the person banned or logged out while the request waited: no call)
         try:
-            status, data, rl = await self.discord.user(account, self.token)
+            discord_id = await self.resolve_discord(account) if self.resolve_discord else account
+            if discord_id is None:
+                return False, None
+            status, data, rl = await self.discord.user(discord_id, self.token)
         except discordmod.DiscordError:
             self.tell("down")
             return False, None
@@ -435,7 +439,7 @@ class Pictures:
             self.note_look(key)                                  # (Discord does not know the account: nothing to change, and not asked again for a day)
         elif status in (401, 403):
             self.hold_until = max(self.hold_until, now + 600.0)
-        valid, code = discordmod.Discord.avatar_code(data.get("avatar")) if status == 200 and "avatar" in data and data.get("id") == account else (False, None)
+        valid, code = discordmod.Discord.avatar_code(data.get("avatar")) if status == 200 and "avatar" in data and data.get("id") == discord_id else (False, None)
         if not valid:
             self.tell("down")
             return False, None
@@ -489,7 +493,10 @@ class Pictures:
     async def fetch(self, account, avatar, key=None):
         """One fetch, check and keeping, ending in one line of the log. Nothing changes when it fails, but for a 404 (the picture went away at Discord), which deletes the older copy."""
         try:
-            status, content_type, body = await self.discord.picture(account, avatar)
+            discord_id = await self.resolve_discord(account) if self.resolve_discord else account
+            if discord_id is None:
+                return
+            status, content_type, body = await self.discord.picture(discord_id, avatar)
         except discordmod.DiscordError as e:
             if e.kind == "big":
                 self.give_up(key, avatar)

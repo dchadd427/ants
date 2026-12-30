@@ -55,6 +55,49 @@ class TableSpec:
 
 HUB_TABLE_SPECS = (
     TableSpec(
+        name="email_accounts",
+        columns=('account', 'email', 'password_hash', 'created', 'email_verified_at'),
+        primary_key=('account',),
+        int_columns=('created', 'email_verified_at'),
+        lazy=True,
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `email_accounts` (
+    `account` VARCHAR(20) PRIMARY KEY,
+    `email` VARCHAR(254) NOT NULL UNIQUE,
+    `password_hash` VARCHAR(180) NOT NULL,
+    `created` BIGINT NOT NULL,
+    `email_verified_at` BIGINT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="email_tokens",
+        columns=('digest', 'account', 'purpose', 'expires'),
+        primary_key=('digest',),
+        int_columns=('expires',),
+        lazy=True,
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `email_tokens` (
+    `digest` VARCHAR(64) PRIMARY KEY,
+    `account` VARCHAR(20) NOT NULL,
+    `purpose` VARCHAR(10) NOT NULL,
+    `expires` BIGINT NOT NULL,
+    KEY `tokens_account` (`account`),
+    KEY `tokens_expiry` (`expires`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="discord_links",
+        columns=('discord_id', 'account'),
+        primary_key=('discord_id',),
+        int_columns=(),
+        lazy=True,
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `discord_links` (
+    `discord_id` VARCHAR(20) PRIMARY KEY,
+    `account` VARCHAR(20) NOT NULL UNIQUE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
         name="meta",
         columns=("k", "v"),
         primary_key=("k",),
