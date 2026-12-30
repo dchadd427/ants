@@ -246,39 +246,66 @@ def synth_combat_foley(kind: str, tag: str, pitch_mul: float = 1.0) -> np.ndarra
     if kind in ("melee", "melee_alt", "heavy"):
         heavy = kind == "heavy"
         alt = kind == "melee_alt"
-        dur = 0.34 if heavy else 0.27
+        dur = 0.34 if heavy else 0.26
         n = int(round(dur * SR))
-        # Tight air cut
-        cut = dsp.butter_bp(dsp.pink_noise(rng, n), 280.0 * pitch_mul, 1850.0 * pitch_mul) * dsp.adsr_exp(n, 0.008, 0.032)
-        hit_n = n - int(0.020 * SR)
+        onset_s = 0.014 if heavy else 0.008
+        onset_i = int(round(onset_s * SR))
+        # Crisp pre-impact weapon/limb air swipe
+        cut = dsp.butter_bp(dsp.pink_noise(rng, n), 380.0 * pitch_mul, 2600.0 * pitch_mul) * dsp.adsr_exp(n, 0.004, 0.024)
+        hit_n = n - onset_i
         hit_t = dsp.time_grid(hit_n / SR)
-        f0 = (96.0 if heavy else (148.0 if alt else 126.0)) * pitch_mul
-        body = np.tanh(1.75 * dsp.chirp_osc(hit_t, f0, f0 * 0.38, curve=0.48)) * dsp.adsr_exp(hit_n, 0.0007, 0.062 if heavy else 0.042)
+        # 1. Meaty chest + mid-low body punch (sits across 50-260 Hz so every speaker system slams)
+        f0 = (175.0 if heavy else (235.0 if alt else 210.0)) * pitch_mul
+        f_end = (44.0 if heavy else 72.0) * pitch_mul
+        body = np.tanh(2.1 * dsp.chirp_osc(hit_t, f0, f_end, curve=0.42, harmonics=((1.0, 1.0), (2.0, 0.52), (3.0, 0.22))))
+        body *= dsp.adsr_exp(hit_n, 0.0005, 0.082 if heavy else 0.052)
+        if heavy:
+            # Extra crushing sub-concussion weight for Combat Ant HeavyPunch balanced with strong mid-armor crack
+            sub_smash = np.tanh(1.9 * dsp.chirp_osc(hit_t, 108.0 * pitch_mul, 36.0 * pitch_mul, curve=0.40))
+            sub_smash *= dsp.adsr_exp(hit_n, 0.0008, 0.075)
+            body = 0.55 * body + 0.42 * sub_smash
+        # 2. Sharp 450-3,600 Hz chitin-shell fracture & gauntlet crack (1.4 ms hammer pulse normalized for true mid-range punch)
         exc = np.zeros(hit_n, dtype=np.float64)
-        exc[2] = 1.0
-        exc[int(0.0035 * SR)] = -0.62
-        chitin = dsp.modal_bank(
-            exc,
-            [380.0 * pitch_mul, 840.0 * pitch_mul, 1760.0 * pitch_mul],
-            [0.016, 0.010, 0.006],
-            [1.0, 0.85, 0.50],
+        plen = max(6, int(0.0014 * SR))
+        pulse = np.sin(np.linspace(0.0, np.pi, plen)) ** 1.3
+        exc[:plen] += pulse
+        off2 = int(0.0042 * SR)
+        if off2 + plen < hit_n:
+            exc[off2 : off2 + plen] -= 0.82 * pulse
+        if heavy:
+            off3 = int(0.0105 * SR)
+            if off3 + plen < hit_n:
+                exc[off3 : off3 + plen] += 0.68 * pulse
+        modes_hz = (
+            [480.0 * pitch_mul, 980.0 * pitch_mul, 1880.0 * pitch_mul, 3120.0 * pitch_mul]
+            if heavy
+            else [540.0 * pitch_mul, 1140.0 * pitch_mul, 2180.0 * pitch_mul, 3380.0 * pitch_mul]
         )
-        leather = dsp.butter_bp(rng.standard_normal(hit_n), 450.0, 3200.0) * dsp.adsr_exp(hit_n, 0.0005, 0.014)
-        out = 0.30 * cut
-        dsp.mix_at(out, 1.05 * body + 3.2 * chitin + 0.38 * leather, 0.020, 1.0)
-        return dsp.master_sfx(out, target_lufs=-14.5 if heavy else -15.6, fade_in_ms=0.5)
+        chitin = dsp.modal_bank(exc, modes_hz, [0.026, 0.018, 0.012, 0.008], [1.0, 1.10, 0.92, 0.65])
+        chitin /= max(float(np.max(np.abs(chitin))), 1e-6)
+        # 3. Focused 500-3,850 Hz armor/shell crunch burst for unmistakable mix cut over basslines
+        bite = dsp.butter_bp(rng.standard_normal(hit_n), 500.0, 3850.0, order=2)
+        bite *= dsp.adsr_exp(hit_n, 0.0004, 0.052 if heavy else 0.026)
+        bite /= max(float(np.max(np.abs(bite))), 1e-6)
+        impact_mix = np.tanh(1.85 * ((0.58 if heavy else 0.66) * body + (1.15 if heavy else 0.95) * chitin + (1.10 if heavy else 0.78) * bite))
+        out = 0.25 * cut
+        dsp.mix_at(out, impact_mix, onset_s, 1.0)
+        out = dsp.early_reflections(out, wet=0.14 if heavy else 0.10)
+        return dsp.master_sfx(out, target_lufs=-11.5 if heavy else -12.5, ceiling_dbtp=-1.0, fade_in_ms=0.4)
     if kind == "scuffle":
-        # Gritty close-quarters brawl: rapid armored body slams, chitin cracks & dirt scuffs
+        # Gritty close-quarters brawl: rapid armored body slams & sharp chitin cracks
         dur = 0.64
         n = int(round(dur * SR))
-        turf = dsp.butter_bp(dsp.pink_noise(rng, n), 140.0, 1250.0) * dsp.adsr_exp(n, 0.025, 0.30) * 0.30
-        for idx, onset in enumerate((0.012, 0.118, 0.225, 0.348, 0.468)):
+        turf = dsp.butter_bp(dsp.pink_noise(rng, n), 180.0, 1800.0) * dsp.adsr_exp(n, 0.020, 0.32) * 0.32
+        for idx, onset in enumerate((0.010, 0.116, 0.224, 0.346, 0.466)):
             st = dsp.time_grid(0.12)
-            pf = (108.0 + 22.0 * (idx % 3)) * rng.uniform(0.92, 1.08)
-            slam = np.tanh(1.6 * dsp.chirp_osc(st, pf, pf * 0.40, curve=0.5)) * dsp.adsr_exp(len(st), 0.0008, 0.038)
-            dsp.mix_at(turf, slam, onset, 0.85)
-        cracks = _debris_grains(rng, n, count=22, t_min=0.01, t_max=0.56, f_lo=360.0, f_hi=2200.0, tau=0.009)
-        return dsp.master_sfx(turf + 2.2 * cracks, target_lufs=-14.8)
+            pf = (165.0 + 28.0 * (idx % 3)) * rng.uniform(0.93, 1.07)
+            slam = np.tanh(1.85 * dsp.chirp_osc(st, pf, pf * 0.38, curve=0.45, harmonics=((1.0, 1.0), (2.0, 0.45))))
+            slam *= dsp.adsr_exp(len(st), 0.0006, 0.042)
+            dsp.mix_at(turf, slam, onset, 0.92)
+        cracks = _debris_grains(rng, n, count=28, t_min=0.008, t_max=0.56, f_lo=560.0, f_hi=3400.0, tau=0.012)
+        cracks /= max(float(np.max(np.abs(cracks))), 1e-6)
+        return dsp.master_sfx(np.tanh(1.6 * (0.78 * turf + 0.95 * cracks)), target_lufs=-12.8, ceiling_dbtp=-1.0)
     if kind == "bump":
         # Grounded armored chitin plate brush/thud
         dur = 0.19
@@ -292,27 +319,30 @@ def synth_combat_foley(kind: str, tag: str, pitch_mul: float = 1.0) -> np.ndarra
         dur = 0.38
         n = int(round(dur * SR))
         out = np.zeros(n, dtype=np.float64)
-        air_n = int(0.12 * SR)
-        air = dsp.butter_bp(dsp.pink_noise(rng, air_n), 260.0, 2200.0) * (np.sin(np.linspace(0.0, np.pi, air_n)) ** 1.4)
+        air_n = int(0.11 * SR)
+        air = dsp.butter_bp(dsp.pink_noise(rng, air_n), 320.0, 2500.0) * (np.sin(np.linspace(0.0, np.pi, air_n)) ** 1.4)
         dsp.mix_at(out, air, 0.004, 0.45)
-        cr_n = n - int(0.105 * SR)
+        cr_n = n - int(0.095 * SR)
         cr_t = dsp.time_grid(cr_n / SR)
-        crack = dsp.butter_bp(rng.standard_normal(cr_n), 950.0, 8200.0) * dsp.adsr_exp(cr_n, 0.0003, 0.013)
-        thwack = np.tanh(1.6 * dsp.chirp_osc(cr_t, 380.0, 95.0, curve=0.45)) * dsp.adsr_exp(cr_n, 0.0005, 0.028)
-        dsp.mix_at(out, 0.88 * crack + 0.78 * thwack, 0.105, 1.0)
-        return dsp.master_sfx(dsp.early_reflections(out, wet=0.16), target_lufs=-15.0)
-    # flythump: blast-thrown soldier hitting packed dirt & gravel
-    dur = 0.52
+        crack = dsp.butter_bp(rng.standard_normal(cr_n), 850.0, 7800.0) * dsp.adsr_exp(cr_n, 0.0003, 0.016)
+        thwack = np.tanh(1.8 * dsp.chirp_osc(cr_t, 420.0, 98.0, curve=0.45)) * dsp.adsr_exp(cr_n, 0.0005, 0.032)
+        dsp.mix_at(out, np.tanh(1.7 * (0.95 * crack + 0.85 * thwack)), 0.095, 1.0)
+        return dsp.master_sfx(dsp.early_reflections(out, wet=0.16), target_lufs=-12.8, ceiling_dbtp=-1.0)
+    # flythump: blast-thrown soldier slamming into packed dirt, chitin armor & gravel
+    dur = 0.46
     n = int(round(dur * SR))
-    rush = dsp.butter_bp(dsp.pink_noise(rng, n), 180.0, 1200.0) * dsp.adsr_exp(n, 0.018, 0.085)
-    land_n = n - int(0.095 * SR)
+    rush = dsp.butter_bp(dsp.pink_noise(rng, n), 320.0, 1850.0) * dsp.adsr_exp(n, 0.012, 0.065)
+    land_n = n - int(0.052 * SR)
     land_t = dsp.time_grid(land_n / SR)
-    impact = np.tanh(1.7 * dsp.chirp_osc(land_t, 118.0 * pitch_mul, 40.0 * pitch_mul, curve=0.45))
-    impact *= dsp.adsr_exp(land_n, 0.001, 0.082)
-    gravel = _debris_grains(rng, land_n, count=16, t_min=0.002, t_max=0.28, f_lo=340.0, f_hi=2400.0, tau=0.010)
-    out = 0.28 * rush
-    dsp.mix_at(out, impact + 1.7 * gravel, 0.095, 1.0)
-    return dsp.master_sfx(out, target_lufs=-15.2)
+    impact = np.tanh(1.85 * dsp.chirp_osc(land_t, 175.0 * pitch_mul, 48.0 * pitch_mul, curve=0.42, harmonics=((1.0, 1.0), (2.0, 0.50))))
+    impact *= dsp.adsr_exp(land_n, 0.0008, 0.072)
+    slam_bite = dsp.butter_bp(rng.standard_normal(land_n), 450.0, 3400.0, order=2) * dsp.adsr_exp(land_n, 0.0005, 0.045)
+    slam_bite /= max(float(np.max(np.abs(slam_bite))), 1e-6)
+    gravel = _debris_grains(rng, land_n, count=20, t_min=0.002, t_max=0.26, f_lo=520.0, f_hi=3100.0, tau=0.012)
+    gravel /= max(float(np.max(np.abs(gravel))), 1e-6)
+    out = 0.25 * rush
+    dsp.mix_at(out, np.tanh(1.8 * (0.72 * impact + 0.85 * slam_bite + 0.78 * gravel)), 0.052, 1.0)
+    return dsp.master_sfx(dsp.early_reflections(out, wet=0.12), target_lufs=-13.0, ceiling_dbtp=-1.0)
 
 
 def synth_harvest(tag: str, pitch_mul: float = 1.0, alt: bool = False) -> np.ndarray:
@@ -358,12 +388,19 @@ def synth_water(kind: str, tag: str, pitch_mul: float = 1.0) -> np.ndarray:
         surge = dsp.butter_bp(dsp.pink_noise(rng, n), 380.0, 1400.0, order=2) * dsp.adsr_exp(n, 0.01, 0.24)
         return dsp.master_sfx(0.92 * sub_churn + 0.48 * surge, target_lufs=-15.8)
     if kind == "waterattack":
-        dur = 0.28
+        dur = 0.30
         n = int(round(dur * SR))
         t = dsp.time_grid(dur)
-        thud = dsp.chirp_osc(t, 135.0, 58.0, curve=0.5) * dsp.adsr_exp(n, 0.001, 0.045)
-        chop = dsp.butter_bp(dsp.pink_noise(rng, n), 350.0, 3800.0) * dsp.adsr_exp(n, 0.0015, 0.055)
-        return dsp.master_sfx(0.70 * thud + 0.78 * chop, target_lufs=-15.8)
+        thud = np.tanh(1.75 * dsp.chirp_osc(t, 195.0, 65.0, curve=0.45, harmonics=((1.0, 1.0), (2.0, 0.48)))) * dsp.adsr_exp(n, 0.0007, 0.048)
+        exc = np.zeros(n, dtype=np.float64)
+        plen = max(6, int(0.0014 * SR))
+        exc[:plen] = np.sin(np.linspace(0.0, np.pi, plen)) ** 1.3
+        chitin = dsp.modal_bank(exc, [580.0, 1260.0, 2380.0], [0.020, 0.014, 0.009], [1.0, 0.95, 0.70])
+        chitin /= max(float(np.max(np.abs(chitin))), 1e-6)
+        chop = dsp.butter_bp(rng.standard_normal(n), 550.0, 4400.0, order=2) * dsp.adsr_exp(n, 0.0008, 0.065)
+        chop /= max(float(np.max(np.abs(chop))), 1e-6)
+        mix = np.tanh(1.8 * (0.68 * thud + 0.85 * chitin + 0.88 * chop))
+        return dsp.master_sfx(dsp.early_reflections(mix, wet=0.12), target_lufs=-12.5, ceiling_dbtp=-1.0)
     if kind == "wateraction":
         dur = 0.90
         n = int(round(dur * SR))

@@ -38,6 +38,35 @@ EXPECTED_SIX_CLASSES = {"worker", "combat", "bomber", "fire", "thief", "swimmer"
 
 
 class TestAudioV1SfxAndVoices(unittest.TestCase):
+    def test_combat_hit_impacts_punchy_and_mix_cutting_458(self) -> None:
+        from tools.audio_v1 import sfx_foley as foley
+
+        melee = foley.synth_combat_foley("melee", "atk_57")
+        melee_alt = foley.synth_combat_foley("melee_alt", "atk_75", 1.06)
+        heavy = foley.synth_combat_foley("heavy", "hvy_78")
+        water_atk = foley.synth_water("waterattack", "watk_79")
+        thump_a = foley.synth_combat_foley("flythump", "fly_64", 1.0)
+        thump_b = foley.synth_combat_foley("flythump", "fly_65", 0.92)
+
+        for name, sig, min_lufs in (
+            ("sound_057_attack.wav", melee, -13.3),
+            ("sound_075_attack_alt.wav", melee_alt, -13.3),
+            ("sound_078_attack2.wav", heavy, -12.3),
+            ("sound_079_waterattack.wav", water_atk, -13.3),
+            ("sound_064_flythumpa.wav", thump_a, -13.8),
+            ("sound_065_flythumpb.wav", thump_b, -13.8),
+        ):
+            lufs = dsp.k_weighted_lufs(sig)
+            self.assertGreaterEqual(lufs, min_lufs, f"{name} combat impact too quiet ({lufs:.2f} LUFS)")
+            self.assertLessEqual(lufs, -10.5, f"{name} excessively hot ({lufs:.2f} LUFS)")
+            spec_pow = np.abs(np.fft.rfft(sig)) ** 2
+            freqs = np.fft.rfftfreq(len(sig), d=1.0 / dsp.SAMPLE_RATE)
+            mid_bite = float(np.sum(spec_pow[(freqs >= 400.0) & (freqs <= 4000.0)]) / max(float(np.sum(spec_pow)), 1e-12))
+            self.assertGreater(mid_bite, 0.22, f"{name} lacks 400-4000 Hz chitin-crack presence ({mid_bite:.3f})")
+
+        # Combat Ant HeavyPunch (078) must hit noticeably harder than standard MeleeAttack (057)
+        self.assertGreater(dsp.k_weighted_lufs(heavy), dsp.k_weighted_lufs(melee) + 0.5)
+
     def test_catalog_covers_all_91_classic_slots_and_steam_v1_cues(self) -> None:
         classic_vo = {c.filename: c.sound_id for c in vo.CLASSIC_VOICE_CUES}
         classic_sfx = {s.filename: s.sound_id for s in gen.build_classic_sfx_specs()}
