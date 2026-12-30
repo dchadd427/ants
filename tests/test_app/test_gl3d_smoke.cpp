@@ -2335,6 +2335,152 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
+            // Issue #743: Food depletion, bomb detonation/defusal, and ground lunchbox pickup must
+            // invalidate cached ground shadows on the exact same frame without camera pan or zoom
+            // (including in untimed mode and while parked inside kMaxShadowPanPad).
+            {
+                ants::sim::Grid sh_grid = pan_grid;
+                ants::sim::WorldState sh_world = pan_world;
+                sh_world.match_time_remaining_ms = 0u;  // untimed match: clock alone never invalidates shadow
+
+                // Find a live food pile on TREASURE.LVL that depletes cleanly to empty (0x7FFE).
+                int32_t food_obj_idx = -1;
+                ants::sim::TileCoord food_anchor{0, 0};
+                for (size_t fi = 0u; fi < sh_grid.food_objects().size(); ++fi) {
+                    const auto& fo = sh_grid.food_objects()[fi];
+                    const ants::sim::TileCoord anchor{static_cast<int32_t>(fo.col), static_cast<int32_t>(fo.row)};
+                    if (fo.remaining > 0u && !fo.stage_tiles.empty() && fo.stage_tiles.back() == 0x7FFEu &&
+                        anchor.x >= 10 && anchor.x < static_cast<int32_t>(level.width) - 10 &&
+                        anchor.y >= 10 && anchor.y < static_cast<int32_t>(level.height) - 10 &&
+                        sh_grid.get_cell(anchor).has_food()) {
+                        food_obj_idx = static_cast<int32_t>(fi);
+                        food_anchor = anchor;
+                        break;
+                    }
+                }
+                ASSERT_GE(food_obj_idx, 0);
+
+                // Find a clean nearby open tile for bomb and lunchbox tests.
+                int32_t bomb_tx = -1, bomb_ty = -1;
+                for (int32_t dy = -4; dy <= 4 && bomb_tx < 0; ++dy) {
+                    for (int32_t dx = -4; dx <= 4; ++dx) {
+                        const int32_t tx = food_anchor.x + dx;
+                        const int32_t ty = food_anchor.y + dy;
+                        if (tx == food_anchor.x && ty == food_anchor.y) continue;
+                        if (!sh_grid.in_bounds(tx, ty)) continue;
+                        const auto& c = sh_grid.get_cell(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty));
+                        if (c.can_place_bomb() && c.is_empty_overlay() && !c.has_food() && !c.has_bomb()) {
+                            bomb_tx = tx;
+                            bomb_ty = ty;
+                            break;
+                        }
+                    }
+                }
+                ASSERT_GE(bomb_tx, 0);
+
+                if (food_obj_idx >= 0 && bomb_tx >= 0) {
+                    int sw = 0, sh = 0;
+                    renderer.backend()->get_output_size(sw, sh);
+                    auto render_sh = [&](uint32_t clock_ms, std::vector<uint8_t>* readback = nullptr) {
+                        renderer.pin_animation_clock(clock_ms);
+                        renderer.begin_frame();
+                        renderer.render_world(sh_world, sh_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        if (readback != nullptr) {
+                            readback->assign(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, readback->data(), sw * 4));
+                        }
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    };
+
+                    // Center on food, warm shadow cache, then pan 1 tile within kMaxShadowPanPad and stop.
+                    const int32_t base_px = food_anchor.x * 32 + 16;
+                    const int32_t base_py = food_anchor.y * 32 + 16;
+                    renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(base_px, base_py, level.width, level.height);
+                    render_sh(2000u);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    render_sh(2016u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    // Pan 1 tile inside shadow pad -> cache reused while parked off-center (is_panning == true).
+                    renderer.camera().center_on(base_px + 32, base_py, level.width, level.height);
+                    render_sh(2032u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    // Eat the last piece(s) of food WITHOUT moving or zooming the camera!
+                    bool stage_changed = false;
+                    const auto& fo_ref = sh_grid.food_objects()[static_cast<size_t>(food_obj_idx)];
+                    const uint16_t rem = fo_ref.remaining;
+                    sh_grid.take_food(food_obj_idx, rem, stage_changed);
+                    sh_grid.set_food_tile(food_anchor, sh_grid.food_objects()[static_cast<size_t>(food_obj_idx)].stage_tile());
+                    ASSERT_TRUE(stage_changed);
+                    ASSERT_FALSE(sh_grid.get_cell(food_anchor).has_food());
+
+                    std::vector<uint8_t> px_food_removed;
+                    render_sh(2048u, &px_food_removed);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    // Next stationary frame reuses the refreshed cache cleanly.
+                    render_sh(2064u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    // Force a brand-new shadow bake via zoom toggle and verify ZERO lingering shadow pixels!
+                    renderer.camera().set_zoom(1.25f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+                    render_sh(2064u);
+                    renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(base_px + 32, base_py, level.width, level.height);
+                    std::vector<uint8_t> px_food_fresh;
+                    render_sh(2048u, &px_food_fresh);
+                    ASSERT_TRUE(px_food_removed == px_food_fresh);
+
+                    // Place a bomb -> immediate shadow refresh; settle (> 0.26 s), pan 0.75 tiles within pad,
+                    // then detonate/defuse bomb without moving camera -> immediate shadow refresh & 0 lingering pixels!
+                    sh_grid.place_bomb(static_cast<uint32_t>(bomb_tx), static_cast<uint32_t>(bomb_ty), 0u);
+                    render_sh(2100u);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    render_sh(2500u);  // settled bounce (> 0.26 s)
+                    render_sh(2516u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    renderer.camera().center_on(base_px + 56, base_py, level.width, level.height);
+                    render_sh(2532u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    sh_grid.clear_bomb(static_cast<uint32_t>(bomb_tx), static_cast<uint32_t>(bomb_ty));
+                    std::vector<uint8_t> px_bomb_removed;
+                    render_sh(2548u, &px_bomb_removed);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    render_sh(2564u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    renderer.camera().set_zoom(1.25f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+                    render_sh(2564u);
+                    renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(base_px + 56, base_py, level.width, level.height);
+                    std::vector<uint8_t> px_bomb_fresh;
+                    render_sh(2548u, &px_bomb_fresh);
+                    ASSERT_TRUE(px_bomb_removed == px_bomb_fresh);
+
+                    // Ground lunchbox drop & pickup after slight pan -> immediate shadow refresh both ways.
+                    sh_grid.drop_lunchbox(static_cast<uint32_t>(bomb_tx), static_cast<uint32_t>(bomb_ty), 25u);
+                    render_sh(2600u);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    renderer.camera().center_on(base_px + 32, base_py, level.width, level.height);
+                    render_sh(2616u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    const int32_t lb_idx = sh_grid.food_object_at_cell(ants::sim::TileCoord{bomb_tx, bomb_ty});
+                    ASSERT_GE(lb_idx, 0);
+                    if (lb_idx >= 0) {
+                        sh_grid.take_food(lb_idx, 1u, stage_changed);
+                        sh_grid.set_food_tile(ants::sim::TileCoord{bomb_tx, bomb_ty},
+                                              sh_grid.food_objects()[static_cast<size_t>(lb_idx)].stage_tile());
+                        ASSERT_FALSE(sh_grid.get_cell(ants::sim::TileCoord{bomb_tx, bomb_ty}).has_lunchbox());
+                        render_sh(2632u);
+                        ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    }
+                }
+            }
+
             // Full horizontal & vertical camera sweep across the entire 60x60 map:
             // ZERO mid-pan GLB loads and ZERO mid-pan terrain chunk FBO bakes!
             for (int ry = 0; ry < 4; ++ry) {

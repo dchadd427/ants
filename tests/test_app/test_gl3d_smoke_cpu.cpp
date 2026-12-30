@@ -136,6 +136,187 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
         ASSERT_EQ(Renderer3D::shadow_skip_for(false), 0.0f);
     } TEST_END();
 
+    TEST_CASE("Issue #743: static shadow cache invalidates immediately on food/bomb/lunchbox/dropper/fog changes even after pan") {
+        using ants::app::render3d::InstanceData3D;
+        using ants::app::render3d::ItemsRenderer3D;
+        using ants::app::render3d::Renderer3D;
+        using Caster = ItemsRenderer3D::StaticShadowCaster;
+
+        auto sort_casters = [](std::vector<Caster>& v) {
+            std::sort(v.begin(), v.end(), [](const Caster& a, const Caster& b) noexcept {
+                if (a.signature != b.signature) return a.signature < b.signature;
+                if (a.cull_x != b.cull_x) return a.cull_x < b.cull_x;
+                return a.cull_z < b.cull_z;
+            });
+        };
+        auto make_caster = [](int32_t item_idx, float x, float y, float z, float scale,
+                              bool is_grass = false, bool is_plant = false,
+                              bool include_pose = false, float pose_row = 0.0f) {
+            InstanceData3D inst{};
+            inst.x = x;
+            inst.y = y;
+            inst.z = z;
+            inst.scale = scale;
+            inst.pose_row = pose_row;
+            inst.clip_max_row = include_pose ? 20.0f : 0.0f;
+            return ItemsRenderer3D::make_static_shadow_caster(
+                item_idx, inst, x, z, is_grass, is_plant, include_pose);
+        };
+
+        // Base scene centered at (30, 30), viewport half-extents (15, 8.5):
+        //   food at (30, 30), bomb at (32, 30), grass at (28, 30),
+        //   far-west structure at (30 - 15 - 8 = 7, 30), far-west plant at (30 - 15 - 5.5 = 9.5, 30).
+        constexpr float kBakedCx = 30.0f, kBakedCz = 30.0f, kHw = 15.0f, kHh = 8.5f;
+        std::vector<Caster> baked = {
+            make_caster(101, 30.0f, 0.0f, 30.0f, 1.0f),              // food stage 1
+            make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f),             // armed bomb
+            make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true),      // grass
+            make_caster(200, 7.0f, 0.0f, 30.0f, 1.0f),               // far-west offscreen rock
+            make_caster(421, 9.5f, 0.0f, 30.0f, 1.0f, false, true),  // far-west offscreen plant
+        };
+        sort_casters(baked);
+
+        // 1. Stationary identical frame (even with idle pose_row ticking on static props) -> cache hit.
+        {
+            std::vector<Caster> cur = {
+                make_caster(101, 30.0f, 0.0f, 30.0f, 1.0f, false, false, false, 7.25f),
+                make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f, false, false, false, 3.5f),
+                make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true, false, false, 5.0f),
+                make_caster(200, 7.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(421, 9.5f, 0.0f, 30.0f, 1.0f, false, true),
+            };
+            sort_casters(cur);
+            ASSERT_TRUE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, cur, kBakedCx, kBakedCz, kHw, kHh, kBakedCx, kBakedCz, kHw, kHh, true, true));
+        }
+
+        // 2. Smooth pan within kMaxShadowPanPad (+2.0 X, +2.5 Z): far-west margin rock/plant drop out
+        //    and far-east margin rock (53.0) / plant (50.5) enter -> MUST preserve cache (0 pan thrashing).
+        constexpr float kPanCx = 32.0f, kPanCz = 32.5f;
+        {
+            std::vector<Caster> panned = {
+                make_caster(101, 30.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f),
+                make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true),
+                make_caster(201, 53.0f, 0.0f, 32.0f, 1.0f),               // newly entered far-east rock (> 30+15+6.5)
+                make_caster(421, 50.5f, 0.0f, 32.0f, 1.0f, false, true),  // newly entered far-east plant (> 30+15+4.5)
+            };
+            sort_casters(panned);
+            const bool unchanged = ItemsRenderer3D::static_shadow_casters_match(
+                baked, panned, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false);
+            ASSERT_TRUE(unchanged);
+            ASSERT_TRUE(Renderer3D::static_shadow_cache_reusable(
+                true, false, true, unchanged, true, true, true, true, true, false, 0.0f));
+        }
+
+        // 3. Last piece of food eaten while camera is parked inside pan pad (old is_panning bug!) -> MUST invalidate.
+        {
+            std::vector<Caster> food_gone = {
+                make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f),
+                make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true),
+            };
+            sort_casters(food_gone);
+            const bool unchanged = ItemsRenderer3D::static_shadow_casters_match(
+                baked, food_gone, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false);
+            ASSERT_FALSE(unchanged);
+            ASSERT_FALSE(Renderer3D::static_shadow_cache_reusable(
+                true, false, true, unchanged, true, true, true, true, true, false, 0.0f));
+        }
+
+        // 4. Food stage transition (item_idx 101 -> 102, identical total count) -> MUST invalidate stationary & panned.
+        {
+            std::vector<Caster> stage2 = baked;
+            for (auto& c : stage2) {
+                if (c.cull_x == 30.0f && c.cull_z == 30.0f) {
+                    c = make_caster(102, 30.0f, 0.0f, 30.0f, 1.0f);
+                }
+            }
+            sort_casters(stage2);
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, stage2, kBakedCx, kBakedCz, kHw, kHh, kBakedCx, kBakedCz, kHw, kHh, true, true));
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, stage2, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+        }
+
+        // 5. Bomb detonation/defusal removal AND defusal squash/sink (y/scale change) -> MUST invalidate.
+        {
+            std::vector<Caster> bomb_gone = {
+                make_caster(101, 30.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true),
+            };
+            sort_casters(bomb_gone);
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, bomb_gone, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+
+            std::vector<Caster> bomb_sinking = baked;
+            for (auto& c : bomb_sinking) {
+                if (c.cull_x == 32.0f && c.cull_z == 30.0f) {
+                    c = make_caster(130, 32.0f, -0.20f, 30.0f, 0.72f);
+                }
+            }
+            sort_casters(bomb_sinking);
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, bomb_sinking, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+        }
+
+        // 6. Simultaneous removal + addition (food eaten AND ground lunchbox dropped -> identical count) -> MUST invalidate.
+        {
+            std::vector<Caster> swapped = {
+                make_caster(356, 34.0f, 0.0f, 30.0f, 1.0f),  // dropped lunchbox replaces food count
+                make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f),
+                make_caster(1324, 28.0f, 0.0f, 30.0f, 0.96f, true),
+                make_caster(200, 7.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(421, 9.5f, 0.0f, 30.0f, 1.0f, false, true),
+            };
+            sort_casters(swapped);
+            ASSERT_EQ(swapped.size(), baked.size());
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, swapped, kBakedCx, kBakedCz, kHw, kHh, kBakedCx, kBakedCz, kHw, kHh, true, true));
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, swapped, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+        }
+
+        // 7. Falling flower dropper animates pose_row and disappears on landing -> MUST invalidate each step.
+        {
+            std::vector<Caster> drop_a = baked;
+            drop_a.push_back(make_caster(426, 31.0f, 0.0f, 31.0f, 1.0f, false, false, true, 2.0f));
+            sort_casters(drop_a);
+            std::vector<Caster> drop_b = baked;
+            drop_b.push_back(make_caster(426, 31.0f, 0.0f, 31.0f, 1.0f, false, false, true, 3.0f));
+            sort_casters(drop_b);
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, drop_a, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                drop_a, drop_b, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                drop_b, baked, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+        }
+
+        // 8. Newly revealed plant under Fog of War inside viewport -> MUST invalidate even while panned.
+        {
+            std::vector<Caster> fog_revealed = baked;
+            fog_revealed.push_back(make_caster(421, 35.0f, 0.0f, 31.0f, 1.0f, false, true));
+            sort_casters(fog_revealed);
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, fog_revealed, kBakedCx, kBakedCz, kHw, kHh, kPanCx, kPanCz, kHw, kHh, true, false));
+        }
+
+        // 9. Grass exclusion: when include_grass == false, grass diffs are ignored while food/bomb diffs still trigger.
+        {
+            std::vector<Caster> no_grass = {
+                make_caster(101, 30.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(130, 32.0f, 0.0f, 30.0f, 1.24f),
+                make_caster(200, 7.0f, 0.0f, 30.0f, 1.0f),
+                make_caster(421, 9.5f, 0.0f, 30.0f, 1.0f, false, true),
+            };
+            sort_casters(no_grass);
+            ASSERT_TRUE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, no_grass, kBakedCx, kBakedCz, kHw, kHh, kBakedCx, kBakedCz, kHw, kHh, false, true));
+            ASSERT_FALSE(ItemsRenderer3D::static_shadow_casters_match(
+                baked, no_grass, kBakedCx, kBakedCz, kHw, kHh, kBakedCx, kBakedCz, kHw, kHh, true, true));
+        }
+    } TEST_END();
+
     TEST_CASE("Mobile WebGL2 quality budgets and shadow map sizes keep desktop/native unchanged") {
         using ants::app::render3d::GraphicsQuality;
         using ants::app::render3d::Renderer3D;
