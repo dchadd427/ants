@@ -525,6 +525,17 @@
       render();
     }
 
+    function setWhoFilter(who) {
+      const nextWho = ['all', 'people', 'computers', 'challenge'].includes(who) ? who : 'all';
+      if (searchTimer !== null) { clearTimeout(searchTimer); searchTimer = null; }
+      playerFilter = '';
+      offset = 0;
+      filters = { who: nextWho, q: '', mode: 'all', format: 'all', sort: 'new' };
+      if (activeMatchId) closeMatch();
+      syncFilterControlsUi();
+      render();
+    }
+
     function clearPlayerFilter() {
       if (!playerFilter) return;
       const prev = playerFilter;
@@ -892,6 +903,7 @@
       openMatch,
       closeMatch,
       setPlayerFilter,
+      setWhoFilter,
       clearPlayerFilter,
       resetAllFilters,
       getFilters: () => ({ ...filters }),

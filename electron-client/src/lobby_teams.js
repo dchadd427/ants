@@ -372,11 +372,47 @@
     return { seats: next, seatTeams };
   }
 
+  function sameSeatPair(a, b) {
+    return a.length === 2 && b.length === 2 && a[0] === b[0] && a[1] === b[1];
+  }
+
   function challengeFormat(seats, packed) {
-    for (const fmt of ['1v1', '2v2', '1v2']) {
-      const plan = challengePlan(fmt, seats);
-      if (plan && plan.seatTeams === packed && plan.seats.every((s, i) => s.role === seats[i].role)) return fmt;
+    if (!Array.isArray(seats) || seats.length !== 4 || !validSeatTeams(packed)) return '';
+    const humans = [];
+    const open = [];
+    const bots = [];
+    for (let i = 0; i < 4; i++) {
+      const role = seats[i] && seats[i].role;
+      if (role === 'you' || role === 'human') humans.push(i);
+      else if (role === 'open') open.push(i);
+      else if (role === 'bot-hard') bots.push(i);
+      else if (role !== 'empty') return '';
     }
+    if (humans.length < 1 || humans.length > 2) return '';
+    const active = activeSeatsFromSeats(seats);
+    const { cleaned, t1, t2 } = collectTeamMembers(packed, active);
+    if (t1.length >= 3 || t2.length >= 3) return '';
+
+    // 1v1: 1 human vs 1 Hard bot in any 2 seats with no teams (mirrors bot_challenge.hpp)
+    if (humans.length === 1 && open.length === 0 && bots.length === 1) {
+      return packed === 0 && cleaned === 0 ? '1v1' : '';
+    }
+
+    // 1v2: 1 human vs 2 teamed Hard bots in any 3 seats (e.g. Red vs Green + Black)
+    if (humans.length === 1 && open.length === 0 && bots.length === 2) {
+      const botsPaired = (sameSeatPair(t1, bots) && t2.length <= 1) ||
+        (sameSeatPair(t2, bots) && t1.length <= 1);
+      return botsPaired ? '1v2' : '';
+    }
+
+    // 2v2 Co-op: 2 teamed humans (or 1 human + 1 open partner seat) vs 2 teamed Hard bots
+    if (bots.length === 2 && humans.length + open.length === 2) {
+      const humanSide = humans.concat(open).sort((a, b) => a - b);
+      const splitSides = (sameSeatPair(t1, humanSide) && sameSeatPair(t2, bots)) ||
+        (sameSeatPair(t1, bots) && sameSeatPair(t2, humanSide));
+      return splitSides ? '2v2' : '';
+    }
+
     return '';
   }
 

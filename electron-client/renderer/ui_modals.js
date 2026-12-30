@@ -1401,6 +1401,8 @@
       if (btnPublic) btnPublic.disabled = !online || protoBlocked;
       const btnPrivate = $('btnHostPrivate');
       if (btnPrivate) btnPrivate.disabled = !online || protoBlocked;
+      const btnRatedChallenge = $('btnHostRatedChallenge');
+      if (btnRatedChallenge) btnRatedChallenge.disabled = !online || protoBlocked;
     }
 
     function openHostPrompt(slotNumber) {
@@ -1923,6 +1925,14 @@
         closeHostPrompt();
         ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot, title });
       });
+      const hostChallengeBtn = $('btnHostRatedChallenge');
+      if (hostChallengeBtn) {
+        hostChallengeBtn.addEventListener('click', () => {
+          const slot = hostPromptSlot;
+          closeHostPrompt();
+          if (ctx && typeof ctx.launchBotChallenge === 'function') ctx.launchBotChallenge({ slotNumber: slot });
+        });
+      }
       const hostTutorialBtn = $('btnHostTutorial');
       if (hostTutorialBtn) {
         hostTutorialBtn.addEventListener('click', () => {
