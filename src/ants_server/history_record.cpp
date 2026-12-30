@@ -205,7 +205,7 @@ HistoryRecord make_history_record(const std::string& id, int64_t ended_s, const 
         unsigned first = 0;
         for (const auto seat : rec.rows.front().seats) first |= 1u << seat;
         rec.bot_challenge = eligible && challenge_sides(rec.map, replay.head.roster, bots, plan) &&
-                            (first == bots || first == (replay.head.roster & ~bots));
+                            challenge_finish_sides(replay.head.roster, bots, plan, first);
         if (rec.bot_challenge && people == 1 && computers == 2) rec.format = "1v2";
     }
     return rec;

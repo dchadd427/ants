@@ -267,7 +267,7 @@ test('Recent matches filter both dimensions, cap at six, and close before openin
   const items = [...Array.from({ length: 7 }, (_, i) => match(String(i))), match('other', '2v2'), item];
   const b = board({ items });
   await b.show();
-  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', result: 'decided', limit: 24, offset: 0 }]);
+  assert.deepEqual(b.requests, [{ action: 'slayers' }, { who: 'challenge', limit: 24, offset: 0 }]);
   assert.equal(byClass(b.body, 'slayer-match').length, 6);
   assert.match(first(b.body, 'slayer-match').textContent, /Human Win1v1TreasureHighest Score4m ago .*3:05/);
   await b.format('2v2');
@@ -410,7 +410,7 @@ test('Six-match pages follow raw offsets, preserve scroll and reuse buffered mat
   assert.equal(action(b.body, 'next-page').disabled, true);
   assert.equal(b.body.scrollTop, 345);
   assert.deepEqual(b.requests.slice(1), [0, 6, 12].map(offset =>
-    ({ who: 'challenge', result: 'decided', limit: 24, offset })));
+    ({ who: 'challenge', limit: 24, offset })));
   b.body.scrollTop = 215;
   await prevPage(b);
   assert.equal(b.body.scrollTop, 215);
@@ -641,7 +641,7 @@ test('Sign-in CTAs open login directly and refresh the same bracket with the sig
   assert.deepEqual(canceled.events, ['close', 'login']);
 });
 
-test('Signed-out Challenge the Bot calls login directly and only launches on success', async () => {
+test('Signed-out Challenge the Bots calls login directly and only launches on success', async () => {
   const { context, lobby } = room();
   const events = [];
   context.showToast = () => events.push('toast');
@@ -670,7 +670,8 @@ test('Missing brackets stay empty, offer Overall and let a signed-in player star
   const empty = board({ user: 'Ace' });
   await empty.show();
   assert.match(empty.body.textContent, /No ranked players yet/);
-  assert.equal(action(first(empty.body, 'slayer-ranks'), 'challenge').textContent, 'Challenge the Bot');
+  assert.equal(action(first(empty.body, 'slayer-ranks'), 'challenge').textContent, 'Challenge the Bots');
+  assert.equal(action(first(empty.body, 'slayer-history'), 'challenge').textContent, 'Challenge the Bots');
   await action(first(empty.body, 'slayer-history'), 'challenge').click();
   assert.deepEqual(empty.events, ['close', 'challenge']);
 });
@@ -742,6 +743,124 @@ test('Flexible challengeFormat allows arbitrary valid human-vs-Hard-bot seat and
   assert.equal(teams.challengeFormat([seat('bot-hard'), seat('you'), seat('open'), seat('bot-hard')], teams.packPair2v2(1, 2)), '2v2');
   assert.equal(teams.challengeFormat(redBlueCoop, 0), '', '2v2 FFA must be rejected');
   assert.equal(teams.challengeFormat(redBlueCoop, teams.packPair2v2(0, 1)), '', 'mixed human+bot teams must be rejected');
+
+  // 2v2 with Hard Bot teammate (1 human + 1 Hard bot vs 2 Hard bots)
+  const botAlly2v2 = [seat('bot-hard'), seat('you'), seat('bot-hard'), seat('bot-hard')];
+  assert.equal(teams.challengeFormat(botAlly2v2, teams.packPair2v2(1, 3)), '2v2');
+  assert.equal(teams.challengeFormat(botAlly2v2, teams.packPair2v2(0, 2)), '2v2');
+  assert.equal(teams.challengeFormat(botAlly2v2, teams.packTrio(0, 2, 3)), '', '3v1 trio must be rejected');
+  assert.equal(teams.challengeFormat(botAlly2v2, teams.packSinglePair(1, 3)), '', '2v1v1 must be rejected');
+  assert.equal(teams.challengeFormat(botAlly2v2, 0), '', '4-seat FFA with 3 bots must be rejected');
+  assert.equal(
+    teams.challengeFormat([seat('bot-hard'), seat('you'), seat('bot-hard'), seat('bot-medium')], teams.packPair2v2(1, 3)),
+    '',
+    'Medium bot teammate must be rejected'
+  );
+});
+
+test('#780 clicking inactive Black swatch in 1v2 enables Red vs Green + Black and 2v2 Bot Ally renders team breakdown', async () => {
+  const seat = role => ({ role });
+  // 1. 1v2 direct 1-click swap: Red (you) vs Green + Blue (Team 1), Black inactive -> click Black in Team 1 -> Red vs Green + Black
+  const seats1v2 = [seat('bot-hard'), seat('you'), seat('bot-hard'), seat('empty')];
+  const swapped = teams.activateSeatForTeam(seats1v2, teams.packSinglePair(0, 2), 3, teams.SEAT_TEAM.TEAM1, { defaultRole: 'bot-hard' });
+  assert.equal(swapped.action, 'swap');
+  assert.equal(swapped.sourceSeat, 2);
+  assert.deepEqual(swapped.seats.map(s => s.role), ['bot-hard', 'you', 'empty', 'bot-hard']);
+  assert.equal(teams.challengeFormat(swapped.seats, swapped.seatTeams), '1v2');
+
+  // 2. 1v2 move unassigned solo bot: Green on Team 1, Blue unchecked (solo bot), click Black in Team 1 -> Red vs Green + Black
+  const moved = teams.activateSeatForTeam(seats1v2, teams.setSeatTeam(0, 0, teams.SEAT_TEAM.TEAM1), 3, teams.SEAT_TEAM.TEAM1, { defaultRole: 'bot-hard' });
+  assert.equal(moved.action, 'move');
+  assert.equal(moved.sourceSeat, 2);
+  assert.deepEqual(moved.seats.map(s => s.role), ['bot-hard', 'you', 'empty', 'bot-hard']);
+  assert.equal(teams.challengeFormat(moved.seats, moved.seatTeams), '1v2');
+
+  // 3. Expanding 1v2 -> 2v2 with Hard Bot teammate by clicking Black in Team 2 (with Red on Team 2)
+  const packedT2Red = teams.setSeatTeam(teams.packSinglePair(0, 2), 1, teams.SEAT_TEAM.TEAM2);
+  const expanded = teams.activateSeatForTeam(seats1v2, packedT2Red, 3, teams.SEAT_TEAM.TEAM2, { defaultRole: 'bot-hard' });
+  assert.equal(expanded.action, 'activate');
+  assert.equal(expanded.sourceSeat, -1);
+  assert.deepEqual(expanded.seats.map(s => s.role), ['bot-hard', 'you', 'bot-hard', 'bot-hard']);
+  assert.equal(teams.challengeFormat(expanded.seats, expanded.seatTeams), '2v2');
+
+  // 4. Recent Rated Matches renders 1 Human + 1 Hard Bot vs 2 Hard Bots with team scores + individual hover breakdown
+  const botAllyMatch = {
+    id: 'ally-2v2',
+    file: 'ally-2v2.antsrep',
+    format: '2v2',
+    map: treasure,
+    mode: 'highest-score',
+    human_won: true,
+    bot_challenge: true,
+    bot_tier: 'Hard',
+    ended: Math.floor(Date.now() / 1000) - 90,
+    seconds: 410,
+    seats: [
+      { seat: 1, name: 'Ace', bot: '', score: 1120, winner: true },
+      { seat: 3, name: 'Bot (Hard)', bot: 'Hard', score: 980, winner: true },
+      { seat: 0, name: 'Bot (Hard)', bot: 'Hard', score: 850, winner: false },
+      { seat: 2, name: 'Bot (Hard)', bot: 'Hard', score: 900, winner: false },
+    ],
+    rows: [
+      { seats: [1, 3], score: 2100, winner: true },
+      { seats: [0, 2], score: 1750, winner: false },
+    ],
+  };
+  const b = board({ items: [botAllyMatch] });
+  await b.show();
+  const chips = byClass(first(b.body, 'slayer-match'), 'slayer-score');
+  assert.equal(chips.length, 2);
+  assert.equal(first(chips[0], 'slayer-score-label').textContent, 'Ace + Bot (Hard)');
+  assert.equal(first(chips[0], 'slayer-score-value').textContent, '2,100');
+  assert.equal(chips[0].title, 'Ace 1,120 \u00b7 Bot (Hard) 980');
+  assert.equal(first(chips[1], 'slayer-score-label').textContent, 'Hard Bots');
+  assert.equal(first(chips[1], 'slayer-score-value').textContent, '1,750');
+  assert.equal(chips[1].title, 'Bot (Hard) 850 \u00b7 Bot (Hard) 900');
+
+  // 5. All 3 button labels use 'Challenge the Bots' while mode title stays 'Rated Bot Challenge'
+  assert.match(html, /id="btnChallenge"[^>]*>Challenge the Bots<\/button>/);
+  assert.doesNotMatch(html + app, /Challenge the Bot(?!s)/);
+  assert.match(html, /<h2>Rated Bot Challenge<\/h2>/);
+});
+
+test('#780 leaderboard renders 187 mode badge and human forfeit losses while filtering non-forfeit cuts', async () => {
+  const decided187 = { ...match('win-187', '1v1', treasure, true), mode: '187', result: 'decided' };
+  const forfeit187 = {
+    ...match('quit-187', '1v1', treasure, false),
+    mode: '187',
+    result: 'cut',
+    quitter: 0,
+    turns: 700,
+    seconds: 35,
+    seats: [
+      { seat: 0, name: 'Ace', bot: '', left: true, score: 3, winner: false },
+      { seat: 1, name: 'Bot (Hard)', bot: 'Hard', left: false, score: 6, winner: true },
+    ],
+  };
+  const earlyCut = { ...forfeit187, id: 'early-cut', turns: 100, seconds: 5 };
+  const crashCut = {
+    ...forfeit187,
+    id: 'crash-cut',
+    quitter: null,
+    seats: [
+      { seat: 0, name: 'Ace', bot: '', left: false, score: 3, winner: false },
+      { seat: 1, name: 'Bot (Hard)', bot: 'Hard', left: false, score: 6, winner: true },
+    ],
+  };
+  const drawMatch = { ...match('draw-187', '1v1', treasure, false), mode: '187', result: 'draw' };
+
+  const b = board({
+    bots: [bot('1v1', treasure, 3, 2, '187')],
+    items: [decided187, forfeit187, earlyCut, crashCut, drawMatch],
+  });
+  await b.show();
+  assert.equal(first(b.body, 'slayer-mode-187').textContent, '187');
+  const rows = byClass(b.body, 'slayer-match');
+  assert.equal(rows.length, 2, 'only decided 187 and valid human forfeit appear in Recent Rated Matches');
+  assert.equal(first(rows[0], 'slayer-mode-187').textContent, '187');
+  assert.equal(first(rows[0], 'slayer-forfeit'), undefined);
+  assert.equal(first(rows[1], 'slayer-mode-187').textContent, '187');
+  assert.equal(first(rows[1], 'slayer-forfeit').textContent, 'Forfeit');
 });
 
 test('In-room Rated Bot Challenge toggle applies defaults, keeps Public visibility, preserves custom sides, and restores title on off', async () => {

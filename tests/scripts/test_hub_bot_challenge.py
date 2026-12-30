@@ -71,6 +71,87 @@ class Challenges(unittest.TestCase):
         self.assertEqual(brackets["all|ISLANDS.LVL"][0]["name"], "Bob")
         self.assertNotIn("all|TREASURE.LVL", brackets)
 
+    def test_2v2_with_hard_bot_teammate_rates_human_and_rejects_invalid(self):
+        def bot_ally_match(mid, won=True, ally_tier="Hard", rows=None, fmt="2v2", flip_ally_win=False):
+            ally_win = (not won) if flip_ally_win else won
+            seats = [
+                dict(seat=0, name="Alice", bot="", winner=won),
+                dict(seat=3, name="Bot (Hard)", bot=ally_tier, winner=ally_win),
+                dict(seat=1, name="Bot (Hard)", bot="Hard", winner=not won),
+                dict(seat=2, name="Bot (Hard)", bot="Hard", winner=not won),
+            ]
+            return dict(
+                duel(mid, won),
+                format=fmt,
+                map="TREASURE.LVL",
+                seats=seats,
+                rows=rows if rows is not None else [dict(seats=[0, 3]), dict(seats=[1, 2])],
+            )
+
+        # Reject invalid setups: Medium ally, 3v1 rows, wrong format, mismatched ally winner
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-tier", ally_tier="Medium")))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-3v1", rows=[dict(seats=[0]), dict(seats=[1, 2, 3])])))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-fmt", fmt="1v3")))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("bad-win", flip_ally_win=True)))
+
+        # Valid 1 Human + 1 Hard Bot vs 2 Hard Bots win & loss update only the human player under 2v2
+        self.assertTrue(challenge.record(self.store, bot_ally_match("ally-win", True)))
+        self.assertFalse(challenge.record(self.store, bot_ally_match("ally-win", True)))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Alice", bot_challenge_rating=1212, wins=1, losses=0, streak=1)])
+        self.assertEqual(board["brackets"]["2v2|TREASURE.LVL"],
+                         [dict(name="Alice", bot_challenge_rating=1212, wins=1, losses=0, streak=1)])
+        self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]], [("2v2", 0, 1)])
+
+        self.assertTrue(challenge.record(self.store, bot_ally_match("ally-loss", False)))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Alice", bot_challenge_rating=1200, wins=1, losses=1, streak=0)])
+        self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]], [("2v2", 1, 1)])
+
+    def test_187_and_human_quit_forfeit_counts_as_rated_loss(self):
+        def cut_187(mid, turns=600, seconds=30, quitter=0, left=True, human_won=False):
+            seats = [
+                dict(seat=0, name="Alice", bot="", left=left, winner=human_won),
+                dict(seat=1, name="Bot (Hard)", bot="Hard", left=False, winner=not human_won),
+            ]
+            return dict(
+                id=mid, bot_challenge=True, bot_tier="Hard", human_won=human_won,
+                result="cut", quitter=quitter, turns=turns, seconds=seconds,
+                format="1v1", map="TREASURE.LVL", mode="187", ended=250, seats=seats,
+            )
+
+        # Reject early disconnect (<10s / <200 turns), server-crash cut (no quitter/left), and bot-quit win
+        self.assertFalse(challenge.record(self.store, cut_187("too-short", turns=120, seconds=6)))
+        self.assertFalse(challenge.record(self.store, cut_187("crash-cut", quitter=None, left=False)))
+        self.assertFalse(challenge.record(self.store, cut_187("bot-quit", quitter=1, left=False, human_won=True)))
+
+        # Human rage-quit in 187 after >=10s counts as a rated loss and resets streak
+        self.assertTrue(challenge.record(self.store, duel("win-187", True)))
+        self.assertTrue(challenge.record(self.store, cut_187("rage-quit-187")))
+        self.assertFalse(challenge.record(self.store, cut_187("rage-quit-187")))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"], [dict(name="Alice", bot_challenge_rating=1200, wins=1, losses=1, streak=0)])
+        self.assertEqual(board["bots"], [dict(bot_tier="Hard", map="TREASURE.LVL", mode="187", format="1v1",
+                                              wins=1, losses=1, win_rate=50.0)])
+
+        # Human quit in 2v2 with Hard Bot teammate also counts as a rated loss
+        ally_forfeit = dict(
+            id="ally-forfeit", bot_challenge=True, bot_tier="Hard", human_won=False,
+            result="cut", quitter=0, turns=900, seconds=45,
+            format="2v2", map="ISLANDS.LVL", mode="187", ended=260,
+            seats=[
+                dict(seat=0, name="Alice", bot="", left=True, winner=False),
+                dict(seat=3, name="Bot (Hard)", bot="Hard", left=False, winner=False),
+                dict(seat=1, name="Bot (Hard)", bot="Hard", left=False, winner=True),
+                dict(seat=2, name="Bot (Hard)", bot="Hard", left=False, winner=True),
+            ],
+            rows=[dict(seats=[1, 2]), dict(seats=[0, 3])],
+        )
+        self.assertTrue(challenge.record(self.store, ally_forfeit))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"][0]["losses"], 2)
+        self.assertEqual(board["brackets"]["2v2|ISLANDS.LVL"][0]["losses"], 1)
+
     def test_previous_players_migrate_splits_column(self):
         self.store.db.execute("ALTER TABLE challenge_players DROP COLUMN splits_json")
         self.store.db.execute("INSERT INTO challenge_players VALUES ('legacy', 'LegacyHero', 1248, 4, 1, 2)")
@@ -118,4 +199,5 @@ class Challenges(unittest.TestCase):
             rows = asyncio.run(challenge.collect(shards.DEFAULT_SINGLE_SHARD, 0))
             self.assertEqual(len(rows), 2)
             self.assertIn("bot_challenge=1", fetch.call_args.args[2])
+            self.assertNotIn("result=decided", fetch.call_args.args[2])
             self.assertIn("offset=1", fetch.call_args.args[2])

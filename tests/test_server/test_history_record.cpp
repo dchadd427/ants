@@ -174,6 +174,69 @@ int main() {
         ASSERT_FALSE(record_of(f, true).bot_challenge);
     } TEST_END();
 
+    TEST_CASE("Rated 2v2 allows 1 human + 1 Hard bot vs 2 Hard bots while rejecting invalid setups") {
+        Fake f;
+        f.roster = 15;
+        f.names[0] = "Alice";
+        f.names[1] = "Bot (Hard)";
+        f.names[2] = "Bot (Hard)";
+        f.names[3] = "Bot (Hard)";
+        f.teams = sim::StartTeams::from_seat_teams(sim::pack_pair_2v2(0, 3));
+        f.allies = {{0, 3}, {1, 2}};
+        f.seat(0, 620, 0).seat(3, 580, 0).seat(1, 450, 0).seat(2, 430, 0);
+        const auto win = record_of(f, true, "TREASURE.LVL");
+        ASSERT_TRUE(win.bot_challenge && win.format == "2v2");
+        ASSERT_TRUE(history_record_to_json(win, false).get("human_won").as_bool_or(false));
+
+        // Enemy Hard bots win -> still rated 2v2 with human_won == false
+        f.seat(0, 320, 0).seat(3, 280, 0).seat(1, 650, 0).seat(2, 600, 0);
+        const auto loss = record_of(f, true, "ISLANDS.LVL");
+        ASSERT_TRUE(loss.bot_challenge && loss.format == "2v2");
+        ASSERT_FALSE(history_record_to_json(loss, false).get("human_won").as_bool_or(true));
+
+        // Medium ally bot rejected
+        f.names[3] = "Bot (Medium)";
+        ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
+        f.names[3] = "Bot (Hard)";
+
+        // Guest human rejected
+        f.names[0] = "Alice (Guest)";
+        ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
+        f.names[0] = "Alice";
+
+        // Mid-game alliance swap / betrayal rejected
+        f.allies = {{0, 1}, {2, 3}};
+        ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
+
+        // 3v1 trio rejected
+        f.teams = sim::StartTeams::from_seat_teams(sim::pack_trio(1, 2, 3));
+        f.allies = {{1, 2}, {2, 3}};
+        ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
+
+        // 2v1v1 (only one pair) rejected
+        f.teams = sim::StartTeams::from_seat_teams(sim::pack_single_pair(0, 3));
+        f.allies = {{0, 3}};
+        ASSERT_FALSE(record_of(f, true, "TREASURE.LVL").bot_challenge);
+    } TEST_END();
+
+    TEST_CASE("Rated 187 human quit emits bot_challenge cut forfeit with human_won false") {
+        Fake f;
+        f.roster = 3;
+        f.mode = 1;
+        f.names[0] = "Alice";
+        f.names[1] = "Bot (Hard)";
+        f.seat(0, 5, 5).seat(1, 2, 2);
+        f.over = false;
+        f.quitter = 0;
+        const auto quit_rec = record_of(f, true, "TREASURE.LVL");
+        ASSERT_TRUE(quit_rec.bot_challenge && quit_rec.mode == "187" && quit_rec.format == "1v1");
+        ASSERT_EQ(std::string(quit_rec.result()), std::string("cut"));
+        ASSERT_EQ(quit_rec.quitter, 0);
+        const auto item = history_record_to_json(quit_rec, false);
+        ASSERT_TRUE(item.get("bot_challenge").as_bool_or(false));
+        ASSERT_FALSE(item.get("human_won").as_bool_or(true));
+    } TEST_END();
+
     TEST_CASE("Rated duels need opt-in, a human, and a rated bot") {
         Fake f;
         f.seat(0, 400, 0).seat(1, 500, 0);

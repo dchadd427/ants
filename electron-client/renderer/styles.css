@@ -1258,6 +1258,14 @@ button.ping-bars:focus-visible {
   color: var(--challenge-win); border-color: var(--border-emerald);
   background: color-mix(in srgb, var(--challenge-green) 15%, transparent);
 }
+.slayer-chip.slayer-mode-187 {
+  color: var(--challenge-ember); border-color: color-mix(in srgb, currentColor 36%, transparent);
+  background: color-mix(in srgb, var(--challenge-cedar) 15%, transparent);
+}
+.slayer-chip.slayer-forfeit {
+  color: var(--challenge-loss); border-color: color-mix(in srgb, currentColor 36%, transparent);
+  background: color-mix(in srgb, var(--challenge-loss) 12%, transparent);
+}
 .slayer-all-history { margin-inline-start: auto; white-space: nowrap; font-weight: 700; }
 .slayer-pager {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
@@ -2618,6 +2626,17 @@ button.ping-bars:focus-visible {
 .team-swatch-btn.is-inactive {
   opacity: 0.16;
   cursor: not-allowed;
+}
+.team-swatch-btn.is-inactive:not(:disabled) {
+  opacity: 0.46;
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+}
+.team-swatch-btn.is-inactive:not(:disabled):hover {
+  opacity: 0.92;
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.85);
 }
 .team-swatch-btn:disabled {
   cursor: not-allowed;

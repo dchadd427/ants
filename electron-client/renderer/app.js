@@ -5077,8 +5077,8 @@
     if (!state.wsAuthenticated) return 'Sign in to play a rated challenge';
     if (!challengeMaps().includes(l.selectedMapName)) return 'Select TREASURE or ISLANDS';
     if (l.seats.some(s => s.role === 'human' && /\(Guest\)$/.test(s.name))) return 'All human seats must be signed in';
-    if (fmt === '2v2' && l.seats.some(s => s.role === 'open')) return 'Invite a signed-in teammate';
-    return 'Pair humans vs Hard bots (1v1, 2v2 Co-op, or 1v2)';
+    if (fmt === '2v2' && l.seats.some(s => s.role === 'open')) return 'Invite a signed-in teammate or set seat to Hard Bot';
+    return 'Pair humans (or 1 + Hard bot) vs Hard bots (1v1, 2v2, or 1v2)';
   }
 
   function renderChallenge() {
@@ -5102,9 +5102,12 @@
       toggleBtn.disabled = !isLeader || Boolean(l.starting);
     }
     if (toggleSub) {
+      const fmtLabel = fmt === '2v2'
+        ? (l.seats.filter(s => s.role === 'bot-hard').length === 3 ? '2v2 (Bot Ally)' : '2v2 Co-op')
+        : fmt;
       toggleSub.textContent = rated
         ? (isLeader
-          ? (ready ? `On \u00b7 ${fmt === '2v2' ? '2v2 Co-op' : fmt} \u00b7 Any custom seats & colors allowed` : `On \u00b7 ${hintText}`)
+          ? (ready ? `On \u00b7 ${fmtLabel} \u00b7 Any custom seats & colors allowed` : `On \u00b7 ${hintText}`)
           : `Active \u00b7 ${hintText}`)
         : 'Off \u00b7 Enable for rated Hard CommanderBot standings';
     }
@@ -5309,7 +5312,7 @@
       const playing = signedIn();
       const name = playing && typeof getActivePlayDisplayName === 'function' ? getActivePlayDisplayName() : '';
       const self = name ? players.findIndex(p => p.name === name) : -1;
-      const compete = () => playing ? slayerButton('Challenge the Bot', 'challenge', challenge)
+      const compete = () => playing ? slayerButton('Challenge the Bots', 'challenge', challenge)
         : slayerButton('Sign in to Compete', 'signin', signIn);
 
       body.replaceChildren();
@@ -5371,7 +5374,7 @@
           slayerButton('Retry', 'retry', load, 'btn-gold-outline')));
       } else if (!recent.length && !recentHasMore) {
         history.appendChild(slayerNotice('No recent matches', 'Play the first rated match and watch it here.',
-          signedIn() ? slayerButton('Challenge the Bot', 'challenge', challenge) : slayerButton('Sign in', 'signin', signIn)));
+          signedIn() ? slayerButton('Challenge the Bots', 'challenge', challenge) : slayerButton('Sign in', 'signin', signIn)));
       } else {
         if (recent.length && !filtered.length) {
           history.appendChild(el('p', 'slayer-fallback', 'No recent matches in this bracket. Showing all formats and maps.'));
@@ -5413,12 +5416,23 @@
 
     async function fetchRecentPage(offset) {
       try {
-        const res = await platform.fetchMatchHistory({ who: 'challenge', result: 'decided', limit: MATCH_BATCH_SIZE, offset });
+        const res = await platform.fetchMatchHistory({ who: 'challenge', limit: MATCH_BATCH_SIZE, offset });
         if (res?.ok && Array.isArray(res.items)) return res;
       } catch (_) {
         // Older hubs can serve standings without match history.
       }
       return null;
+    }
+
+    function isRatedChallengeRecent(item) {
+      if (!item?.bot_challenge || item.bot_tier !== 'Hard' || typeof item.human_won !== 'boolean') return false;
+      if (!item.result || item.result === 'decided') return true;
+      if (item.result !== 'cut' || item.human_won !== false) return false;
+      if (typeof item.turns === 'number' && item.turns < 200) return false;
+      if (typeof item.seconds === 'number' && item.seconds < 10) return false;
+      const seats = Array.isArray(item.seats) ? item.seats : [];
+      const humans = seats.filter(s => s && !s.bot);
+      return humans.some(s => s.left === true || (Number.isInteger(item.quitter) && s.seat === item.quitter));
     }
 
     function appendRecentPage(res) {
@@ -5431,7 +5445,7 @@
         if (key && recentIds.has(key)) continue;
         duplicateBatch = false;
         if (key) recentIds.add(key);
-        if (item?.bot_challenge && item.bot_tier === 'Hard' && typeof item.human_won === 'boolean') recent.push(item);
+        if (isRatedChallengeRecent(item)) recent.push(item);
       }
       recentHasMore = !duplicateBatch && recentServerCount !== null && recentOffset < recentServerCount;
     }
@@ -5567,7 +5581,7 @@
     for (const b of bots) {
       const row = el('div', 'slayer-breakdown');
       row.append(el('span', 'badge mode', b.format), el('strong', '', formatMapLabel(b.map)),
-        el('span', 'slayer-chip', b.mode === '187' ? '187' : 'Highest Score'),
+        el('span', b.mode === '187' ? 'slayer-chip slayer-mode-187' : 'slayer-chip', b.mode === '187' ? '187' : 'Highest Score'),
         el('span', 'slayer-bot-record', b.wins + 'W \u2013 ' + b.losses + 'L'),
         slayerRate(b.wins, b.wins + b.losses, true));
       card.appendChild(row);
@@ -5636,7 +5650,7 @@
       const winner = Boolean(row.winner ?? members.some(m => m.winner));
       const label = members.length === 1 ? memberName(members[0])
         : allBots ? (item.bot_tier || 'Hard') + ' Bots'
-          : members.map(m => m.name || m.color || 'Player').join(' + ');
+          : members.map(memberName).join(' + ');
       let breakdown = '';
       if (members.length > 1) {
         const parts = members.map(m => memberName(m) + ' ' + formatSlayerScore(m.score ?? 0));
@@ -5676,8 +5690,11 @@
       : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     info.append(el('span', 'slayer-outcome ' + (item.human_won ? 'human' : 'bot'), item.human_won ? 'Human Win' : 'Bot Win'),
       el('span', 'badge mode', item.format), el('strong', '', formatMapLabel(item.map)),
-      el('span', 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'),
-      el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
+      el('span', item.mode === '187' ? 'slayer-chip slayer-mode-187' : 'slayer-chip', item.mode === '187' ? '187' : 'Highest Score'));
+    if (item.result === 'cut' && item.human_won === false) {
+      info.appendChild(el('span', 'slayer-chip slayer-forfeit', 'Forfeit'));
+    }
+    info.appendChild(el('span', 'slayer-time', (item.ended ? ago + ' \u00b7 ' : '') + duration));
     const scores = el('div', 'slayer-scores');
     const sides = slayerMatchSides(item);
     for (const [index, side] of sides.entries()) {
@@ -6413,7 +6430,11 @@
         const canToggle = typeof api.canToggleSeatInTeam === 'function'
           ? api.canToggleSeatInTeam(packed, c, def.id, active)
           : (isActiveSeat && (selected || !teamFull));
-        const canClick = teamsEditable && canToggle;
+        const defaultRole = state.lobby.roomTitle === 'Rated Bot Challenge' ? 'bot-hard' : undefined;
+        const inactivePlan = !isActiveSeat && teamsEditable && typeof api.activateSeatForTeam === 'function'
+          ? api.activateSeatForTeam(state.lobby.seats, packed, c, def.id, { defaultRole })
+          : null;
+        const canClick = teamsEditable && (isActiveSeat ? canToggle : Boolean(inactivePlan));
         const customHex = sanitizeCustomColorHex(state.lobby.customColors[c]);
         const activeHex = customHex || SEAT_META[c].hex;
         const initial = getSeatColorInitial(c);
@@ -6438,7 +6459,11 @@
         btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
         btn.setAttribute('aria-disabled', !canClick ? 'true' : 'false');
         btn.title = !isActiveSeat
-          ? `${labels[c]} is inactive`
+          ? (inactivePlan
+            ? (inactivePlan.sourceSeat >= 0
+              ? `Move ${labels[inactivePlan.sourceSeat]} bot to ${labels[c]} in ${def.label}`
+              : `Activate ${labels[c]} (Bot) in ${def.label}`)
+            : `${labels[c]} is inactive`)
           : selected
           ? `Remove ${labels[c]} from ${def.label}`
           : isLocked
@@ -6449,6 +6474,20 @@
         btn.setAttribute('aria-label', btn.title);
         btn.addEventListener('click', () => {
           if (!canClick) return;
+          if (!isActiveSeat) {
+            if (typeof api.activateSeatForTeam !== 'function') return;
+            const liveRole = state.lobby.roomTitle === 'Rated Bot Challenge' ? 'bot-hard' : undefined;
+            const activation = api.activateSeatForTeam(state.lobby.seats, maskLobbySeatTeams(), c, def.id, { defaultRole: liveRole });
+            if (!activation) return;
+            state.lobby.seats = activation.seats;
+            state.lobby.seatTeams = activation.seatTeams;
+            if (activation.seatTeams !== 0) state.lobby.teamsExpanded = true;
+            pushLobbyPlan({ seatTeams: activation.seatTeams });
+            renderSeatCards({ force: true });
+            renderCustomTeamsBar();
+            updateLaunchSummary();
+            return;
+          }
           const activeNow = getActiveSeatIndices();
           const next = api.toggleSeatInTeam(state.lobby.seatTeams, c, def.id, activeNow);
           if (next === state.lobby.seatTeams) return;

@@ -981,6 +981,29 @@ test('Track 12: Lobby FFA|Teams toggle hides/shows Team 1/2 rows, enforces stric
   assert.equal(ids.customTeamsBar.classList.contains('hidden'), false, 'Non-zero server seatTeams must auto-show Team 1/2 rows');
   assert.equal(ids.btnLobbyTeamsOn.classList.contains('active'), true);
   assert.equal(ids.btnLobbyTeamsOn.disabled, true, 'Non-leader guest sees read-only active Teams toggle');
+
+  // #780: Host clicking inactive Black swatch in 1v2 (Red vs Green + Blue) swaps Blue bot -> Black for Red vs Green + Black; guest stays disabled
+  state.lobby.isLeader = false;
+  state.lobby.roomTitle = 'Rated Bot Challenge';
+  state.lobby.seats = [{ role: 'bot-hard' }, { role: 'you' }, { role: 'bot-hard' }, { role: 'empty' }];
+  state.lobby.seatTeams = lobbyTeams.packSinglePair(0, 2);
+  state.lobby.teamsExpanded = true;
+  sandbox.api.renderCustomTeamsBar();
+  let t1Btns = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  assert.equal(bySeat(t1Btns, 3).disabled, true, 'Non-leader cannot activate inactive Black swatch');
+  assert.equal(bySeat(t1Btns, 3).title, 'Black is inactive');
+
+  state.lobby.isLeader = true;
+  pushedPlans.length = 0;
+  sandbox.api.renderCustomTeamsBar();
+  t1Btns = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  assert.equal(bySeat(t1Btns, 3).disabled, false, 'Host can click inactive Black swatch to move bot into Black');
+  assert.equal(bySeat(t1Btns, 3).title, 'Move Blue bot to Black in Team 1');
+  bySeat(t1Btns, 3).click();
+  assert.deepEqual(state.lobby.seats.map((s) => s.role), ['bot-hard', 'you', 'empty', 'bot-hard']);
+  assert.equal(lobbyTeams.challengeFormat(state.lobby.seats, state.lobby.seatTeams), '1v2');
+  assert.equal(pushedPlans.length, 1);
+  assert.equal(pushedPlans[0].seatTeams, lobbyTeams.packSinglePair(0, 3));
 });
 
 test('Track 13: Settings Interface -> Match chat (All chat | Team only) and Sound -> Ant Can\'t-Go hint match C++ and persist cleanly', async () => {
