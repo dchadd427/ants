@@ -16,9 +16,11 @@
 //   Top Thief      the seat with the most raids whose loot got home (stats.raids_home: a raid on a hill with nothing, and a Thief that was killed on the way, are begun and never home; more than 0; ties: the lower seat). The
 //                  card says the raids and their points (stats.loot_home). Not in 187, which has the Last stand instead: of the seats that are not on the winning side and ran out of ants for good during the match
 //                  (no ant, no egg, no hatch: stats.out_turn), the one that did LAST; none when none did. (A seat that was wiped out and came back from an egg did not run out.)
-//   Play of the game  Score local chains of kills, traps and successful raids. A single kill with
-//                  every tactical bonus stays below the cheapest connected pair (26 points).
-//                  Tie-breaking: higher points -> more kills -> bigger loot_stolen -> tighter seconds -> later turn -> winning side -> lower seat.
+//   Play of the game  Score local chains of kills, traps and successful raids. Strictly winner-only
+//                  when winners != 0 (solo winner or either winning teammate in 2v2); if the winning side
+//                  had zero qualifying events, no Play of the game is fabricated (`present = false`).
+//                  A single kill with every tactical bonus stays below the cheapest connected pair (26 points).
+//                  Tie-breaking: higher points -> more kills -> bigger loot_stolen -> tighter seconds -> later turn -> lower seat.
 //   MVP share      mvp_share() below.
 namespace ants::app {
 
@@ -27,9 +29,11 @@ namespace {
 using replay::MatchStats;
 constexpr size_t kSeats = MatchReport::kSeats;
 
-constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond;
-constexpr uint32_t kLinkTurns = 5 * MatchReport::kTurnsPerSecond;
-constexpr int32_t kClusterRadius = 12;                                               // spatial locality radius (Chebyshev tiles): one cohesive battle/heist area
+constexpr uint32_t kMomentTurns = 120 * MatchReport::kTurnsPerSecond;
+constexpr uint32_t kLinkTurns = 30 * MatchReport::kTurnsPerSecond;
+constexpr uint32_t kComboGapTurns = 10 * MatchReport::kTurnsPerSecond;               // tight tempo window for escalating combo streak (prevents dull 2-min trickles beating rapid bursts)
+constexpr int32_t kClusterRadius = 12;                                               // spatial locality step radius (Chebyshev tiles): connects adjacent beats of one push
+constexpr int32_t kMaxChainSpanTiles = 36;                                           // max battlefront spread from opening anchor so rolling pushes stay cohesive without cross-map teleports
 constexpr int32_t kFocusRadius = 6;                                                  // sub-cluster radius for Watch camera action centroid
 constexpr uint32_t kKillPoints = 10;
 constexpr uint32_t kSpecialKillPoints = 3;
@@ -213,18 +217,20 @@ void compute_focus_tile(const std::vector<const ScoredEvent*>& cluster,
 }
 
 // Strict weak ordering for candidate Plays:
-// higher points -> more kills -> bigger loot_stolen -> tighter seconds -> later turn -> winning side -> lower seat
+// winning side first (Call of Duty rule: solo winner or either winning ally; falls back only when
+// winners have zero qualifying events) -> higher points -> more kills -> bigger loot_stolen ->
+// tighter seconds -> later turn -> lower seat
 bool better_play(const MatchReport::Play& a, const MatchReport::Play& b, uint8_t winners) {
     if (!a.present) return false;
     if (!b.present) return true;
+    const bool a_win = a.seat < kSeats && ((winners >> a.seat) & 1u) != 0u;
+    const bool b_win = b.seat < kSeats && ((winners >> b.seat) & 1u) != 0u;
+    if (a_win != b_win) return a_win;
     if (a.points != b.points) return a.points > b.points;
     if (a.kills != b.kills) return a.kills > b.kills;
     if (a.loot_stolen != b.loot_stolen) return a.loot_stolen > b.loot_stolen;
     if (a.seconds != b.seconds) return a.seconds < b.seconds;
     if (a.turn != b.turn) return a.turn > b.turn;
-    const bool a_win = a.seat < kSeats && ((winners >> a.seat) & 1u) != 0u;
-    const bool b_win = b.seat < kSeats && ((winners >> b.seat) & 1u) != 0u;
-    if (a_win != b_win) return a_win;
     return a.seat < b.seat;
 }
 
@@ -240,8 +246,11 @@ MatchReport::Play score_cluster(const MatchStats& st,
     cluster_kills.reserve(cluster.size());
     std::vector<int64_t> focus_weights;
     focus_weights.reserve(cluster.size());
+    std::vector<bool> focus_dramatic;
+    focus_dramatic.reserve(cluster.size());
 
     uint32_t kill_idx = 0;
+    uint32_t combo_streak = 0;
     uint32_t prev_kill_turn = 0;
     uint32_t rapid_links = 0;
     uint32_t trap_points = 0;
@@ -253,10 +262,16 @@ MatchReport::Play score_cluster(const MatchStats& st,
     for (size_t i = 0; i < cluster.size(); ++i) {
         const ScoredEvent& ev = *cluster[i];
         int64_t w = ev.focus_weight;
+        bool dramatic = false;
         if (ev.kill) {
             const MatchStats::Kill& kill = *ev.kill;
             if (kill.victim < kSeats) victims |= 1u << kill.victim;
-            play.points += ev.kill_points + multi_kill_combo_bonus(kill_idx);
+            if (kill_idx > 0 && kill.turn - prev_kill_turn <= kComboGapTurns) {
+                ++combo_streak;
+            } else {
+                combo_streak = 0;
+            }
+            play.points += ev.kill_points + multi_kill_combo_bonus(combo_streak);
             if (kill_idx > 0 && kill.turn - prev_kill_turn <= kRapidGapTurns) {
                 ++rapid_links;
             }
@@ -264,6 +279,9 @@ MatchReport::Play score_cluster(const MatchStats& st,
             ++kill_idx;
             ++play.kills;
             play.bonuses = static_cast<uint8_t>(play.bonuses | ev.kill_bonuses);
+            if ((ev.kill_bonuses & (MatchReport::kKnockedOut | MatchReport::kSavedHill | MatchReport::kStoppedLoot)) != 0u) {
+                dramatic = true;
+            }
             if ((ev.kill_bonuses & MatchReport::kKnockedOut) != 0 && !knocked) {
                 knocked = true;
                 play.knocked_out = kill.victim;
@@ -282,11 +300,13 @@ MatchReport::Play score_cluster(const MatchStats& st,
                     play.points += kWipedGroupPoints;
                     play.bonuses = static_cast<uint8_t>(play.bonuses | MatchReport::kWipedGroup);
                     w += 4;
+                    dramatic = true;
                 }
             }
         } else if (ev.trap) {
             trap_points += ev.trap->bomb ? 10u : 6u;
             if (ev.trap->bomb) {
+                dramatic = true;
                 if (last_bomb && ev.turn - last_bomb->turn <= kRapidGapTurns) {
                     play.bonuses = static_cast<uint8_t>(play.bonuses | MatchReport::kBombChain);
                 }
@@ -297,6 +317,7 @@ MatchReport::Play score_cluster(const MatchStats& st,
             play.loot_stolen += static_cast<int64_t>(ev.raid_points);
         }
         focus_weights.push_back(w);
+        focus_dramatic.push_back(dramatic);
     }
 
     // Pure-heist plays (0 kills) require at least kBigHeistMinLoot (100 pts) brought home so routine single raids don't hijack POTG
@@ -339,13 +360,22 @@ MatchReport::Play score_cluster(const MatchStats& st,
     int64_t density = 0;
     for (size_t i = 0, first = 0; i < cluster.size(); ++i) {
         const auto& event = *cluster[i];
-        play.focus.push_back({event.turn, event.tile_x, event.tile_y, focus_weights[i]});
+        play.focus.push_back({event.turn, event.tile_x, event.tile_y, focus_weights[i], focus_dramatic[i]});
         // Peak is the strongest two-second burst ending at an actual event.
         density += focus_weights[i];
         while (event.turn - cluster[first]->turn > kRapidGapTurns) density -= focus_weights[first++];
         if (density >= peak) {
             peak = density;
             play.peak_turn = event.turn;
+        }
+    }
+    // Elevate the climax peak beat to 0.5x dramatic slow-mo on multi-kills or high-impact plays.
+    const bool climax_play = play.kills >= 2u ||
+                             (play.bonuses & (MatchReport::kBombChain | MatchReport::kKnockedOut |
+                                              MatchReport::kWipedGroup | MatchReport::kBigHeist)) != 0u;
+    if (climax_play) {
+        for (auto& f : play.focus) {
+            if (f.turn == play.peak_turn) f.dramatic = true;
         }
     }
     const size_t event_count = cluster.size();
@@ -426,6 +456,8 @@ MatchReport::Play make_play(const MatchStats& st, uint8_t winners, const std::ar
     MatchReport::Play best;
     std::vector<const ScoredEvent*> cluster;
     for (size_t seat = 0; seat < kSeats; ++seat) {
+        // Strict winner-only Play of the Game (no fallback to losers if the winning side had zero action).
+        if (winners != 0u && ((winners >> seat) & 1u) == 0u) continue;
         std::vector<ScoredEvent>& events = by_seat[seat];
         std::stable_sort(events.begin(), events.end(), [](const ScoredEvent& a, const ScoredEvent& b) { return a.turn < b.turn; });
 
@@ -433,13 +465,17 @@ MatchReport::Play make_play(const MatchStats& st, uint8_t winners, const std::ar
             last = std::max(last, first);
             while (last + 1 < events.size() && events[last + 1].turn - events[first].turn < kMomentTurns) ++last;
 
-            // A remote fight cannot bridge a lull or pull the camera off course.
+            // A remote fight cannot bridge a lull or pull the camera off course,
+            // while a rolling push across a battlefront stays connected step-by-step.
             cluster.clear();
             const auto& anchor = events[first];
             for (size_t i = first; i <= last; ++i) {
                 const auto& event = events[i];
                 if (!cluster.empty() && event.turn - cluster.back()->turn > kLinkTurns) break;
-                if (distance(event.tile_x, event.tile_y, anchor.tile_x, anchor.tile_y) <= kClusterRadius) {
+                const bool near_prev = cluster.empty()
+                    ? true
+                    : distance(event.tile_x, event.tile_y, cluster.back()->tile_x, cluster.back()->tile_y) <= kClusterRadius;
+                if (near_prev && distance(event.tile_x, event.tile_y, anchor.tile_x, anchor.tile_y) <= kMaxChainSpanTiles) {
                     cluster.push_back(&event);
                 }
             }

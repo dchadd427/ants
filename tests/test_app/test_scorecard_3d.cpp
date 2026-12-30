@@ -13,6 +13,8 @@
 #include "ants_app/scorecard_3d.hpp"
 #include "ants_app/potg_overlay_3d.hpp"
 #include "ants_assets/asset_archive.hpp"
+#include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
 
@@ -863,6 +865,126 @@ int main(int argc, char* argv[]) {
             render_shot(sc, "HeistPotg", "p11_scorecard_heist_potg.png");
         }
 
+        // Shot 8: Opaque "Loading Play of the Game..." veil during pre-clip seek (zero visible world rewind)
+        {
+            ui3d::PotgOverlayState veil{};
+            veil.active = true;
+            veil.loading = true;
+            veil.auto_triggered = true;
+            veil.team_id = 2u;
+            veil.player_name = "Azure";
+            veil.summary_line = "triple kill in 22 secs  \xC2\xB7  wiped a group";
+            veil.load_progress = 0.58f;
+            veil.anim_time_sec = 0.45f;
+            const ui3d::PotgOverlayLayout lay = ui3d::compute_potg_overlay_layout(960, 540, true);
+            renderer.begin_frame();
+            ui3d::render_potg_overlay_3d(renderer, veil, lay);
+            verify_non_blank_frame("PotgLoadingVeil");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/potg_loading_veil_757.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
+
+        // Shots 9 & 10: Real 3D zoomed POTG playback demonstrating smooth live camera panning across moving/fighting ants
+        {
+            ants::assets::LevelData lvl;
+            const std::string map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+            if (lvl.load_from_file(map_path)) {
+                ants::sim::SimulationEngine sim;
+                sim.init(lvl, 42u, uint8_t{0x0Fu});
+                // Spawn a vivid 2-stage hero assault across the map so early buildup vs peak clash pan unmistakably
+                const uint32_t h1 = sim.spawn_unit(2, ants::sim::AntType::Combat, {18, 20});
+                const uint32_t h2 = sim.spawn_unit(2, ants::sim::AntType::Bomber, {19, 21});
+                const uint32_t h3 = sim.spawn_unit(2, ants::sim::AntType::Combat, {20, 20});
+                const uint32_t e1 = sim.spawn_unit(1, ants::sim::AntType::Worker, {26, 20});
+                const uint32_t e2 = sim.spawn_unit(1, ants::sim::AntType::Combat, {27, 21});
+                const uint32_t e3 = sim.spawn_unit(1, ants::sim::AntType::Worker, {28, 20});
+                (void)e1; (void)e2; (void)e3;
+
+                ants::sim::Command march{};
+                march.type = ants::sim::CommandType::GroupAttack;
+                march.issuer = 2u;
+                march.tile_x = 27;
+                march.tile_y = 20;
+                march.ants = {h1, h2, h3};
+                (void)sim.apply_command(march);
+
+                renderer.set_level(lvl);
+                const auto fb = ants::app::ScreenLayout::full_bleed_size(960, 540);
+                renderer.set_layout(fb);
+
+                MatchReport::Play play{};
+                play.present = true;
+                play.seat = 2u;
+                play.kills = 3u;
+                play.seconds = 22u;
+                play.turn = 40u;
+                play.peak_turn = 140u;
+                play.end_turn = 140u;
+                play.tile_x = 23;
+                play.tile_y = 20;
+                play.focus = {{40u, 19, 20, 10}, {140u, 27, 20, 16}};
+
+                const ui3d::PotgOverlayLayout banner_lay = ui3d::compute_potg_overlay_layout(960, 540, false);
+                ants::app::ViewportCamera base_cam;
+                base_cam.set_view(fb.view());
+
+                // Early buildup frame (fast-forward approach toward the clash)
+                for (int t = 0; t < 12; ++t) sim.tick();
+                const auto early_focus = ants::app::Application::potg_live_focus(play, sim.get_world_state(), 12.0);
+                renderer.camera() = ants::app::Application::potg_camera(
+                    base_cam, early_focus, banner_lay.banner.bottom(), lvl.width(), lvl.height(), true);
+                ui3d::PotgOverlayState ov{};
+                ov.active = true;
+                ov.loading = false;
+                ov.team_id = 2u;
+                ov.player_name = "Azure";
+                ov.summary_line = "triple kill in 22 secs";
+                ov.progress = 0.22f;
+                ov.fast_forward = true;
+                ov.playback_speed = 3.5f;
+                ov.anim_time_sec = 0.6f;
+
+                renderer.begin_frame();
+                renderer.render_world(sim.get_world_state(), sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                ui3d::render_potg_overlay_3d(renderer, ov, banner_lay);
+                verify_non_blank_frame("PotgPanEarly");
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/potg_pan_early_757.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // Advance combat and smoothly pan camera following the moving/attacking ants into peak clash
+                auto smooth_focus = early_focus;
+                for (int t = 12; t < 125; ++t) {
+                    sim.tick();
+                    const auto desired = ants::app::Application::potg_live_focus(play, sim.get_world_state(), static_cast<double>(t));
+                    smooth_focus = ants::app::Application::potg_smooth_focus(smooth_focus, desired, 0.05f, 3.0f);
+                }
+                ASSERT_GT(smooth_focus.x, early_focus.x + 120.0);
+                renderer.camera() = ants::app::Application::potg_camera(
+                    base_cam, smooth_focus, banner_lay.banner.bottom(), lvl.width(), lvl.height(), true);
+                ov.progress = 0.78f;
+                ov.fast_forward = false;
+                ov.slow_motion = true;
+                ov.playback_speed = 0.50f;
+                ov.anim_time_sec = 2.4f;
+
+                renderer.begin_frame();
+                renderer.render_world(sim.get_world_state(), sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                ui3d::render_potg_overlay_3d(renderer, ov, banner_lay);
+                verify_non_blank_frame("PotgPanPeak");
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/potg_pan_peak_757.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+        }
+
         renderer.shutdown();
         SDL_DestroyWindow(win);
         SDL_Quit();
@@ -954,6 +1076,23 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right() - 1, l.skip_btn.bottom() - 1));
             ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.x - 1, l.skip_btn.y));
             ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right(), l.skip_btn.y));
+
+            // Loading veil centered card layout has full containment, zero overlaps, and accurate Skip hit-test
+            const ui3d::PotgOverlayLayout vl = ui3d::compute_potg_overlay_layout(cw, ch, true);
+            ASSERT_TRUE(vl.loading);
+            ASSERT_TRUE(inside(vl.banner, cw, ch));
+            ASSERT_EQ(vl.banner.x * 2 + vl.banner.w, cw);
+            const std::array<LayoutRect, 7> vparts = {{
+                vl.accent_bar, vl.eyebrow_box, vl.name_box, vl.summary_box, vl.status_box, vl.progress_track, vl.skip_btn
+            }};
+            for (size_t i = 0; i < vparts.size(); ++i) {
+                ASSERT_TRUE(contains(vl.banner, vparts[i]));
+                for (size_t j = i + 1; j < vparts.size(); ++j) {
+                    ASSERT_FALSE(overlaps(vparts[i], vparts[j]));
+                }
+            }
+            ASSERT_TRUE(ui3d::potg_overlay_hit_skip(vl, vl.skip_btn.x + 2, vl.skip_btn.y + 2));
+            ASSERT_FALSE(ui3d::potg_overlay_hit_skip(vl, vl.skip_btn.x - 2, vl.skip_btn.y + 2));
         }
 
         // Pure heist summary never shows "0 kills"
@@ -999,8 +1138,36 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(rec.has_substr("7:00"));
         ASSERT_FALSE(rec.has_substr("SLOW-MO"));
         st.slow_motion = true;
+        st.playback_speed = 0.75f;
         ui3d::render_potg_overlay_3d(rec, st, lay);
-        ASSERT_TRUE(rec.has_substr("SLOW-MO"));
+        ASSERT_TRUE(rec.has_substr("SLOW-MO 0.75x"));
+        rec.clear();
+        st.playback_speed = 0.50f;
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_TRUE(rec.has_substr("SLOW-MO 0.5x"));
+        ASSERT_TRUE(rec.has_substr("Skip"));
+
+        // Fast-forward speed-ramp indicator renders cleanly
+        rec.clear();
+        st.slow_motion = false;
+        st.fast_forward = true;
+        st.playback_speed = 3.5f;
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_EQ(rec.sprite_draws, 0);
+        ASSERT_TRUE(rec.has_substr(">> 3.5x"));
+        ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
+
+        // Opaque "Loading Play of the Game..." veil renders zero sprites, full backdrop, progress, and Skip
+        rec.clear();
+        st.loading = true;
+        st.load_progress = 0.64f;
+        const ui3d::PotgOverlayLayout vlay = ui3d::compute_potg_overlay_layout(960, 540, true);
+        ui3d::render_potg_overlay_3d(rec, st, vlay);
+        ASSERT_EQ(rec.sprite_draws, 0);
+        ASSERT_EQ(rec.png_draws, 0);
+        ASSERT_GT(rec.rect_fills, 8);
+        ASSERT_TRUE(rec.has_substr("LOADING PLAY OF THE GAME..."));
+        ASSERT_TRUE(rec.has_substr("Seeking highlight... 64%"));
         ASSERT_TRUE(rec.has_substr("Azure"));
         ASSERT_TRUE(rec.has_substr("Skip"));
     } TEST_END();

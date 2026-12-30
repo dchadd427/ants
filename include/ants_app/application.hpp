@@ -406,11 +406,18 @@ public:
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
     struct PotgClip { uint32_t start, end; };
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
-    static float potg_speed(double turn, const MatchReport::Play& play) noexcept;
+    static float potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama = false) noexcept;
+    static bool potg_world_has_drama(const sim::WorldState& world, AutoCamera::Point focus) noexcept;
     static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                       uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
     static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
+    static AutoCamera::Point potg_live_focus(const MatchReport::Play& play, const sim::WorldState& world,
+                                             double turn) noexcept;
+    static AutoCamera::Point potg_smooth_focus(AutoCamera::Point current, AutoCamera::Point target,
+                                               float dt, float playback_speed) noexcept;
     bool potg_active() const noexcept { return potg_active_; }
+    bool potg_loading_active() const noexcept { return potg_active_ && replay_jumping_; }
+    AutoCamera::Point potg_camera_focus() const noexcept { return potg_cam_focus_; }
     void skip_potg();
     const ui_3d::PotgOverlayState& potg_overlay() const noexcept { return potg_overlay_; }
     /// The recording of the match that is being played (null: none is made, or the match has ended)
@@ -1021,6 +1028,8 @@ private:
     PotgClip potg_clip_{};
     ui_3d::PotgOverlayState potg_overlay_{};
     ui_3d::PotgOverlayLayout potg_layout_{};
+    AutoCamera::Point potg_cam_focus_{};
+    bool potg_cam_focus_valid_{false};
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
     bool replay_jumping_{false};
     uint32_t replay_jump_target_{0};
