@@ -55,7 +55,7 @@ enum RowId : int {
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
     kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
     kAttackAlerts = 44,     // Automatic minimap under-attack pulses and off-screen alert audio cues (default On), both desktop and web, remembered under `attack_alerts`
-    kTouchSide = 47,
+    kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
     kScreenshotFolder = 46,
     kVisualStyle = 47,
     kTerrainDetail = 48,
@@ -63,7 +63,7 @@ enum RowId : int {
     kParticles = 50,
     kAntSheen = 51,
     kResolutionScale = 52,
-    kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
+    kTouchSide = 53,
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)
