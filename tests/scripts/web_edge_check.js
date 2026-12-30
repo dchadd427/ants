@@ -843,14 +843,11 @@ try {
                 dispatch2([doc2], new FrozenPointer2('pointerup', { bubbles: true, cancelable: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
                 expect('sdl3 #733: direct document pointerup delivers pinned (290, 225) with cleared button bit to SDL3 global mouseup', [sdl3CanvasLog.length, sdl3GlobalUpLog], [1, [{ type: 'pointerup', button: 0, buttons: 0, clientX: 290, clientY: 225 }]]);
 
-                // 5. Spurious trusted pointerleave / pointercancel while locked are suppressed; touch pointer events pass straight through
+                // 5. Spurious trusted pointerleave / pointercancel while locked are suppressed
                 sdl3CanvasLog.length = 0;
                 dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerleave', { bubbles: false, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, clientX: 200, clientY: 150 }));
                 dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointercancel', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, clientX: 200, clientY: 150 }));
                 expect('sdl3 #733: trusted mouse pointerleave and pointercancel are blocked while locked', sdl3CanvasLog.length, 0);
-
-                dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, isTrusted: true, pointerType: 'touch', pointerId: 7, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
-                expect('sdl3 #733: touch pointerType events are strictly untouched', [sdl3CanvasLog.length, sdl3CanvasLog[0].pointerType, sdl3CanvasLog[0].pointerId], [1, 'touch', 7]);
 
                 // 6. Pointer-lock release (Ctrl+Alt & browser Escape), retake click swallowing, and SDL3 edge scrolling (windowed + fullscreen)
                 sdl3CanvasLog.length = 0;
@@ -1144,6 +1141,11 @@ try {
                     dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6600 }));
                     expect('sdl3 #739: live getCanvasRect reflects shifted canvas origin immediately', [sdl3State.mouse_x, sdl3State.mouse_y, sdl3CanvasLog[0].targetX], [1089, 345, 949]);
                     currentRect2 = rect2;
+                    // 8f. Touch pointerdown while locked (#759) exits pointer lock cleanly and passes touch event through untouched
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointerdown', { bubbles: true, isTrusted: true, pointerType: 'touch', pointerId: 7, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+                    const touchDown = sdl3CanvasLog.find((e) => e.pointerType === 'touch');
+                    expect('sdl3 #759: touch pointerdown exits pointer lock and reaches SDL3 untouched', [doc2.pointerLockElement, !!win2.antsFinger, touchDown && touchDown.pointerType, touchDown && touchDown.pointerId], [null, true, 'touch', 7]);
                     doc2.pointerLockElement = null;
                     dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 6700 });
                 }
