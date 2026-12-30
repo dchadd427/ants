@@ -31,12 +31,47 @@ def _header(value):
     return value.replace("\r", "").replace("\n", "")
 
 
-def build_account_email(purpose, url, *, linking=False):
+def _origin_host(url):
     if not url.startswith(("https://", "http://")) or not url.isprintable():
         raise ValueError("Invalid account link")
     host = urlsplit(url).hostname
     if not host:
         raise ValueError("Missing account link host")
+    return host
+
+
+def _email_shell(title, tag, headline, body_html, host):
+    # Outlook desktop needs a fixed-width wrapper. Other clients can shrink the card.
+    return f"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title></head>
+<body style="margin:0;padding:0;background:#090e15">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#090e15">
+<tr><td align="center" style="padding:28px 12px">
+<!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#121a26"
+ style="width:100%;max-width:560px;table-layout:fixed;border:1px solid #2b394b;border-top:4px solid #f0bc56;border-radius:12px">
+<tr><td style="padding:28px 6%;font-family:Arial,Helvetica,sans-serif;color:#c8d7e8;font-size:16px;line-height:24px">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+    <tr><td width="42" height="42" align="center" bgcolor="#f0bc56"
+      style="font:bold 14px Arial,sans-serif;color:#181205;border-radius:12px 12px 21px 21px">A&amp;U</td>
+      <td style="padding-left:12px;font:bold 14px Arial,sans-serif;letter-spacing:2px;color:#f0bc56">ANTS &amp; UNCLES</td></tr>
+  </table>
+  <p style="margin:26px 0 10px"><span style="background:#30291e;color:#f0bc56;border:1px solid #604c2c;border-radius:16px;padding:5px 10px;font-size:11px;letter-spacing:1px;font-weight:bold">{tag}</span></p>
+  <h1 style="margin:0 0 12px;color:#eef3f7;font-size:26px;line-height:32px">{headline}</h1>
+{body_html}
+  <p style="margin:24px 0 0;color:#9aafc5;font-size:12px;line-height:18px;word-break:break-word">Ants &amp; Uncles account services &middot; {host}</p>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body></html>"""
+
+
+def build_account_email(purpose, url, *, linking=False):
+    host = _origin_host(url)
 
     if purpose == "reset":
         subject = "Reset your Ants & Uncles password"
@@ -62,26 +97,7 @@ def build_account_email(purpose, url, *, linking=False):
     title, tag, headline, copy, link, host, button, expiry = (
         html.escape(value, quote=True) for value in (subject, tag, headline, copy, url, host, button, expiry)
     )
-    # Outlook desktop needs a fixed-width wrapper. Other clients can shrink the card.
-    markup = f"""<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title></head>
-<body style="margin:0;padding:0;background:#090e15">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#090e15">
-<tr><td align="center" style="padding:28px 12px">
-<!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#121a26"
- style="width:100%;max-width:560px;table-layout:fixed;border:1px solid #2b394b;border-top:4px solid #f0bc56;border-radius:12px">
-<tr><td style="padding:28px 6%;font-family:Arial,Helvetica,sans-serif;color:#c8d7e8;font-size:16px;line-height:24px">
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-    <tr><td width="42" height="42" align="center" bgcolor="#f0bc56"
-      style="font:bold 14px Arial,sans-serif;color:#181205;border-radius:12px 12px 21px 21px">A&amp;U</td>
-      <td style="padding-left:12px;font:bold 14px Arial,sans-serif;letter-spacing:2px;color:#f0bc56">ANTS &amp; UNCLES</td></tr>
-  </table>
-  <p style="margin:26px 0 10px"><span style="background:#30291e;color:#f0bc56;border:1px solid #604c2c;border-radius:16px;padding:5px 10px;font-size:11px;letter-spacing:1px;font-weight:bold">{tag}</span></p>
-  <h1 style="margin:0 0 12px;color:#eef3f7;font-size:26px;line-height:32px">{headline}</h1>
-  <p style="margin:0 0 22px;color:#c8d7e8">{copy}</p>
+    body_html = f"""  <p style="margin:0 0 22px;color:#c8d7e8">{copy}</p>
   <table role="presentation" cellpadding="0" cellspacing="0" border="0">
     <tr><td align="center" bgcolor="#f0bc56" style="border-radius:8px;padding:14px 24px">
       <a href="{link}" style="display:block;color:#181205;font:bold 16px Arial,sans-serif;text-decoration:none">{button}</a>
@@ -97,15 +113,34 @@ def build_account_email(purpose, url, *, linking=False):
       <strong style="color:#eef3f7">This link expires in {expiry}.</strong><br>
       Only continue if you requested this yourself. Otherwise, ignore this email.
     </td></tr>
+  </table>"""
+    return subject, text, _email_shell(title, tag, headline, body_html, host)
+
+
+def build_link_conflict_email(origin):
+    host = _origin_host(origin)
+    subject = _header("Your Ants & Uncles email is already linked to another account")
+    tag, headline = "ACCOUNT NOTICE", "Email already linked"
+    intro = ("Someone tried to link this email to another Ants & Uncles account. "
+             "This email is already registered to an existing Ants & Uncles account.")
+    guidance = ("To use both Email and Discord on one account, sign in with your email and link Discord "
+                "from Manage Account (or close the duplicate email account first if you want to link this "
+                "email to your Discord profile).")
+    ignore = "If you didn't request this, you can safely ignore this email."
+    text = f"{subject}\n\n{intro}\n\n{guidance}\n\n{ignore}"
+    title, tag, headline, intro_h, guidance_h, ignore_h, host_h = (
+        html.escape(value, quote=True)
+        for value in (subject, tag, headline, intro, guidance, ignore, host)
+    )
+    body_html = f"""  <p style="margin:0 0 20px;color:#c8d7e8">{intro_h}</p>
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="table-layout:fixed">
+    <tr><td bgcolor="#1b2635" style="border-left:3px solid #f0bc56;padding:14px 16px;color:#c8d7e8;font:14px/22px Arial,sans-serif">
+      <strong style="color:#eef3f7">How to combine Email and Discord</strong><br>
+      {guidance_h}
+    </td></tr>
   </table>
-  <p style="margin:24px 0 0;color:#9aafc5;font-size:12px;line-height:18px;word-break:break-word">Ants &amp; Uncles account services &middot; {host}</p>
-</td></tr>
-</table>
-<!--[if mso]></td></tr></table><![endif]-->
-</td></tr>
-</table>
-</body></html>"""
-    return subject, text, markup
+  <p style="margin:20px 0 0;color:#9aafc5;font-size:14px;line-height:21px">{ignore_h}</p>"""
+    return subject, text, _email_shell(title, tag, headline, body_html, host_h)
 
 
 def build_message(sender, recipient, subject, body, html=None) -> EmailMessage:

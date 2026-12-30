@@ -147,11 +147,9 @@ class Accounts:
         valid = len(email) <= 254 and len(email.partition("@")[0]) <= 64 and EMAIL.fullmatch(email)
         ok = web.response(200, {"ok": True})
         if action == "forgot-password":
-            if valid and self.mail.enabled and len(self.pending) < 32:
+            if valid and self.mail.enabled:
                 # A real SMTP round trip must not reveal whether the account exists.
-                task = asyncio.create_task(self.reset_mail(email))
-                self.pending.add(task)
-                task.add_done_callback(self.pending.discard)
+                self._spawn_mail(self.reset_mail(email))
             return ok
         token = data.get("token", "")
         if action in ("verify-email", "reset-password") and not login.POLL_TOKEN.fullmatch(token):
@@ -283,16 +281,39 @@ class Accounts:
                 raise web.HttpError(401, "credentials")
             return await self.auth.forget_account(who, address)
 
+    def _spawn_mail(self, coro):
+        if len(self.pending) >= 32:
+            coro.close()
+            return
+        task = asyncio.create_task(coro)
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+
     async def reset_mail(self, email):
         try:
             await self.deliver(email, "reset", None, None)
         except StoreError:
             self.hub.log.event("error", where="reset_mail", kind="database")
 
+    async def link_conflict_mail(self, email):
+        try:
+            subject, body, html = mailer.build_link_conflict_email(self.auth.cfg.origin)
+            sent = await asyncio.to_thread(self.mail.send, email, subject, body, html=html)
+            if not sent:
+                self.hub.log.event("error", where="link_conflict_mail", kind="mail")
+        except (ValueError, OSError):
+            self.hub.log.event("error", where="link_conflict_mail", kind="mail")
+
     async def deliver(self, email, purpose, hashed, session):
         token = secrets.token_hex(32)
         digest = login.digest(token)
-        if not await self.hub.run_db(db.issue, self.store, purpose, email, hashed, digest, session):
+        status = await self.hub.run_db(db.issue_status, self.store, purpose, email, hashed, digest, session)
+        if status == "email_conflict":
+            if session and self.mail.enabled:
+                # Send conflict guidance asynchronously so timing and SMTP errors never reveal existence.
+                self._spawn_mail(self.link_conflict_mail(email))
+            return
+        if status != "issued":
             return
         url = f"{self.auth.cfg.origin}/hub/auth/account#{purpose}={token}"
         subject, body, html = mailer.build_account_email(purpose, url, linking=bool(session))

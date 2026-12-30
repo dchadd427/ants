@@ -682,7 +682,7 @@ async function send(mode, data, button) {
     } else {
       home();
       status(mode === 'forgot-password' ? 'If the account exists, check your email for a reset link.'
-        : mode === 'link-email' ? 'Check your inbox to confirm your linked email.'
+        : mode === 'link-email' ? 'Check your inbox for confirmation instructions — or next steps if this email is already used by another account.'
         : 'Check your inbox to verify your email. If already registered, sign in.', 'success');
     }
   } catch (_) {

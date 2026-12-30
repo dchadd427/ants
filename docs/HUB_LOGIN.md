@@ -42,6 +42,11 @@ The hub stores a SHA-256 digest of each single-use token. Verification expires
 after 24 hours and reset after 30 minutes. Verification, linking and reset
 messages use branded `multipart/alternative` email with RFC 5322 `Date` and
 `Message-ID` headers, a plain-text link, and an HTML button and copyable URL.
+If `POST /hub/auth/link-email` targets an email already belonging to another
+verified account (and the caller's own account does not already have an email),
+the endpoint still returns a generic `200 {"ok": true}` to prevent email
+enumeration and asynchronously sends a branded notice email (with no
+verification token) explaining how to combine or close duplicate accounts.
 The link carries the token in its fragment. The page asks for confirmation
 before submitting it, so a mail scanner fetching the page cannot consume the
 token. Successful sign-in, verification, username updates and deletion broadcast

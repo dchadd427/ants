@@ -358,6 +358,7 @@ class Accounts(flow.LoginTest):
         self.assertIsNone(signed_out["account"])
         self.assertIsNone(signed_out["methods"])
         self.assertIn("Create Account with Email", page.text())
+        self.assertIn("Check your inbox for confirmation instructions — or next steps if this email is already used by another account.", body)
         self.assertNotIn("@NONCE@", page.text())
         self.assertEqual(self.v.call("POST", "/hub/auth/login", site="cross-site").status, 403)
         self.verify()
@@ -482,6 +483,70 @@ class Accounts(flow.LoginTest):
         self.assertIsNotNone(welcome2["you"])
         self.assertEqual(welcome2["you"]["name"], "ant0123456789")
 
+    def test_link_email_conflict_sends_notice_without_enumeration(self):
+        # Verified account A owns player@example.invalid.
+        account_a = self.verify()
+        self.assertEqual(len(self.box), 1)
+        self.assertFalse(self.rows("email_tokens"))
+
+        # Discord-only user tries to link the already-verified email.
+        discord_v = self.member()
+        conflict_fields = dict(email=" PLAYER@Example.invalid ", password=secrets.token_hex(10))
+        conflict_resp = self.post("link-email", discord_v, **conflict_fields)
+        self.assertEqual((conflict_resp.status, conflict_resp.json()), (200, {"ok": True}))
+        for _ in range(100):
+            if len(self.box) == 2:
+                break
+            time.sleep(.01)
+        self.assertEqual(len(self.box), 2)
+        recipient, subject, text, markup = self.box[-1]
+        self.assertEqual(recipient, "player@example.invalid")
+        self.assertEqual(subject, "Your Ants & Uncles email is already linked to another account")
+        self.assertIn("Someone tried to link this email to another Ants & Uncles account.", text)
+        self.assertIn("sign in with your email and link Discord from Manage Account", text)
+        self.assertIn("If you didn't request this, you can safely ignore this email.", text)
+        self.assertNotIn("#verify=", text)
+        self.assertNotIn("#verify=", markup)
+        self.assertNotIn("verify-email", markup)
+        self.assertIn("#090e15", markup)
+        self.assertIn("#121a26", markup)
+        self.assertIn("#f0bc56", markup)
+        self.assertIn("ACCOUNT NOTICE", markup)
+        self.assertNotRegex(markup, r"(?i)<(script|svg|img|style|link)\b")
+        # Zero token minted and email_accounts still belongs solely to account A.
+        self.assertFalse(self.rows("email_tokens"))
+        self.assertEqual(self.rows("email_accounts")[0][0], account_a)
+        self.assertEqual(len(self.rows("email_accounts")), 1)
+
+        # Unverified pending email owned by another account must NOT trigger a conflict notice.
+        pending_v = self.visitor()
+        pending_fields = dict(email="pending@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", pending_v, **pending_fields).status, 200)
+        self.assertEqual(len(self.box), 3)
+        self.assertEqual(self.post("link-email", discord_v, **pending_fields).json(), {"ok": True})
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 3)
+
+        # Verified account B registers a second verified email, then account A (which already has an email)
+        # calls link-email with B's email -> generic 200, NO conflict notice sent.
+        b_v = self.visitor()
+        b_fields = dict(email="other@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", b_v, **b_fields).status, 200)
+        self.assertEqual(self.post("verify-email", b_v, token=self.token()).status, 200)
+        self.assertEqual(len(self.box), 4)
+        self.assertEqual(self.post("link-email", self.v, **b_fields).json(), {"ok": True})
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 4)
+
+        # Normal link-email with an unused email still returns the identical 200 body and sends a verify token.
+        unused_fields = dict(email="fresh@example.invalid", password=secrets.token_hex(10))
+        ok_resp = self.post("link-email", discord_v, **unused_fields)
+        self.assertEqual((ok_resp.status, ok_resp.body), (conflict_resp.status, conflict_resp.body))
+        self.assertEqual(len(self.box), 5)
+        self.assertEqual(self.box[-1][0], "fresh@example.invalid")
+        self.assertEqual(self.box[-1][1], "Confirm your linked email for Ants & Uncles")
+        self.assertEqual(self.post("verify-email", discord_v, token=self.token()).status, 200)
+
 
 class Transports(unittest.TestCase):
     def test_account_messages_are_multipart_and_escaped(self):
@@ -513,6 +578,34 @@ class Transports(unittest.TestCase):
                 self.assertNotIn(url, rich)
                 self.assertIn('role="presentation"', rich)
                 self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+
+    def test_link_conflict_email_is_multipart_with_headers_and_no_token(self):
+        subject, text, markup = mailer.build_link_conflict_email("https://play.example.invalid")
+        self.assertEqual(subject, "Your Ants & Uncles email is already linked to another account")
+        msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", subject, text, html=markup)
+        decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
+        self.assertEqual(decoded["Subject"], subject)
+        self.assertIsNotNone(decoded["Date"])
+        self.assertIsNotNone(parsedate_to_datetime(decoded["Date"]))
+        self.assertRegex(decoded["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
+        self.assertEqual(decoded.get_content_type(), "multipart/alternative")
+        parts = list(decoded.iter_parts())
+        self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
+        self.assertEqual([p.get_content_charset() for p in parts], ["utf-8", "utf-8"])
+        plain, rich = (p.get_content() for p in parts)
+        self.assertIn("Someone tried to link this email to another Ants & Uncles account.", plain)
+        self.assertIn("sign in with your email and link Discord from Manage Account", plain)
+        self.assertIn("If you didn't request this, you can safely ignore this email.", plain)
+        self.assertIn("ACCOUNT NOTICE", rich)
+        self.assertIn('role="presentation"', rich)
+        self.assertIn("play.example.invalid", rich)
+        self.assertNotIn("#verify=", plain)
+        self.assertNotIn("#verify=", rich)
+        self.assertNotIn("#reset=", rich)
+        self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+        for bad in ("javascript:alert(1)", "https://", "http://a\nb"):
+            with self.assertRaises(ValueError):
+                mailer.build_link_conflict_email(bad)
 
     def test_reject_unsafe_links_and_clean_headers(self):
         for url in ("javascript:alert(1)", "data:text/html,bad", "//example.invalid", "https://", "http://a\nb"):
@@ -606,3 +699,19 @@ class Transports(unittest.TestCase):
         clock[0] += 1801
         self.assertIsNone(db.consume(store, digest, "reset", "changed"))
         self.assertEqual(db.credentials(store, email), (account, "stored"))
+
+        # Linking an already-verified email from a separate Discord account reports email_conflict;
+        # linking from an account that already has an email reports self_exists.
+        discord_acct = db.discord_account(store, flow.OLD)
+        discord_sess = secrets.token_hex(32)
+        store.add_session(discord_sess, discord_acct, "player", 300, 10, 100)
+        self.assertEqual(
+            db.issue_status(store, "verify", email, "other", secrets.token_hex(32), discord_sess),
+            "email_conflict",
+        )
+        own_sess = secrets.token_hex(32)
+        store.add_session(own_sess, account, "owner", 300, 10, 100)
+        self.assertEqual(
+            db.issue_status(store, "verify", "another@example.invalid", "other", secrets.token_hex(32), own_sess),
+            "self_exists",
+        )
