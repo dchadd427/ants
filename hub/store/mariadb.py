@@ -34,6 +34,7 @@ from .base import (
     StoreBase,
     Usage,
     check_note,
+    make_reply,
 )
 from ..limits import Limits
 from .mariadb_conn import ConnectionPool, MariaDbConfig, is_db_error, map_db_errors, parse_mariadb_url, translate_db_error
@@ -97,6 +98,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("SHOW COLUMNS FROM `challenge_matches`")
                 if "match_format" not in {str(r[0]).lower() for r in cur.fetchall()}:
                     cur.execute("ALTER TABLE `challenge_matches` ADD COLUMN `match_format` VARCHAR(3) NOT NULL DEFAULT '1v1'")
+                    altered = True
+                cur.execute("SHOW COLUMNS FROM `lines`")
+                if "reply_to" not in {str(r[0]).lower() for r in cur.fetchall()}:
+                    cur.execute("ALTER TABLE `lines` ADD COLUMN `reply_to` BIGINT NOT NULL DEFAULT 0")
                     altered = True
                 cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
                 existing = {str(r[0]).lower() for r in cur.fetchall()}
@@ -203,9 +208,11 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
 
     # ---- lines ---------------------------------------------------------------------------------------
 
-    def add_line(self, account, name, text, mod, image=None, tag=""):
+    def add_line(self, account, name, text, mod, image=None, tag="", reply_to=0):
         at = int(self.clock())
         picture = None
+        reply = None
+        target_id = reply_to if type(reply_to) is int and 0 < reply_to < 2 ** 62 else 0
         mark = 2 if mod == 2 else 1 if mod else 0
         ref = self._ref(account) if image is not None else None
         with self._pool.transaction() as conn:
@@ -223,9 +230,23 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                     if row is None:
                         raise ImageGone()
                     picture = Image(image, row[0], row[1], row[2], row[3], row[4], bool(row[5]))
+                if target_id and account:
+                    cur.execute(
+                        "SELECT l.`id`, l.`name`, l.`text`, i.`name`, l.`at` "
+                        "FROM `lines` l LEFT JOIN `images` i ON i.`line` = l.`id` "
+                        "WHERE l.`id` = %s AND l.`deleted` = 0 AND l.`account` != '' AND l.`at` >= %s",
+                        (target_id, at - self.retention),
+                    )
+                    trow = cur.fetchone()
+                    if trow is not None:
+                        reply = make_reply(trow[0], trow[1], trow[2], trow[3] is not None, trow[4])
+                    if reply is None:
+                        target_id = 0
+                else:
+                    target_id = 0
                 cur.execute(
-                    "INSERT INTO `lines` (`at`, `account`, `name`, `text`, `mod`, `tag`) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (at, account, name, text, mark, tag),
+                    "INSERT INTO `lines` (`at`, `account`, `name`, `text`, `mod`, `tag`, `reply_to`) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (at, account, name, text, mark, tag, target_id),
                 )
                 line_id = int(cur.lastrowid)
                 if image is not None:
@@ -254,9 +275,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 + 64
             )
             self._bump_size_cache(delta)
-        return Line(line_id, at, account, name, text, mark, picture, tag)
+        return Line(line_id, at, account, name, text, mark, picture, tag, reply)
 
     def recent_lines(self, count):
+        cutoff = int(self.clock()) - self.retention
         with self._pool.connection() as conn:
             cur = conn.cursor()
             try:
@@ -265,15 +287,27 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 floor_id = int(edge[0]) if edge is not None else 0
                 cur.execute(
                     "SELECT l.`id`, l.`at`, l.`account`, l.`name`, l.`text`, l.`mod`, "
-                    "i.`name`, i.`x`, i.`w`, i.`h`, i.`tw`, i.`th`, i.`anim`, l.`tag` "
-                    "FROM `lines` l LEFT JOIN `images` i ON i.`line` = l.`id` "
+                    "i.`name`, i.`x`, i.`w`, i.`h`, i.`tw`, i.`th`, i.`anim`, l.`tag`, "
+                    "r.`id`, r.`name`, r.`text`, ri.`name`, r.`at` "
+                    "FROM `lines` l "
+                    "LEFT JOIN `images` i ON i.`line` = l.`id` "
+                    "LEFT JOIN `lines` r ON l.`reply_to` > 0 AND r.`id` = l.`reply_to` AND r.`deleted` = 0 AND r.`account` != '' AND r.`at` >= %s "
+                    "LEFT JOIN `images` ri ON ri.`line` = r.`id` "
                     "WHERE l.`deleted` = 0 AND l.`at` >= %s AND l.`id` > %s ORDER BY l.`id` DESC LIMIT %s",
-                    (int(self.clock()) - self.retention, floor_id, int(count)),
+                    (cutoff, cutoff, floor_id, int(count)),
                 )
                 rows = cur.fetchall()
             finally:
                 cur.close()
-        return [Line(*r[:6], Image(*r[6:12], bool(r[12])) if r[6] is not None else None, r[13]) for r in reversed(rows)]
+        return [
+            Line(
+                *r[:6],
+                Image(*r[6:12], bool(r[12])) if r[6] is not None else None,
+                r[13],
+                make_reply(r[14], r[15], r[16], r[17] is not None, r[18]) if r[14] is not None else None,
+            )
+            for r in reversed(rows)
+        ]
 
     def account_of_line(self, line_id):
         row = self._fetchone("SELECT `account` FROM `lines` WHERE `id` = %s AND `deleted` = 0", (line_id,))

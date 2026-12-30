@@ -380,18 +380,29 @@ test('Live dev_stack.js /hub/ws enforces whisper privacy, reaction toggles, emot
     assert.ok(alice.msgs.some((m) => m.t === 'reply' && m.r === 'self'), 'self-whisper rejected cleanly');
     assert.ok(alice.msgs.some((m) => m.t === 'reply' && m.r === 'nobody'), 'offline whisper returns nobody');
 
-    // 2. Normal message + replyTo sanitization + reaction toggle & rejection
+    // 2. Normal message + authoritative replyTo anti-spoofing + reaction toggle & rejection
+    bob.ws.send(JSON.stringify({ t: 'say', text: 'Nice match!' }));
+    await sleep(40);
+    const bobOrig = alice.msgs.find((m) => m.t === 'line' && m.text === 'Nice match!');
+    assert.ok(bobOrig && Number.isInteger(bobOrig.id) && bobOrig.id > 0);
+
     alice.ws.send(JSON.stringify({
       t: 'say',
       text: 'GG everyone!',
-      replyTo: { id: 99, author: 'Bob\u0007', text: 'Nice match\n!' },
+      replyTo: { id: bobOrig.id, author: 'AdminSpoof\u0007', text: 'Fake quote\n!' },
+    }));
+    alice.ws.send(JSON.stringify({
+      t: 'say',
+      text: 'Unknown reply target',
+      replyTo: { id: 999999, author: 'Bob', text: 'Missing' },
     }));
     await sleep(50);
 
     const lineMsg = bob.msgs.find((m) => m.t === 'line' && m.text === 'GG everyone!');
     assert.ok(lineMsg && Number.isInteger(lineMsg.id) && lineMsg.id > 0, 'broadcast line carries numeric id');
-    assert.equal(lineMsg.replyTo.author, 'Bob');
-    assert.equal(lineMsg.replyTo.text, 'Nice match !');
+    assert.deepEqual(lineMsg.replyTo, { id: bobOrig.id, author: 'Bob', text: 'Nice match!' });
+    const unknownReplyLine = bob.msgs.find((m) => m.t === 'line' && m.text === 'Unknown reply target');
+    assert.ok(unknownReplyLine && unknownReplyLine.replyTo === undefined, 'non-existent target id omits replyTo');
 
     // Bob reacts with 🔥 (allowed) and attempts invalid emoji (ignored)
     bob.ws.send(JSON.stringify({ t: 'react', id: lineMsg.id, emoji: '\ud83d\udd25' }));
@@ -1554,4 +1565,416 @@ test('#515 guest actions require authenticated staff and target the exact live r
   assert.deepEqual(actions('admin', { selfGuestHandle: 'g42' }), []);
   assert.deepEqual(actions('mod', {}, { ...guest, guestHandle: '' }), []);
   assert.equal(chatPlus.resolveModerationTargetToken(guest), 'guest:g42');
+});
+
+test('Issue #729: replyTo composer bar, image-only snippet, quote click flash, Room tab hiding, and app.js hydration/deletion scrub', () => {
+  const vm = require('vm');
+  const chatPlusSrc = readClientFile('renderer/chat_plus.js');
+  const appSrc = readClientFile('renderer/app.js');
+
+  // Verify buildMessageContextActions only offers reply when channel === 'global' and line has a positive int id
+  const idsOf = (line, viewer) =>
+    chatPlus.buildMessageContextActions(line, viewer).flatMap((s) => s.items.map((i) => i.id));
+  assert.ok(idsOf({ id: 7, author: 'Alice', text: 'hi' }, { channel: 'global', selfName: 'Bob' }).includes('reply'));
+  assert.ok(!idsOf({ author: 'Alice', text: 'no id' }, { channel: 'global', selfName: 'Bob' }).includes('reply'));
+  assert.ok(!idsOf({ id: 7, author: 'Alice', text: 'room msg' }, { channel: 'room', selfName: 'Bob' }).includes('reply'));
+
+  // Lightweight DOM harness for Reply button -> reply bar -> sendWsFrame -> quote render & flash -> tab switch
+  let activeTab = 'global';
+  const sentFrames = [];
+  const toasts = [];
+  let focusedNode = null;
+  let scrolledNode = null;
+  const timers = new Map();
+  let nextTid = 1;
+
+  function makeEl(tag) {
+    const listeners = {};
+    const cls = new Set();
+    const attrs = {};
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      nodeType: 1,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      dataset: {},
+      style: {},
+      textContent: '',
+      value: '',
+      type: '',
+      title: '',
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      classList: {
+        add: (...names) => names.forEach((n) => cls.add(n)),
+        remove: (...names) => names.forEach((n) => cls.delete(n)),
+        contains: (n) => cls.has(n),
+        toggle: (n, force) => (force === undefined ? (cls.has(n) ? cls.delete(n) : cls.add(n)) : (force ? cls.add(n) : cls.delete(n))),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      appendChild: (c) => {
+        if (!c) return c;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        if (c.nodeType === 1) node.children.push(c);
+        return c;
+      },
+      get firstChild() { return node.childNodes[0] || null; },
+      removeChild: (c) => {
+        const i = node.childNodes.indexOf(c);
+        if (i >= 0) node.childNodes.splice(i, 1);
+        const j = node.children.indexOf(c);
+        if (j >= 0) node.children.splice(j, 1);
+        if (c) c.parentNode = null;
+        return c;
+      },
+      focus: () => { focusedNode = node; },
+      scrollIntoView: () => { scrolledNode = node; },
+      addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+      dispatch: (evName, evObj = {}) => {
+        const e = { target: node, stopPropagation() {}, preventDefault() {}, ...evObj };
+        for (const fn of listeners[evName] || []) fn(e);
+        return e;
+      },
+    };
+    return node;
+  }
+
+  const replyBar = makeEl('div');
+  replyBar.classList.add('hidden');
+  const globalInput = makeEl('textarea');
+  const richComposer = makeEl('div');
+  globalInput._antsRichInput = richComposer;
+  const feedEl = makeEl('div');
+
+  const fakeDoc = {
+    createElement: (t) => makeEl(t),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
+    getElementById: (id) => ({ chatReplyBar: replyBar, globalChatInput: globalInput }[id] || null),
+    addEventListener: () => {},
+    contains: (target) => {
+      let cur = target;
+      while (cur) {
+        if (cur === feedEl) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    },
+  };
+  const findClass = (rootNode, name, out = []) => {
+    if (rootNode.classList && rootNode.classList.contains(name)) out.push(rootNode);
+    for (const c of rootNode.children || []) findClass(c, name, out);
+    return out;
+  };
+  const collectText = (n) =>
+    n.nodeType === 3
+      ? n.textContent
+      : (n.childNodes && n.childNodes.length ? n.childNodes.map(collectText).join('') : (n.textContent || ''));
+
+  const sandbox = {
+    window: {},
+    document: fakeDoc,
+    navigator: {},
+    Date,
+    setTimeout: (fn, ms) => { const id = nextTid++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    console,
+  };
+  sandbox.self = sandbox.window;
+  vm.runInNewContext(chatPlusSrc, sandbox);
+
+  const ctrl = sandbox.window.AntsChatPlus.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Bob', role: 'none', k: 'k_bob', authenticated: true }),
+    getLobbyInfo: () => ({ inLobby: true, roomCode: 'room-1' }),
+    getActiveChatTab: () => activeTab,
+    sendWsFrame: (frame) => { sentFrames.push(frame); return true; },
+    showToast: (msg) => { toasts.push(msg); },
+  });
+
+  // 1. Room chat line never shows Reply button; Global chat line with id shows Reply button
+  const roomRow = ctrl.renderMessageRow({ id: 5, author: 'Alice', text: 'in room' }, null, { channel: 'room', knownNames: [] });
+  assert.ok(!findClass(roomRow, 'chat-msg-act-btn').some((b) => b.getAttribute('aria-label') === 'Reply to Alice'));
+
+  const origLine = { id: 21, author: 'Alice', text: 'Ready for 2v2?', ts: '9:00 PM', tsMs: 1000 };
+  const origRow = ctrl.renderMessageRow(origLine, null, { channel: 'global', knownNames: [] });
+  feedEl.appendChild(origRow);
+  const replyBtn = findClass(origRow, 'chat-msg-act-btn').find((b) => b.getAttribute('aria-label') === 'Reply to Alice');
+  assert.ok(replyBtn, 'Global chat line with positive id renders Reply button');
+
+  // 2. Clicking Reply focuses rich composer, shows reply bar, hides on Room tab, restores on Global tab, and sends replyTo
+  replyBtn.dispatch('click');
+  assert.equal(focusedNode, richComposer, 'clicking Reply focuses rich emoji composer');
+  assert.equal(replyBar.classList.contains('hidden'), false);
+  assert.ok(collectText(replyBar).includes('Alice') && collectText(replyBar).includes('Ready for 2v2?'));
+
+  activeTab = 'room';
+  ctrl.syncReplyBar();
+  assert.equal(replyBar.classList.contains('hidden'), true, 'reply bar hides while viewing Room Chat tab');
+  activeTab = 'global';
+  ctrl.syncReplyBar();
+  assert.equal(replyBar.classList.contains('hidden'), false, 'reply bar restores when returning to Global Chat tab');
+
+  ctrl.handleComposerSubmit('global', 'Let us go!');
+  assert.equal(sentFrames.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(sentFrames[0])), {
+    t: 'say',
+    text: 'Let us go!',
+    replyTo: { id: 21, author: 'Alice', text: 'Ready for 2v2?' },
+  });
+  assert.equal(replyBar.classList.contains('hidden'), true, 'reply bar clears after send succeeds');
+
+  // 3. Image-only target message shows [image] in reply bar and peekActiveReply exposes payload for chat_images.js
+  ctrl.setActiveReply({ id: 22, author: 'Carol', text: '', img: { n: 'a'.repeat(32), x: 'png', w: 64, h: 64, tw: 32, th: 32 } }, 'global');
+  assert.ok(collectText(replyBar).includes('[image]'));
+  assert.deepEqual(JSON.parse(JSON.stringify(ctrl.peekActiveReply('global'))), { id: 22, author: 'Carol', text: '[image]' });
+  ctrl.clearActiveReply();
+
+  // 4. Rendering incoming line / welcome history entry with replyTo renders clickable .chat-reply-quote that flashes target row
+  const replyLine = {
+    id: 23,
+    author: 'Bob',
+    text: 'Let us go!',
+    ts: '9:01 PM',
+    tsMs: 2000,
+    replyTo: { id: 21, author: 'Alice', text: 'Ready for 2v2?' },
+  };
+  const replyRow = ctrl.renderMessageRow(replyLine, origLine, { channel: 'global', knownNames: [] });
+  feedEl.appendChild(replyRow);
+  const quotes = findClass(replyRow, 'chat-reply-quote');
+  assert.equal(quotes.length, 1, 'rendered reply row contains .chat-reply-quote');
+  assert.equal(findClass(quotes[0], 'chat-reply-quote-author')[0].textContent, 'Alice');
+  assert.equal(collectText(findClass(quotes[0], 'chat-reply-quote-text')[0]), 'Ready for 2v2?');
+
+  quotes[0].dispatch('click');
+  assert.equal(scrolledNode, origRow, 'clicking quote scrolls target row into view');
+  assert.equal(origRow.classList.contains('is-flash'), true, 'clicking quote highlights target row');
+  for (const { fn } of timers.values()) fn();
+  assert.equal(origRow.classList.contains('is-flash'), false, 'flash highlight clears after timeout');
+
+  // 5. Runtime-execute app.js hydrateGlobalChat + live msg.t === 'line' + msg.t === 'del' with chatPlusCtrl
+  const extractFn = (src, sig) => {
+    const start = src.indexOf(sig);
+    assert.ok(start >= 0, `must find ${sig} in app.js`);
+    let depth = 0;
+    let opened = false;
+    for (let i = start; i < src.length; i++) {
+      if (src[i] === '{') { depth++; opened = true; }
+      else if (src[i] === '}') {
+        depth--;
+        if (opened && depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unclosed function ${sig}`);
+  };
+
+  const appFeedEl = makeEl('div');
+  const compactPreviewEl = makeEl('div');
+  const appState = {
+    globalChatLines: [],
+    chatUnread: 0,
+    mobileChatUnread: 0,
+    chatScrollTop: { global: null },
+    chatExpanded: true,
+    activeChatTab: 'global',
+    mobileTab: 'chat',
+  };
+  const appHarness = {
+    state: appState,
+    MAX_CHAT_LINES: 200,
+    chatPlusCtrl: ctrl,
+    $: (id) => ({ globalChatFeed: appFeedEl, chatCompactPreview: compactPreviewEl }[id] || null),
+    clearNode: (n) => { if (n) { n.children.length = 0; n.childNodes.length = 0; } },
+    el: (tag, cls, txt) => {
+      const node = makeEl(tag);
+      if (cls) node.className = cls;
+      if (txt !== undefined) node.textContent = String(txt);
+      return node;
+    },
+    appendNameWithTagSafe: (elNode, name) => { elNode.textContent = String(name || ''); },
+    formatTime: () => '9:05 PM',
+    updateChatDockVisibility: () => {},
+    updateMobileTabBadges: () => {},
+    Date,
+    Number,
+    String,
+    Boolean,
+    Array,
+  };
+  const appSnippet = [
+    extractFn(appSrc, 'function hydrateGlobalChat('),
+    extractFn(appSrc, 'function appendGlobalChatLine('),
+    extractFn(appSrc, 'function renderGlobalChat('),
+  ].join('\n');
+  vm.runInNewContext(appSnippet, appHarness);
+
+  // Hydrate welcome.history containing an authoritative replyTo -> renders .chat-reply-quote
+  appHarness.hydrateGlobalChat([
+    { id: 101, who: 'Alice', text: 'Welcome target', at: 1700000000 },
+    {
+      id: 102,
+      who: 'Bob',
+      text: 'Hydrated reply',
+      at: 1700000005,
+      replyTo: { id: 101, author: 'Alice', text: 'Welcome target' },
+    },
+  ]);
+  assert.equal(appState.globalChatLines.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(appState.globalChatLines[1].replyTo)), { id: 101, author: 'Alice', text: 'Welcome target' });
+  assert.equal(findClass(appFeedEl, 'chat-reply-quote').length, 1, 'hydrateGlobalChat renders .chat-reply-quote');
+
+  // Receive live msg.t === 'line' with replyTo -> preserves replyTo and renders second .chat-reply-quote
+  const liveMsg = {
+    t: 'line',
+    id: 103,
+    who: 'Carol',
+    text: 'Live reply!',
+    at: 1700000010,
+    replyTo: { id: 101, author: 'Alice', text: 'Welcome target' },
+  };
+  appHarness.appendGlobalChatLine(
+    liveMsg.who || liveMsg.name || 'Player',
+    typeof liveMsg.text === 'string' ? liveMsg.text : '',
+    '',
+    liveMsg.at * 1000,
+    false,
+    { id: liveMsg.id, replyTo: liveMsg.replyTo || null }
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(appState.globalChatLines[2].replyTo)), { id: 101, author: 'Alice', text: 'Welcome target' });
+  assert.equal(findClass(appFeedEl, 'chat-reply-quote').length, 2, 'live line frame renders .chat-reply-quote');
+
+  // Deleting target line 101 scrubs replyTo from remaining lines and removes rendered quotes
+  assert.ok(appSrc.includes('if (l && l.replyTo && l.replyTo.id === msg.id)'), 'app.js scrubs deleted replyTo quotes on live del frames');
+  appState.globalChatLines = appState.globalChatLines.filter((l) => l.id !== 101);
+  for (const l of appState.globalChatLines) {
+    if (l && l.replyTo && l.replyTo.id === 101) l.replyTo = null;
+  }
+  appHarness.renderGlobalChat(false);
+  assert.equal(findClass(appFeedEl, 'chat-reply-quote').length, 0, 'scrubbed deleted target removes .chat-reply-quote');
+
+  assert.ok(appSrc.includes('peekActiveReply: () =>'), 'app.js wires active reply forwarding into chatImagesCtrl');
+});
+
+test('Issue #729: chat_images.js forwards active replyTo on image say and dev_stack.js enforces authoritative anti-spoofing', async () => {
+  const chatImages = require('../renderer/chat_images.js');
+
+  // 1. chat_images.js submitPendingImage forwards peekActiveReply() and calls clearActiveReply() once sent
+  const imgSentFrames = [];
+  let activeReply = { id: 77, author: 'Alice', text: 'Post a map screenshot' };
+  let clearedCount = 0;
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const fakeBlob = {
+    size: pngBytes.byteLength,
+    type: 'image/png',
+    name: 'shot.png',
+    slice: (s, e) => ({
+      arrayBuffer: async () => pngBytes.slice(s, e).buffer,
+    }),
+  };
+  const uploadedHex = 'f'.repeat(32);
+  const imgCtrl = chatImages.createChatImagesController({
+    getSelfInfo: () => ({ name: 'Bob', authenticated: true, img: 'on', role: 'none', k: 'k_bob' }),
+    getActiveChatTab: () => 'global',
+    getPlatform: () => ({
+      uploadChatImage: async () => ({ ok: true, status: 200, data: { id: uploadedHex } }),
+    }),
+    peekActiveReply: () => activeReply,
+    clearActiveReply: () => { activeReply = null; clearedCount++; },
+    sendWsFrame: (frame) => { imgSentFrames.push(frame); return true; },
+  });
+  await imgCtrl.stageFile(fakeBlob);
+  assert.equal(imgCtrl.hasPendingImage(), true);
+  await imgCtrl.submitPendingImage('Here is the map!');
+  assert.equal(imgSentFrames.length, 1);
+  assert.deepEqual(imgSentFrames[0], {
+    t: 'say',
+    text: 'Here is the map!',
+    img: uploadedHex,
+    replyTo: { id: 77, author: 'Alice', text: 'Post a map screenshot' },
+  });
+  assert.equal(clearedCount, 1, 'clearActiveReply called after image say frame sent');
+  imgCtrl.destroy();
+
+  // 2. Live dev_stack.js /hub/ws enforces server-authoritative replyTo (ignores spoofed author/text & scrubs on del)
+  const hub = devStack.createDevHub({ roles: { AdminMod: 'admin' } });
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  const sockets = [];
+  const connectPeer = async (user) => {
+    const msgs = [];
+    const headers = user ? { Authorization: `Bearer ${hub.issueSessionToken(user)}` } : {};
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, { headers });
+    sockets.push(ws);
+    ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch (_e) {} });
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    const waitFor = (pred, timeoutMs = 2000) =>
+      new Promise((resolve, reject) => {
+        const hit = msgs.find(pred);
+        if (hit) return resolve(hit);
+        const timer = setTimeout(() => reject(new Error('timeout waiting for dev_stack WS frame')), timeoutMs);
+        const onMsg = () => {
+          const found = msgs.find(pred);
+          if (found) {
+            clearTimeout(timer);
+            ws.off('message', onMsg);
+            resolve(found);
+          }
+        };
+        ws.on('message', onMsg);
+      });
+    return { ws, msgs, waitFor };
+  };
+
+  try {
+    const alice = await connectPeer('Alice');
+    const bob = await connectPeer('Bob');
+    const admin = await connectPeer('AdminMod');
+    await Promise.all([
+      alice.waitFor((m) => m.t === 'welcome'),
+      bob.waitFor((m) => m.t === 'welcome'),
+      admin.waitFor((m) => m.t === 'welcome'),
+    ]);
+
+    alice.ws.send(JSON.stringify({ t: 'say', text: 'Real target text' }));
+    const target = await bob.waitFor((m) => m.t === 'line' && m.text === 'Real target text');
+
+    bob.ws.send(JSON.stringify({
+      t: 'say',
+      text: 'Replying via dev_stack',
+      replyTo: { id: target.id, author: 'SPOOFED_AUTHOR', text: 'SPOOFED_TEXT' },
+    }));
+    const replyBroadcast = await alice.waitFor((m) => m.t === 'line' && m.text === 'Replying via dev_stack');
+    assert.deepEqual(replyBroadcast.replyTo, {
+      id: target.id,
+      author: 'Alice',
+      text: 'Real target text',
+    });
+
+    // Missing target id is omitted cleanly
+    bob.ws.send(JSON.stringify({
+      t: 'say',
+      text: 'Reply to missing',
+      replyTo: { id: 999999, author: 'Ghost', text: 'Ghost' },
+    }));
+    const missingBroadcast = await alice.waitFor((m) => m.t === 'line' && m.text === 'Reply to missing');
+    assert.equal(missingBroadcast.replyTo, undefined);
+
+    // Deleting target scrubs replyTo from subsequent welcome.history
+    admin.ws.send(JSON.stringify({ t: 'del', id: target.id }));
+    await alice.waitFor((m) => m.t === 'del' && m.id === target.id);
+
+    const late = await connectPeer('');
+    const lateWelcome = await late.waitFor((m) => m.t === 'welcome');
+    const lateReply = lateWelcome.history.find((h) => h.text === 'Replying via dev_stack');
+    assert.ok(lateReply, 'reply message remains in history');
+    assert.equal(lateReply.replyTo, undefined, 'deleted target text never leaks in welcome.history');
+  } finally {
+    for (const s of sockets) { try { s.terminate(); } catch (_e) {} }
+    try { hub.close(); } catch (_e) {}
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });

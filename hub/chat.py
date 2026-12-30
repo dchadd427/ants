@@ -42,7 +42,7 @@ from . import PROTOCOL, admin as adminmod, commands as commandsmod, follows as f
 from .commands import NEEDS, RANK
 from .limits import AccountLimits, RateByAccount, SlidingWindow, TokenBucket
 from .store import PICKS, StoreError
-from .store.base import IMAGE_NAME, SHOW_OFF, SHOW_ON, ImageGone
+from .store.base import IMAGE_NAME, SHOW_OFF, SHOW_ON, ImageGone, parse_reply_to_id
 
 NUMBER = re.compile(r"[0-9]{1,9}\Z")
 MAX_CHAT_MUTE_MINUTES = 10080               # a moderator's /mute: a week at the most (the command line has no such bound)
@@ -380,6 +380,8 @@ class Chat:
         rx = self.reactions.for_line(line.id)
         if rx:
             out["reactions"] = rx
+        if line.reply is not None and (not line.reply.at or line.reply.at >= int(self.store.clock()) - self.store.retention):
+            out["replyTo"] = {"id": line.reply.id, "author": line.reply.author, "text": line.reply.text}
         return out
 
     def broadcast(self, obj):
@@ -423,7 +425,7 @@ class Chat:
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":
-            self.on_say(peer, msg.get("text"), msg.get("img"))
+            self.on_say(peer, msg.get("text"), msg.get("img"), msg.get("replyTo"))
         elif kind == "del":
             self.on_del(peer, msg)
         elif kind == "delimg":
@@ -474,7 +476,7 @@ class Chat:
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":
-            await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db)
+            await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db, msg.get("replyTo"))
         elif kind == "del":
             await self.on_del_async(peer, msg, run_db)
         elif kind == "delimg":
@@ -543,7 +545,7 @@ class Chat:
             self.presence.rooms[peer] = room
         await self.follows.room_opened_async(peer, where, run_db)
 
-    async def on_say_async(self, peer, raw, img, run_db):
+    async def on_say_async(self, peer, raw, img, run_db, reply_to=None):
         who = peer.identity
         if who is None:
             return self.mistake(peer, "login")
@@ -593,6 +595,7 @@ class Chat:
         if full:
             self.account_limits.refund(who.account_id, counted)
             return self.mistake(peer, "rate", count=False)
+        reply_id = parse_reply_to_id(reply_to)
         self.global_limit.take(now)
         try:
             entry = await run_db(
@@ -603,6 +606,7 @@ class Chat:
                 max(RANK[role], 1 if mod else 0),
                 image=img,
                 tag=who.tag,
+                reply_to=reply_id,
             )
         except ImageGone:
             self.account_limits.refund(who.account_id, counted)
@@ -854,7 +858,7 @@ class Chat:
                 return line.account
         return None
 
-    def on_say(self, peer, raw, img=None):
+    def on_say(self, peer, raw, img=None, reply_to=None):
         who = peer.identity
         if who is None:
             return self.mistake(peer, "login")
@@ -886,6 +890,7 @@ class Chat:
             return self.commands.run(peer, line)                   # (a command is never a line: not kept, not shown, not counted; the commands' own table says who has which)
         mod = self.is_mod(who.account_id)
         role = self.roles.role_of(who.account_id)
+        reply_id = parse_reply_to_id(reply_to)
         now = self.clock()
         try:
             full = self.store.size() >= self.limits.db_max_bytes
@@ -901,7 +906,7 @@ class Chat:
             return self.mistake(peer, "rate")
         self.global_limit.take(now)
         try:
-            entry = self.store.add_line(who.account_id, who.name, line, max(RANK[role], 1 if mod else 0), tag=who.tag, **({} if img is None else {"image": img}))       # (the role that the author has now: what the line will say of it)
+            entry = self.store.add_line(who.account_id, who.name, line, max(RANK[role], 1 if mod else 0), tag=who.tag, reply_to=reply_id, **({} if img is None else {"image": img}))       # (the role that the author has now: what the line will say of it)
         except ImageGone:
             self.account_limits.refund(who.account_id, counted)
             self.global_limit.give_back()
@@ -1643,6 +1648,7 @@ class Chat:
             self.ring.remove(line)
         self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)
         self.reactions.lines_gone(gone)
+        self._scrub_replies(gone)
         self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)
         for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:
             self.broadcast({"t": "del", "id": line_id})
@@ -1662,6 +1668,7 @@ class Chat:
             self.ring.remove(line)
         await self.people.lines_gone_async(gone, run_db)
         self.reactions.lines_gone(gone)
+        self._scrub_replies(gone)
         if self.images is not None and self.images.files:
             try:
                 await run_db(self.images.sweep)
@@ -1670,6 +1677,13 @@ class Chat:
                     self.on_store_error(e)
         for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:
             self.broadcast({"t": "del", "id": line_id})
+
+    def _scrub_replies(self, gone_ids):
+        if not gone_ids or not any(l.reply is not None and l.reply.id in gone_ids for l in self.ring):
+            return
+        updated = [l._replace(reply=None) if l.reply is not None and l.reply.id in gone_ids else l for l in self.ring]
+        self.ring.clear()
+        self.ring.extend(updated)
 
     async def sync_deletions_async(self, run_db):
         rows = await run_db(self.store.deletions_since, self.deleted_seq)

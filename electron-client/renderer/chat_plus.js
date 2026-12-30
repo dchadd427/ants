@@ -1139,11 +1139,9 @@
     if (msgText) {
       msgItems.push({ id: 'copy-message', label: 'Copy Message', icon: '\ud83d\udccb' });
     }
-    if (!isSys && channel === 'global' && !isWhisper) {
+    if (!isSys && channel === 'global' && !isWhisper && hasLineId) {
       msgItems.push({ id: 'reply', label: 'Quote / Reply', icon: '\u21a9' });
-      if (hasLineId) {
-        msgItems.push({ id: 'react', label: 'Add Reaction', icon: '\u263a' });
-      }
+      msgItems.push({ id: 'react', label: 'Add Reaction', icon: '\u263a' });
     }
     if (msgItems.length > 0) {
       sections.push({ id: 'message', items: msgItems });
@@ -1984,7 +1982,8 @@
         const spacer = cur && !/\s$/.test(cur) ? ' ' : '';
         input.value = `${cur}${spacer}${prefix}`;
       }
-      input.focus();
+      const focusTarget = input._antsRichInput || input;
+      if (typeof focusTarget.focus === 'function') focusTarget.focus();
       try {
         input.setSelectionRange(input.value.length, input.value.length);
       } catch (_err) {}
@@ -2551,7 +2550,13 @@
       const bar = document.getElementById('chatReplyBar');
       if (!bar) return;
       clearEl(bar);
-      if (!activeReply) {
+      const activeTab = ctx && typeof ctx.getActiveChatTab === 'function' ? ctx.getActiveChatTab() : '';
+      const self = ctx && typeof ctx.getSelfInfo === 'function' ? getSelfInfo() : null;
+      if (
+        !activeReply ||
+        (activeTab && activeReply.channel !== activeTab) ||
+        (self && !self.authenticated)
+      ) {
         bar.classList.add('hidden');
         return;
       }
@@ -2575,16 +2580,44 @@
     }
 
     function setActiveReply(line, channel) {
-      if (!line || !line.author) return;
+      const targetChannel = channel || 'global';
+      if (!line || !line.author || targetChannel !== 'global') return;
+      if (!Number.isInteger(line.id) || line.id <= 0) return;
+      if (ctx && typeof ctx.getSelfInfo === 'function') {
+        const self = getSelfInfo();
+        if (!self.authenticated) {
+          if (ctx.showToast) ctx.showToast('Sign in with Discord to reply in chat.', true);
+          return;
+        }
+      }
+      if (ctx && typeof ctx.ensureChatExpanded === 'function') {
+        ctx.ensureChatExpanded('global');
+      }
+      const rawSnippet = line.text ? String(line.text) : (line.img ? '[image]' : '');
       activeReply = {
-        id: Number.isInteger(line.id) && line.id > 0 ? line.id : null,
+        id: line.id,
         author: String(line.author).slice(0, 32),
-        text: String(line.text || '').slice(0, 140),
-        channel: channel || 'global',
+        text: rawSnippet.slice(0, 140),
+        channel: 'global',
       };
       renderReplyBar();
-      const input = channel === 'room' ? document.getElementById('roomChatInput') : document.getElementById('globalChatInput');
-      if (input) input.focus();
+      const input = document.getElementById('globalChatInput');
+      if (input) {
+        const focusTarget = input._antsRichInput || input;
+        if (typeof focusTarget.focus === 'function') focusTarget.focus();
+      }
+    }
+
+    function peekActiveReply(channel) {
+      const targetChannel = channel || 'global';
+      if (!activeReply || activeReply.channel !== targetChannel || !Number.isInteger(activeReply.id) || activeReply.id <= 0) {
+        return null;
+      }
+      return {
+        id: activeReply.id,
+        author: activeReply.author,
+        text: activeReply.text,
+      };
     }
 
     function clearActiveReply() {
@@ -3331,7 +3364,8 @@
         const nextVal = `${before}${insertion}${after}`;
         const nextPos = before.length + insertion.length;
         input.value = nextVal;
-        input.focus();
+        const focusTarget = input._antsRichInput || input;
+        if (typeof focusTarget.focus === 'function') focusTarget.focus();
         try {
           input.setSelectionRange(nextPos, nextPos);
         } catch (_err) {}
@@ -3619,16 +3653,16 @@
       const self = getSelfInfo();
       if (self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
         const payload = { t: 'say', text, ...(extraPayload || {}) };
-        if (activeReply && activeReply.channel === 'global' && !payload.emote) {
-          payload.replyTo = {
-            ...(activeReply.id ? { id: activeReply.id } : {}),
-            author: activeReply.author,
-            text: activeReply.text,
-          };
-          clearActiveReply();
+        const pendingReply = !payload.emote ? peekActiveReply('global') : null;
+        if (pendingReply) {
+          payload.replyTo = pendingReply;
         }
         const ok = ctx.sendWsFrame(payload);
-        if (!ok) postLocalSystem('global', 'Chat is offline right now.');
+        if (ok) {
+          if (pendingReply) clearActiveReply();
+        } else {
+          postLocalSystem('global', 'Chat is offline right now.');
+        }
       } else if (ctx && typeof ctx.isWsConnected === 'function' && ctx.isWsConnected()) {
         postLocalSystem('global', 'Sign in with Discord to send messages.');
       } else {
@@ -4085,10 +4119,25 @@
 
     function flashMessageById(msgId) {
       const elNode = messageElementsById.get(msgId);
-      if (!elNode || !document.contains(elNode)) return;
-      elNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const inDom = Boolean(
+        elNode && (typeof document.contains === 'function' ? document.contains(elNode) : elNode.parentNode)
+      );
+      if (!inDom) {
+        if (ctx && typeof ctx.showToast === 'function') {
+          ctx.showToast('Original message is outside recent chat history.');
+        }
+        return false;
+      }
+      if (typeof elNode.scrollIntoView === 'function') {
+        elNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       elNode.classList.add('is-flash');
-      setTimeout(() => elNode.classList.remove('is-flash'), 1100);
+      if (elNode._antsFlashTimer) clearTimeout(elNode._antsFlashTimer);
+      elNode._antsFlashTimer = setTimeout(() => {
+        elNode._antsFlashTimer = null;
+        elNode.classList.remove('is-flash');
+      }, 1100);
+      return true;
     }
 
     function renderMessageRow(line, prevLine, opts) {
@@ -4315,7 +4364,7 @@
       // Hover action bar for non-system lines
       if (!isSys) {
         const actions = createEl('div', 'chat-msg-actions');
-        if (channel === 'global' && !isWhisper) {
+        if (channel === 'global' && !isWhisper && Number.isInteger(line.id) && line.id > 0) {
           const replyBtn = createEl('button', 'chat-msg-act-btn', '\u21a9');
           replyBtn.type = 'button';
           replyBtn.title = `Reply to ${authorName}`;
@@ -4327,62 +4376,60 @@
           });
           actions.appendChild(replyBtn);
 
-          if (Number.isInteger(line.id) && line.id > 0) {
-            const reactBtn = createEl('button', 'chat-msg-act-btn', '\u263a');
-            reactBtn.type = 'button';
-            reactBtn.title = 'Add reaction';
-            reactBtn.setAttribute('aria-label', 'Add reaction');
-            reactBtn.addEventListener('click', (ev) => {
+          const reactBtn = createEl('button', 'chat-msg-act-btn', '\u263a');
+          reactBtn.type = 'button';
+          reactBtn.title = 'Add reaction';
+          reactBtn.setAttribute('aria-label', 'Add reaction');
+          reactBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            closeOpenActionsRow();
+            openReactPicker(line.id, reactBtn);
+          });
+          actions.appendChild(reactBtn);
+
+          if (line.img && ctx && typeof ctx.getImageDeleteMode === 'function' && ctx.getImageDeleteMode(line)) {
+            const delImgBtn = createEl('button', 'chat-msg-act-btn is-danger', '\u2715');
+            delImgBtn.type = 'button';
+            delImgBtn.title = 'Delete image';
+            delImgBtn.setAttribute('aria-label', 'Delete image');
+            delImgBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
               closeOpenActionsRow();
-              openReactPicker(line.id, reactBtn);
+              if (typeof ctx.requestDeleteImage === 'function') {
+                ctx.requestDeleteImage(line, delImgBtn);
+              }
             });
-            actions.appendChild(reactBtn);
-
-            if (line.img && ctx && typeof ctx.getImageDeleteMode === 'function' && ctx.getImageDeleteMode(line)) {
-              const delImgBtn = createEl('button', 'chat-msg-act-btn is-danger', '\u2715');
-              delImgBtn.type = 'button';
-              delImgBtn.title = 'Delete image';
-              delImgBtn.setAttribute('aria-label', 'Delete image');
-              delImgBtn.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                closeOpenActionsRow();
-                if (typeof ctx.requestDeleteImage === 'function') {
-                  ctx.requestDeleteImage(line, delImgBtn);
-                }
-              });
-              actions.appendChild(delImgBtn);
-            } else if (canDeleteChatMessage(line, self)) {
-              const delMsgBtn = createEl('button', 'chat-msg-act-btn chat-msg-del-btn is-danger', '\u2715');
-              delMsgBtn.type = 'button';
-              delMsgBtn.title = 'Delete message';
-              delMsgBtn.setAttribute('aria-label', 'Delete message');
-              delMsgBtn.dataset.action = 'delete-message';
-              delMsgBtn.dataset.msgId = String(line.id);
-              delMsgBtn.dataset.deleteState = 'idle';
-              delMsgBtn.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                if (delMsgBtn.disabled) return;
-                if (delMsgBtn.dataset.deleteState !== 'confirm') {
-                  armDeleteConfirm(line.id, delMsgBtn, row);
-                  return;
-                }
-                disarmDeleteConfirm();
-                delMsgBtn.disabled = true;
-                delMsgBtn.dataset.deleteState = 'pending';
-                delMsgBtn.textContent = '\u2026';
-                closeOpenActionsRow();
-                const sent = ctx && typeof ctx.requestDeleteMessage === 'function'
-                  ? ctx.requestDeleteMessage(line, delMsgBtn)
-                  : sendHubSlash(`/del ${line.id}`);
-                if (sent === false) {
-                  delMsgBtn.disabled = false;
-                  delMsgBtn.dataset.deleteState = 'idle';
-                  delMsgBtn.textContent = '\u2715';
-                }
-              });
-              actions.appendChild(delMsgBtn);
-            }
+            actions.appendChild(delImgBtn);
+          } else if (canDeleteChatMessage(line, self)) {
+            const delMsgBtn = createEl('button', 'chat-msg-act-btn chat-msg-del-btn is-danger', '\u2715');
+            delMsgBtn.type = 'button';
+            delMsgBtn.title = 'Delete message';
+            delMsgBtn.setAttribute('aria-label', 'Delete message');
+            delMsgBtn.dataset.action = 'delete-message';
+            delMsgBtn.dataset.msgId = String(line.id);
+            delMsgBtn.dataset.deleteState = 'idle';
+            delMsgBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              if (delMsgBtn.disabled) return;
+              if (delMsgBtn.dataset.deleteState !== 'confirm') {
+                armDeleteConfirm(line.id, delMsgBtn, row);
+                return;
+              }
+              disarmDeleteConfirm();
+              delMsgBtn.disabled = true;
+              delMsgBtn.dataset.deleteState = 'pending';
+              delMsgBtn.textContent = '\u2026';
+              closeOpenActionsRow();
+              const sent = ctx && typeof ctx.requestDeleteMessage === 'function'
+                ? ctx.requestDeleteMessage(line, delMsgBtn)
+                : sendHubSlash(`/del ${line.id}`);
+              if (sent === false) {
+                delMsgBtn.disabled = false;
+                delMsgBtn.dataset.deleteState = 'idle';
+                delMsgBtn.textContent = '\u2715';
+              }
+            });
+            actions.appendChild(delMsgBtn);
           }
         }
 
@@ -4559,7 +4606,10 @@
       playStartChime: () => playNotificationChime('start'),
       previewUiAudio: (volumePercent, packOverride) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent, packOverride }),
       setActiveReply,
+      peekActiveReply,
       clearActiveReply,
+      syncReplyBar: renderReplyBar,
+      flashMessageById,
       onLineDeleted,
       noteIncomingWhisper,
       noteIncomingLine,

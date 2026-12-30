@@ -169,10 +169,10 @@ CREATE TABLE IF NOT EXISTS `secrets` (
     ),
     TableSpec(
         name="lines",
-        columns=("id", "at", "account", "name", "text", "mod", "deleted", "del_seq", "del_by", "tag"),
+        columns=("id", "at", "account", "name", "text", "mod", "deleted", "del_seq", "del_by", "tag", "reply_to"),
         primary_key=("id",),
         autoincrement="id",
-        int_columns=("id", "at", "mod", "deleted", "del_seq"),
+        int_columns=("id", "at", "mod", "deleted", "del_seq", "reply_to"),
         ddl="""\
 CREATE TABLE IF NOT EXISTS `lines` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS `lines` (
     `del_seq` BIGINT NOT NULL DEFAULT 0,
     `del_by` VARCHAR(64) NULL DEFAULT NULL,
     `tag` VARCHAR(32) NOT NULL DEFAULT '',
+    `reply_to` BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (`id`),
     KEY `lines_at` (`at`),
     KEY `lines_name` (`name`),
