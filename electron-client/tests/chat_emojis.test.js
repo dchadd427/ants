@@ -756,3 +756,30 @@ test('bumped 26px inline emoji sizing and 38px Discord-style jumbo 1-3 emoji-onl
   const emoteText = find(emoteRow, (n) => n.classList && n.classList.contains('chat-text'))[0];
   assert.equal(emoteText.classList.contains('is-jumbo-emoji'), false, '/me emote row stays inline');
 });
+
+test('Issue #752: Emoji picker header keeps ANTS PACK single-line, badge non-overlapping, and Animate snug with toggle', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_talk.css'), 'utf8');
+  const capRule = css.match(/\.gt-pack-header\s+\.gt-cap\s*\{([^}]+)\}/);
+  assert.ok(capRule, '.gt-pack-header .gt-cap rule must exist');
+  assert.match(capRule[1], /white-space:\s*nowrap/);
+  assert.match(capRule[1], /flex:\s*0\s+0\s+auto/);
+
+  const brandRule = css.match(/\.gt-pack-brand\s*\{([^}]+)\}/);
+  assert.ok(brandRule, '.gt-pack-brand rule must exist');
+  assert.match(brandRule[1], /min-width:\s*0/);
+  assert.match(brandRule[1], /overflow:\s*hidden/);
+
+  const badgeRule = css.match(/\.gt-pack-badge\s*\{([^}]+)\}/);
+  assert.ok(badgeRule, '.gt-pack-badge rule must exist');
+  assert.match(badgeRule[1], /white-space:\s*nowrap/);
+  assert.match(badgeRule[1], /overflow:\s*hidden/);
+  assert.match(badgeRule[1], /text-overflow:\s*ellipsis/);
+
+  const toggleRule = css.match(/\.gt-pack-header\s+label,\s*\.gt-pack-header\s+\.emoji-setting\s*\{([^}]+)\}/);
+  assert.ok(toggleRule, '.gt-pack-header .emoji-setting override must exist to beat .emoji-setting width:100%');
+  assert.match(toggleRule[1], /width:\s*auto/);
+  assert.match(toggleRule[1], /flex:\s*0\s+0\s+auto/);
+  assert.match(toggleRule[1], /margin-left:\s*auto/);
+  assert.match(toggleRule[1], /gap:\s*[678]px/);
+  assert.match(toggleRule[1], /white-space:\s*nowrap/);
+});
