@@ -11,7 +11,7 @@ The lobby at / and the game at /play (including join links) share the root manif
 
 ## Icons and verification
 
-The icon generator in tools/generate_web_3d_art.py uses the same 512px source as Electron and the favicons. It composites onto opaque #070b10. The maskable artwork uses 77% of the source width so the diagonal star tips fit within a circle of radius 40% of the output width. A pixel check found all non-background pixel centers within 39.1% for both sizes.
+The icon generator in tools/generate_web_3d_art.py uses the same 512px transparent RGBA source as Electron and the favicons. Full-bleed icons (`icon-192.png` and `icon-512.png`, `"purpose": "any"`) preserve transparent RGBA pixels with zero background fill. Only the maskable icons (`icon-maskable-192.png` and `icon-maskable-512.png`, `"purpose": "maskable"`) composite onto opaque `#070b10` at 77% of the source width so the diagonal star tips fit within Android's safe circle of radius 40% of the output width. A pixel check found all non-background pixel centers within 39.1% for both maskable sizes.
 
 Run npm test from electron-client. The PWA tests exercise the manifest, PNG dimensions, browser guards, prompt lifecycle and worker forwarding. The public build fixture includes both shared renderer scripts and verifies the packaged files. The nginx header test requests the manifest and worker from a running nginx instance and checks revalidation, MIME types and scope.
 

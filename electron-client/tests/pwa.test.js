@@ -3,9 +3,55 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const zlib = require('node:zlib');
 
 const read = file => fs.readFileSync(path.join(__dirname, '../..', file));
 const script = read('electron-client/renderer/pwa.js').toString();
+
+function rgbaCornerAlphas(png) {
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const idat = [];
+  for (let off = 8; off < png.length;) {
+    const len = png.readUInt32BE(off);
+    const type = png.toString('ascii', off + 4, off + 8);
+    if (type === 'IDAT') idat.push(png.subarray(off + 8, off + 8 + len));
+    off += 12 + len;
+    if (type === 'IEND') break;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * 4;
+  const rows = [];
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+  };
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const row = Buffer.alloc(stride);
+    const prev = y > 0 ? rows[y - 1] : null;
+    for (let i = 0; i < stride; i++) {
+      const x = raw[y * (stride + 1) + 1 + i];
+      const a = i >= 4 ? row[i - 4] : 0;
+      const b = prev ? prev[i] : 0;
+      const c = (prev && i >= 4) ? prev[i - 4] : 0;
+      if (filter === 0) row[i] = x;
+      else if (filter === 1) row[i] = (x + a) & 255;
+      else if (filter === 2) row[i] = (x + b) & 255;
+      else if (filter === 3) row[i] = (x + ((a + b) >> 1)) & 255;
+      else if (filter === 4) row[i] = (x + paeth(a, b, c)) & 255;
+      else throw new Error('Unsupported PNG filter ' + filter);
+    }
+    rows.push(row);
+  }
+  return [
+    rows[0][3],
+    rows[0][(width - 1) * 4 + 3],
+    rows[height - 1][3],
+    rows[height - 1][(width - 1) * 4 + 3],
+  ];
+}
 
 test('lobby and game use the same standalone manifest and correctly sized PNGs', () => {
   const { icons, ...settings } = JSON.parse(read('web/manifest.webmanifest'));
@@ -28,7 +74,12 @@ test('lobby and game use the same standalone manifest and correctly sized PNGs',
       assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
       assert.equal(png.readUInt32BE(16), size);
       assert.equal(png.readUInt32BE(20), size);
-      if (purpose === 'maskable') assert.equal(png[25], 2, 'opaque RGB');
+      if (purpose === 'maskable') {
+        assert.equal(png[25], 2, 'maskable icon must stay opaque RGB');
+      } else {
+        assert.equal(png[25], 6, 'full-bleed any icon must stay transparent RGBA');
+        assert.deepEqual(rgbaCornerAlphas(png), [0, 0, 0, 0], `${src} corners must stay fully transparent`);
+      }
     }
   }
 });
