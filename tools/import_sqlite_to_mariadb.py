@@ -62,6 +62,7 @@ MAX_VALIDATION_ERRORS = 25
 OPTIONAL_COLUMN_DEFAULTS: Dict[Tuple[str, str, str], object] = {
     ("hub", "guest_bans", "name"): "",
     ("hub", "lines", "tag"): "",
+    ("hub", "lines", "reply_to"): 0,
     ("hub", "sessions", "kind"): "web",
 }
 

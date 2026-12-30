@@ -739,14 +739,20 @@
       pending.progress = 100;
       renderPreviewHost();
 
+      const replyTo = ctx && typeof ctx.peekActiveReply === 'function' ? ctx.peekActiveReply() : null;
+      const sayPayload = { t: 'say', text: caption, img: pending.uploadedId };
+      if (replyTo) sayPayload.replyTo = replyTo;
       const sent = ctx && typeof ctx.sendWsFrame === 'function'
-        ? ctx.sendWsFrame({ t: 'say', text: caption, img: pending.uploadedId })
+        ? ctx.sendWsFrame(sayPayload)
         : false;
       if (!sent) {
         pending.waitingEcho = false;
         pending.errorText = 'Global chat is offline. Reconnect and press Send Image again.';
         renderPreviewHost();
         return true;
+      }
+      if (replyTo && ctx && typeof ctx.clearActiveReply === 'function') {
+        ctx.clearActiveReply();
       }
 
       const input = ctx && typeof ctx.getComposerInputEl === 'function' ? ctx.getComposerInputEl() : null;

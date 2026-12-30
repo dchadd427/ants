@@ -1658,6 +1658,24 @@ function sanitizeReplyTo(raw) {
   return id ? { id, author, text } : { author, text };
 }
 
+function resolveAuthoritativeReplyTo(raw, history) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(history)) return null;
+  const targetId = raw.id;
+  if (typeof targetId !== 'number' || !Number.isInteger(targetId) || targetId <= 0) return null;
+  const target = history.find((entry) => entry && entry.id === targetId && !entry.sys);
+  if (!target) return null;
+  const author = String(target.who || target.name || '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32);
+  if (!author) return null;
+  const rawText = typeof target.text === 'string' ? target.text.replace(/[\x00-\x1f]/g, ' ').trim() : '';
+  let text = '';
+  if (rawText) {
+    text = rawText.length <= 140 ? rawText : `${rawText.slice(0, 139).trimEnd()}\u2026`;
+  } else if (target.img) {
+    text = '[image]';
+  }
+  return { id: targetId, author, text };
+}
+
 function parseSlashTargetArgs(argRest) {
   const s = String(argRest || '').trim();
   if (!s) return { target: '', rest: '' };
@@ -2190,6 +2208,14 @@ function createDevHub(hubOpts) {
       }
     }
     return matched;
+  }
+
+  function scrubDeletedReplyQuotes(deletedId) {
+    for (const entry of chatHistory) {
+      if (entry && entry.replyTo && entry.replyTo.id === deletedId) {
+        delete entry.replyTo;
+      }
+    }
   }
 
   function recordAndBroadcastLine(opts) {
@@ -3297,6 +3323,7 @@ function createDevHub(hubOpts) {
           return;
         }
         const removed = chatHistory.splice(idx, 1)[0];
+        scrubDeletedReplyQuotes(targetId);
         messageReactions.delete(targetId);
         deleteStoredImagesForLine(targetId, removed && removed.img);
         broadcast({ t: 'del', id: targetId });
@@ -3356,6 +3383,7 @@ function createDevHub(hubOpts) {
           return;
         }
         chatHistory.splice(idx, 1);
+        scrubDeletedReplyQuotes(lineId);
         messageReactions.delete(lineId);
         deleteStoredImagesForLine(lineId, found.img);
         broadcast({ t: 'del', id: lineId });
@@ -3402,7 +3430,7 @@ function createDevHub(hubOpts) {
         }
 
         const role = roleOfUser(info.user);
-        const replyTo = sanitizeReplyTo(msg.replyTo);
+        const replyTo = resolveAuthoritativeReplyTo(msg.replyTo, chatHistory);
         if (rawText.startsWith('/') && !rawText.startsWith('//')) {
           if (hasImg) {
             sendWs(ws, { t: 'err', code: 'bad' });
@@ -5611,6 +5639,7 @@ function createDevHub(hubOpts) {
           return true;
         }
         const removed = chatHistory.splice(idx, 1)[0];
+        scrubDeletedReplyQuotes(lineId);
         messageReactions.delete(lineId);
         deleteStoredImagesForLine(lineId, removed && removed.img);
         broadcast({ t: 'del', id: lineId });
@@ -6418,6 +6447,7 @@ module.exports = {
   addCorsHeaders,
   ALLOWED_REACTIONS,
   sanitizeReplyTo,
+  resolveAuthoritativeReplyTo,
   parseSlashTargetArgs,
   makeNamePass,
   squashNick,

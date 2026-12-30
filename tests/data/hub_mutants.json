@@ -469,8 +469,8 @@
     {
       "id": "line_never_says_mod",
       "file": "hub/chat.py",
-      "old": "entry = self.store.add_line(who.account_id, who.name, line, max(RANK[role], 1 if mod else 0), tag=who.tag, **({} if img is None else {\"image\": img}))",
-      "new": "entry = self.store.add_line(who.account_id, who.name, line, False, tag=who.tag, **({} if img is None else {\"image\": img}))",
+      "old": "entry = self.store.add_line(who.account_id, who.name, line, max(RANK[role], 1 if mod else 0), tag=who.tag, reply_to=reply_id, **({} if img is None else {\"image\": img}))",
+      "new": "entry = self.store.add_line(who.account_id, who.name, line, False, tag=who.tag, reply_to=reply_id, **({} if img is None else {\"image\": img}))",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
     },
     {

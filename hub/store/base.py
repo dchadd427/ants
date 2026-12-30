@@ -9,8 +9,37 @@ import re
 
 from ..limits import Limits
 
-Line = collections.namedtuple("Line", "id at account name text mod img tag", defaults=(None, ""))        # img: None, or the Image of the line (docs/HUB_IMAGES.md); tag: the tag that its author had when it wrote the line (docs/HUB_NICKNAMES.md)
+REPLY_SNIPPET_MAX = 140
+Reply = collections.namedtuple("Reply", "id author text at", defaults=(0,))
+Reply.__repr__ = lambda self: "<Reply %d>" % self.id
+Line = collections.namedtuple("Line", "id at account name text mod img tag reply", defaults=(None, "", None))        # img: None, or the Image of the line (docs/HUB_IMAGES.md); tag: the tag that its author had when it wrote the line (docs/HUB_NICKNAMES.md); reply: None, or Reply(id, author, text, at)
 Line.__repr__ = lambda self: "<Line %d>" % self.id                 # (the default shows the account's Discord id: that is like a password and is in no representation)
+_LINE_DEFAULTS = (None, "", None)
+_orig_line_make = Line._make
+Line._make = classmethod(lambda cls, iterable: _orig_line_make(t + _LINE_DEFAULTS[len(t) - 6:] if 6 <= len(t := tuple(iterable)) < 9 else t))
+
+
+def parse_reply_to_id(raw):
+    """Extract a positive 62-bit integer target line id from an optional client `replyTo` dict, or 0."""
+    if not isinstance(raw, dict):
+        return 0
+    tid = raw.get("id")
+    return tid if type(tid) is int and 0 < tid < 2 ** 62 else 0
+
+
+def make_reply(target_id, target_name, target_text, has_image=False, target_at=0):
+    """Build an authoritative Reply(id, author, text, at) from a non-deleted store line."""
+    author = (target_name or "")[:32]
+    if not author:
+        return None
+    raw_text = target_text or ""
+    if raw_text:
+        snippet = raw_text if len(raw_text) <= REPLY_SNIPPET_MAX else raw_text[:REPLY_SNIPPET_MAX - 1].rstrip(" ") + "\u2026"
+    elif has_image:
+        snippet = "[image]"
+    else:
+        snippet = ""
+    return Reply(int(target_id), author, snippet, int(target_at or 0))
 Image = collections.namedtuple("Image", "name x w h tw th anim")     # a posted image: its public name (32 random hex digits), its type (`jpg`, `png` or `gif`), the size of the image and of its thumbnail, and whether it is animated
 Image.__repr__ = lambda self: "<Image>"
 Action = collections.namedtuple("Action", "id at actor action target detail")         # a row of the moderators' log (see StoreBase.actions)
@@ -126,8 +155,8 @@ class StoreBase:
 
     # ---- lines ----
 
-    def add_line(self, account, name, text, mod, image=None, tag=""):
-        """(`image`: the public name of an upload that waits for this account: the line carries it, in the same step, or ImageGone is raised and nothing is written.) Keep a line and return it as a Line. `mod` is the role that its author had when it wrote it: 0 (none), 1 (a moderator) or 2 (an administrator); a bool is 0 or 1. It is a mark for the pages, never a reason to allow anything. The lines past the newest `max_lines` are deleted in the same step, so the store never holds more."""
+    def add_line(self, account, name, text, mod, image=None, tag="", reply_to=0):
+        """(`image`: the public name of an upload that waits for this account: the line carries it, in the same step, or ImageGone is raised and nothing is written; `reply_to`: optional positive line id to quote authoritatively when present and not deleted.) Keep a line and return it as a Line. `mod` is the role that its author had when it wrote it: 0 (none), 1 (a moderator) or 2 (an administrator); a bool is 0 or 1. It is a mark for the pages, never a reason to allow anything. The lines past the newest `max_lines` are deleted in the same step, so the store never holds more."""
         raise NotImplementedError
 
     def recent_lines(self, count):

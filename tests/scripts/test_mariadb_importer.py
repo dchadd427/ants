@@ -640,7 +640,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         dry_data = json.loads(out_dry.getvalue())
         by_tbl = {t["name"]: t for t in dry_data["items"][0]["snapshot"]["tables"]}
         self.assertEqual(by_tbl["guest_bans"]["synthesized_columns"], ["name"])
-        self.assertEqual(by_tbl["lines"]["synthesized_columns"], ["tag"])
+        self.assertEqual(by_tbl["lines"]["synthesized_columns"], ["tag", "reply_to"])
         self.assertEqual(by_tbl["sessions"]["synthesized_columns"], ["kind"])
 
         # 2. --apply imports with exact SQLite defaults ('web' and ''), auto-verifies, and is idempotent.
@@ -659,7 +659,7 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
 
         raw = fake.raw_sqlite("plesk_hub")
         try:
-            self.assertEqual(raw.execute("SELECT `tag` FROM `lines` WHERE `id` = 1").fetchone()[0], "")
+            self.assertEqual(raw.execute("SELECT `tag`, `reply_to` FROM `lines` WHERE `id` = 1").fetchone(), ("", 0))
             self.assertEqual(raw.execute("SELECT `kind` FROM `sessions` WHERE `id` = 'sess1'").fetchone()[0], "web")
             # Tampering synthesized column in MariaDB is caught by --verify-only.
             raw.execute("UPDATE `sessions` SET `kind` = 'desktop' WHERE `id` = 'sess1'")

@@ -1218,6 +1218,10 @@
         getPreviewHostEl: () => $('chatImagePreviewHost'),
         getDropOverlayEl: () => $('chatImageDropOverlay'),
         getActiveChatTab: () => state.activeChatTab,
+        peekActiveReply: () => (chatPlusCtrl && typeof chatPlusCtrl.peekActiveReply === 'function' ? chatPlusCtrl.peekActiveReply('global') : null),
+        clearActiveReply: () => {
+          if (chatPlusCtrl && typeof chatPlusCtrl.clearActiveReply === 'function') chatPlusCtrl.clearActiveReply();
+        },
       })
     : null;
 
@@ -2516,6 +2520,7 @@
       lockBar.classList.toggle('hidden', isRoom || showComposer);
     }
     if (chatImagesCtrl) chatImagesCtrl.syncControls();
+    if (typeof chatPlusCtrl !== 'undefined' && chatPlusCtrl && typeof chatPlusCtrl.syncReplyBar === 'function') chatPlusCtrl.syncReplyBar();
     if (typeof globalTalkCtrl !== 'undefined' && globalTalkCtrl) globalTalkCtrl.sync();
   }
 
@@ -7902,6 +7907,15 @@
   function appendGlobalChatLine(author, text, kind, tsMs, skipUnread, extra) {
     const resolvedMs = typeof tsMs === 'number' && Number.isFinite(tsMs) ? tsMs : Date.now();
     const meta = extra && typeof extra === 'object' ? extra : {};
+    const rawReply = meta.replyTo && typeof meta.replyTo === 'object' ? meta.replyTo : null;
+    const replyAuthor = rawReply && typeof rawReply.author === 'string' ? rawReply.author.trim().slice(0, 32) : '';
+    const replyTo = replyAuthor
+      ? {
+          ...(Number.isInteger(rawReply.id) && rawReply.id > 0 ? { id: rawReply.id } : {}),
+          author: replyAuthor,
+          text: typeof rawReply.text === 'string' ? rawReply.text.slice(0, 140) : '',
+        }
+      : null;
     const entry = {
       id: Number.isInteger(meta.id) && meta.id > 0 ? meta.id : undefined,
       ts: formatTime(resolvedMs),
@@ -7914,7 +7928,7 @@
       mod: Boolean(meta.mod),
       sys: Boolean(meta.sys || kind === 'sys'),
       emote: Boolean(meta.emote),
-      replyTo: meta.replyTo || null,
+      replyTo,
       reactions: meta.reactions && typeof meta.reactions === 'object' ? meta.reactions : {},
       whisper: Boolean(meta.whisper),
       from: meta.from || '',
@@ -8783,6 +8797,11 @@
       renderPinnedBanner();
     } else if (msg.t === 'del' && typeof msg.id === 'number') {
       state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
+      for (const l of state.globalChatLines) {
+        if (l && l.replyTo && l.replyTo.id === msg.id) {
+          l.replyTo = null;
+        }
+      }
       if (chatImagesCtrl) chatImagesCtrl.onLineDeleted(msg.id);
       if (chatPlusCtrl) chatPlusCtrl.onLineDeleted(msg.id);
       renderGlobalChat(false);

@@ -504,8 +504,8 @@
   {
    "id": "newest200_the_age_limit_is_forgotten_by_the_history",
    "file": "hub/store/sqlite.py",
-   "old": "(int(self.clock()) - self.retention, self.max_lines, count)",
-   "new": "(0, self.max_lines, count)",
+   "old": "cutoff = int(self.clock()) - self.retention",
+   "new": "cutoff = 0",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_store_contract tests.scripts.test_hub_room.TheNewest200Lines"
   },
   {
