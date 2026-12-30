@@ -33,12 +33,24 @@ The additive tables are `email_accounts`, `email_tokens`, `discord_links` and
 `discord_unlinked`. The last table prevents an old Discord ID from implicitly
 signing in to a profile after unlinking.
 Only the normalized email, salted scrypt password hash, timestamps and internal
-account ID are stored for a local login. The hub stores a SHA-256 digest of each
-single-use token. Verification expires after 24 hours and reset after 30 minutes.
-Verification, linking and reset messages use branded `multipart/alternative`
-email with a plain-text link and an HTML button and copyable URL. The link
-carries the token in its fragment. The page asks for confirmation
-before submitting it, so a mail scanner fetching the page cannot consume the token.
+account ID are stored for a local login. New email-only accounts start with a
+lowercase `ant<10hex>` internal username (legacy uppercase `Ant<10hex>` profiles
+are normalized automatically) and prompt the player to choose a unique display
+username immediately after verifying their email (`POST /hub/auth/check-username`
+and `POST /hub/auth/set-username`, using the same rules as `hub/nicknames.py`).
+The hub stores a SHA-256 digest of each single-use token. Verification expires
+after 24 hours and reset after 30 minutes. Verification, linking and reset
+messages use branded `multipart/alternative` email with RFC 5322 `Date` and
+`Message-ID` headers, a plain-text link, and an HTML button and copyable URL.
+If `POST /hub/auth/link-email` targets an email already belonging to another
+verified account (and the caller's own account does not already have an email),
+the endpoint still returns a generic `200 {"ok": true}` to prevent email
+enumeration and asynchronously sends a branded notice email (with no
+verification token) explaining how to combine or close duplicate accounts.
+The link carries the token in its fragment. The page asks for confirmation
+before submitting it, so a mail scanner fetching the page cannot consume the
+token. Successful sign-in, verification, username updates and deletion broadcast
+over `ants_hub_auth` and `ants_hub_auth_ts` so open lobby tabs update immediately.
 Password reset ends all web and desktop sessions.
 
 **Close & Delete Account** requires typing `DELETE` and, for a verified email,

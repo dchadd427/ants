@@ -171,32 +171,45 @@ def credentials(store, email):
                  email).fetchone()
 
 
-def issue(store, purpose, email, password_hash, digest, session):
-    now = int(store.clock())
-    with transaction(store) as q:
-        q("DELETE FROM email_tokens WHERE expires<=?", now)
-        q("DELETE FROM email_accounts WHERE email_verified_at IS NULL AND created<=?", now - 86400)
-        if purpose == "reset":
-            row = q("SELECT account FROM email_accounts WHERE email=? AND email_verified_at IS NOT NULL", email).fetchone()
+def _issue(q, now, purpose, email, password_hash, digest, session):
+    q("DELETE FROM email_tokens WHERE expires<=?", now)
+    q("DELETE FROM email_accounts WHERE email_verified_at IS NULL AND created<=?", now - 86400)
+    if purpose == "reset":
+        row = q("SELECT account FROM email_accounts WHERE email=? AND email_verified_at IS NOT NULL", email).fetchone()
+        if not row:
+            return "missing"
+        account = row[0]
+    else:
+        if session:
+            row = q("SELECT account FROM sessions WHERE id=? AND expires>? AND kind='web'", session, now).fetchone()
             if not row:
-                return False
+                return "no_session"
             account = row[0]
         else:
-            if session:
-                row = q("SELECT account FROM sessions WHERE id=? AND expires>? AND kind='web'", session, now).fetchone()
-                if not row:
-                    return False
-                account = row[0]
-            else:
-                account = _fresh_account(q)
-            if q("SELECT account FROM email_accounts WHERE email=? OR account=?", email, account).fetchone():
-                return False
-            q("INSERT INTO email_accounts (account,email,password_hash,created) VALUES (?,?,?,?)",
-              account, email, password_hash, now)
-        q("DELETE FROM email_tokens WHERE account=? AND purpose=?", account, purpose)
-        q("INSERT INTO email_tokens (digest,account,purpose,expires) VALUES (?,?,?,?)",
-          digest, account, purpose, now + (1800 if purpose == "reset" else 86400))
-        return True
+            account = _fresh_account(q)
+        rows = q("SELECT account,email_verified_at FROM email_accounts WHERE email=? OR account=?",
+                 email, account).fetchall()
+        if rows:
+            if any(r[0] == account for r in rows):
+                return "self_exists"
+            if session and any(r[0] != account and r[1] is not None for r in rows):
+                return "email_conflict"
+            return "exists"
+        q("INSERT INTO email_accounts (account,email,password_hash,created) VALUES (?,?,?,?)",
+          account, email, password_hash, now)
+    q("DELETE FROM email_tokens WHERE account=? AND purpose=?", account, purpose)
+    q("INSERT INTO email_tokens (digest,account,purpose,expires) VALUES (?,?,?,?)",
+      digest, account, purpose, now + (1800 if purpose == "reset" else 86400))
+    return "issued"
+
+
+def issue_status(store, purpose, email, password_hash, digest, session):
+    with transaction(store) as q:
+        return _issue(q, int(store.clock()), purpose, email, password_hash, digest, session)
+
+
+def issue(store, purpose, email, password_hash, digest, session):
+    return issue_status(store, purpose, email, password_hash, digest, session) == "issued"
 
 
 def cancel(store, digest):

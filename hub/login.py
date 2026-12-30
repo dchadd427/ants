@@ -52,6 +52,7 @@ NEXT["popup"] = "/"                       # (the web lobby's OAuth popup: finish
 MATCH_ID = re.compile(r"ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?\Z")      # the shape of a match's id (the only thing of the request that the address of `match` is made from)
 DISCORD_EPOCH_MS = 1420070400000            # the time that the first bits of a Discord id count from
 MAX_QUERY = 1500
+LEGACY_LOCAL_NAME = re.compile(r"Ant[0-9a-f]{10}\Z")
 
 PAGES = {                                   # kind -> (status, heading, line)
     "unavailable": (503, "Login unavailable, try again later", "The chat can still be read without logging in."),
@@ -315,7 +316,17 @@ class DiscordLogin(session.Sessions):
         account, username, expires = row
         young = self.young(account)
         profile = self.store.profile(account)
+        if profile is not None and account_store.local(account) and LEGACY_LOCAL_NAME.match(profile.username):
+            fixed = profile.username.lower()
+            try:
+                self.store.set_profile(account, fixed, profile.display, self.limits.profiles_total)
+            except StoreError:
+                pass
+            profile = profile._replace(username=fixed)
         if profile is None or not text.valid_name(profile.username):
+            if account_store.local(account) and LEGACY_LOCAL_NAME.match(username):
+                fixed = username.lower()
+                return session.Identity(account, fixed, young, key, expires, fixed, kind=scope)
             return session.Identity(account, username, young, key, expires, kind=scope)          # (a login from before profiles were kept: the username, as it always was)
         username = profile.username                                                              # (the profile is the newer of the two: it is from the account's last login)
         display = profile.display if text.valid_shown(profile.display) else ""

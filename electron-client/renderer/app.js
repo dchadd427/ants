@@ -9966,15 +9966,59 @@
 
   function installWebAuthBroadcastListener() {
     if (platform.isElectron || window.name === 'ants_discord_login') return;
-    const onAuthCompleted = () => {
-      if (state.wsAuthenticated || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())) return;
+    const clearAuthFromOtherTab = () => {
+      if (!state.wsAuthenticated && !state.discordUser && !state.devUser) return;
+      state.devUser = '';
+      state.wsAuthenticated = false;
+      state.cloudSettingsSyncedFor = '';
+      state.wsReconnecting = false;
+      state.initialAuthSignedIn = false;
+      state.discordUser = null;
+      state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+      if (state.rejoinMatchOffer && state.rejoinMatchOffer.source === 'account') {
+        state.rejoinMatchOffer = null;
+        renderRejoinMatchBar();
+      }
+      if (nameSheetCtrl && nameSheetCtrl.isOpen()) nameSheetCtrl.close();
+      updateProfileHeader();
+      if (state.activeView === 'lobby') renderLobbyView();
       connectGlobalChat();
+    };
+    const onAuthCompleted = () => {
+      if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return;
+      if (!state.wsAuthenticated) {
+        state.guestAuthRetry = false;
+        connectGlobalChat();
+        probeInitialHubAuth();
+        return;
+      }
+      if (typeof platform.fetchHubPlayIdentity === 'function') {
+        platform.fetchHubPlayIdentity().then((res) => {
+          if (!res || !res.ok) return;
+          if (!res.authed) {
+            clearAuthFromOtherTab();
+            return;
+          }
+          state.playIdentity = {
+            name: typeof res.name === 'string' ? res.name : '',
+            pass: typeof res.pass === 'string' ? res.pass : '',
+            fetchedAt: Date.now(),
+          };
+          if (res.you && typeof res.you === 'object' && typeof res.you.name === 'string' && res.you.name.trim()) {
+            state.discordUser = parseHubYouPayload(res.you, state.discordUser);
+          }
+          updateProfileHeader();
+          if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
+        }).catch(() => {});
+      }
     };
     try {
       if (typeof BroadcastChannel === 'function') {
         const bc = new BroadcastChannel('ants_hub_auth');
         bc.onmessage = (ev) => {
-          if (ev && ev.data && ev.data.t === 'auth-done') onAuthCompleted();
+          const t = ev && ev.data && ev.data.t;
+          if (t === 'auth-done') onAuthCompleted();
+          else if (t === 'auth-out') clearAuthFromOtherTab();
         };
       }
     } catch (_err) {}

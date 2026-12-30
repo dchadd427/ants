@@ -8,12 +8,15 @@ import re
 import secrets
 from pathlib import Path
 
-from . import http as web, limits, login, mailer, turnstile
+from . import http as web, limits, login, mailer, nickrules, turnstile
 from .store import StoreError, accounts as db
 
 PAGE = Path(__file__).with_name("accounts.html").read_text(encoding="utf8")
 EMAIL = re.compile(r"[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
-MANAGE = {"link-email", "link-discord", "unlink-email", "unlink-discord", "delete-account"}
+GENERATED_NAME = re.compile(r"ant[0-9a-f]{10}\Z")
+LEGACY_GENERATED_NAME = re.compile(r"Ant[0-9a-f]{10}\Z")
+MANAGE = {"link-email", "link-discord", "unlink-email", "unlink-discord", "delete-account",
+          "check-username", "set-username"}
 ACTIONS = {"register", "verify-email", "login", "forgot-password", "reset-password"} | MANAGE
 
 
@@ -31,10 +34,21 @@ class Accounts:
         if hasattr(self.store, "ensure_accounts"):
             self.store.ensure_accounts()
         self.mail = sessions.cfg.mailer
-        self.rates = {action: limits.SlidingWindow(8, 300) for action in ACTIONS}
+        self.rates = {action: limits.SlidingWindow(30, 60) if action == "check-username" else limits.SlidingWindow(8, 300)
+                      for action in ACTIONS}
         self.work = asyncio.Semaphore(2)
         self.lock = asyncio.Lock()
         self.pending = set()
+
+    def _needs_username(self, account, profile=None):
+        if profile is None:
+            profile = self.store.profile(account)
+        if profile is None:
+            return False
+        uname = profile.username.lower() if LEGACY_GENERATED_NAME.fullmatch(profile.username) else profile.username
+        if not GENERATED_NAME.fullmatch(uname):
+            return False
+        return self.hub.chat.nicknames.row(account) is None
 
     async def challenge(self, data, action):
         admission = self.hub.admission
@@ -71,9 +85,12 @@ class Accounts:
             who = await self.auth.identify(request.headers)
             methods = account = None
             if who:
+                dressed = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
                 methods = await self.hub.run_db(db.methods, self.store, who.account_id)
                 email = await self.hub.run_db(db.email_address, self.store, who.account_id) if methods["email"] else None
-                account = {"name": who.name, "emailHint": mailer.mask_email(email)}
+                needs_username = await self.hub.run_db(self._needs_username, who.account_id)
+                account = {"name": dressed.name, "emailHint": mailer.mask_email(email),
+                           "needsUsername": needs_username}
             return web.response(200, {"methods": methods, "account": account, "site": self.hub.admission.site,
                                       "discord": self.auth.cfg.login_on, "mail": self.mail.enabled})
         if action not in ACTIONS:
@@ -106,6 +123,10 @@ class Accounts:
                 raise web.HttpError(401, "login")
             if action == "delete-account":
                 return await self.delete_account(who, address, data, request.headers)
+            if action == "check-username":
+                return await self.check_username(who, data)
+            if action == "set-username":
+                return await self.set_username(who, data)
             if action in ("unlink-email", "unlink-discord"):
                 return await self.unlink(who.account_id, action)
             if action == "link-discord":
@@ -126,11 +147,9 @@ class Accounts:
         valid = len(email) <= 254 and len(email.partition("@")[0]) <= 64 and EMAIL.fullmatch(email)
         ok = web.response(200, {"ok": True})
         if action == "forgot-password":
-            if valid and self.mail.enabled and len(self.pending) < 32:
+            if valid and self.mail.enabled:
                 # A real SMTP round trip must not reveal whether the account exists.
-                task = asyncio.create_task(self.reset_mail(email))
-                self.pending.add(task)
-                task.add_done_callback(self.pending.discard)
+                self._spawn_mail(self.reset_mail(email))
             return ok
         token = data.get("token", "")
         if action in ("verify-email", "reset-password") and not login.POLL_TOKEN.fullmatch(token):
@@ -170,13 +189,61 @@ class Accounts:
             value = secrets.token_hex(16)
             policy = self.hub.limits
             profile = await run(self.store.profile, account)
-            name = profile.username if profile else "Ant" + secrets.token_hex(5)
+            if profile is not None and db.local(account) and LEGACY_GENERATED_NAME.fullmatch(profile.username):
+                fixed = profile.username.lower()
+                await run(self.store.set_profile, account, fixed, profile.display, policy.profiles_total)
+                profile = profile._replace(username=fixed)
+            name = profile.username if profile else "ant" + secrets.token_hex(5)
             if not profile:
                 await run(self.store.set_profile, account, name, "", policy.profiles_total)
             await run(self.store.add_session, login.digest(value), account, name, policy.session_seconds,
                       policy.sessions_per_account, policy.sessions_total)
             cookie = login.cookie_line(login.COOKIE, value, int(policy.session_seconds), "Strict")
-            return web.response(200, {"ok": True}, {"Set-Cookie": cookie})
+            payload = {"ok": True}
+            if action == "verify-email":
+                payload["needsUsername"] = await run(self._needs_username, account)
+                payload["name"] = name
+            return web.response(200, payload, {"Set-Cookie": cookie})
+
+    async def check_username(self, who, data):
+        nicknames = self.hub.chat.nicknames
+        raw = data.get("username", "")
+        result, nick = await self.hub.run_db(nicknames.check_nick, who.account_id, raw, nicknames.wall())
+        payload = {"ok": bool(result["ok"]), "why": result.get("why", ""), "username": nick or ""}
+        if "until" in result:
+            payload["until"] = result["until"]
+        return web.response(200, payload)
+
+    async def set_username(self, who, data):
+        run = self.hub.run_db
+        nicknames = self.hub.chat.nicknames
+        if await run(self.store.is_banned, who.account_id):
+            raise web.HttpError(403, "banned")
+        if not nicknames.saves.take(who.account_id, self.hub.clock()):
+            raise web.HttpError(429, "rate")
+        raw = data.get("username", "")
+        now = nicknames.wall()
+
+        def _apply():
+            nick_field, new_nick = nicknames.check_nick(who.account_id, raw, now)
+            if not nick_field["ok"] or not new_nick:
+                return False, nick_field, "", ""
+            row = nicknames.row(who.account_id)
+            tag = row.tag if row is not None else ""
+            saved, saved_field = nicknames.save(who.account_id, new_nick, tag, now, nick_field)
+            if not saved:
+                return False, saved_field, "", ""
+            return True, saved_field, new_nick, nickrules.shown(new_nick, tag)
+
+        async with self.lock:
+            ok, result, new_nick, shown = await run(_apply)
+        if not ok:
+            why = result.get("why", "chars")
+            status = 503 if why == "busy" else 400
+            raise web.HttpError(status, why)
+        self.hub.chat.presence.clear_guest_name_collisions(new_nick)
+        await nicknames.changed_async(who.account_id, run)
+        return web.response(200, {"ok": True, "username": new_nick, "shown": shown})
 
     async def unlink(self, account, action):
         run = self.hub.run_db
@@ -214,16 +281,39 @@ class Accounts:
                 raise web.HttpError(401, "credentials")
             return await self.auth.forget_account(who, address)
 
+    def _spawn_mail(self, coro):
+        if len(self.pending) >= 32:
+            coro.close()
+            return
+        task = asyncio.create_task(coro)
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+
     async def reset_mail(self, email):
         try:
             await self.deliver(email, "reset", None, None)
         except StoreError:
             self.hub.log.event("error", where="reset_mail", kind="database")
 
+    async def link_conflict_mail(self, email):
+        try:
+            subject, body, html = mailer.build_link_conflict_email(self.auth.cfg.origin)
+            sent = await asyncio.to_thread(self.mail.send, email, subject, body, html=html)
+            if not sent:
+                self.hub.log.event("error", where="link_conflict_mail", kind="mail")
+        except (ValueError, OSError):
+            self.hub.log.event("error", where="link_conflict_mail", kind="mail")
+
     async def deliver(self, email, purpose, hashed, session):
         token = secrets.token_hex(32)
         digest = login.digest(token)
-        if not await self.hub.run_db(db.issue, self.store, purpose, email, hashed, digest, session):
+        status = await self.hub.run_db(db.issue_status, self.store, purpose, email, hashed, digest, session)
+        if status == "email_conflict":
+            if session and self.mail.enabled:
+                # Send conflict guidance asynchronously so timing and SMTP errors never reveal existence.
+                self._spawn_mail(self.link_conflict_mail(email))
+            return
+        if status != "issued":
             return
         url = f"{self.auth.cfg.origin}/hub/auth/account#{purpose}={token}"
         subject, body, html = mailer.build_account_email(purpose, url, linking=bool(session))

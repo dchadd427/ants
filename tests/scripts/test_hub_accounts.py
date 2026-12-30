@@ -6,6 +6,7 @@ import secrets
 import time
 import unittest
 from email import message_from_bytes, policy
+from email.utils import parsedate_to_datetime
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -13,7 +14,7 @@ if __package__:
     from . import test_hub_login as flow
 else:
     import test_hub_login as flow
-from hub import mailer
+from hub import mailer, text as textrules
 from hub.store import accounts as db
 
 
@@ -175,8 +176,8 @@ class Accounts(flow.LoginTest):
         self.assertEqual(len(self.rows("email_accounts")), 1)
 
     def test_management_requires_login_and_same_origin(self):
-        for action in ("unlink-email", "unlink-discord", "delete-account"):
-            self.assert_error(self.post(action, confirm="DELETE"), 401, "login")
+        for action in ("unlink-email", "unlink-discord", "delete-account", "check-username", "set-username"):
+            self.assert_error(self.post(action, confirm="DELETE", username="ValidName"), 401, "login")
             self.assertEqual(self.v.call("POST", "/hub/auth/" + action, site="cross-site").status, 403)
 
     def test_email_first_unlink_either_method(self):
@@ -339,11 +340,13 @@ class Accounts(flow.LoginTest):
         self.assertIn('viewBox="0 0 24 24"', button)
         self.assertIn("Continue with Discord", button)
         for element in ("tab-register", "toggle-password", "pw-strength", "account-panel", "unlink-email",
-                        "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account"):
+                        "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account",
+                        "username-form", "username", "username-status", "save-username", "skip-username"):
             self.assertIn(f'id="{element}"', body)
         self.assertIn('role="tablist"', body)
         self.assertIn('role="status" aria-live="polite"', body)
         self.assertIn("Permanently Delete Account", body)
+        self.assertNotIn("if (!popup) return;", body)
         self.assertNotRegex(body, r"(?i)\son\w+\s*=")
         self.assertEqual(body.count("<script"), 1)
         nonce = re.search(r'<script nonce="([a-f0-9]{32})">', body)[1]
@@ -355,13 +358,194 @@ class Accounts(flow.LoginTest):
         self.assertIsNone(signed_out["account"])
         self.assertIsNone(signed_out["methods"])
         self.assertIn("Create Account with Email", page.text())
+        self.assertIn("Check your inbox for confirmation instructions — or next steps if this email is already used by another account.", body)
         self.assertNotIn("@NONCE@", page.text())
         self.assertEqual(self.v.call("POST", "/hub/auth/login", site="cross-site").status, 403)
         self.verify()
         info = self.v.call("GET", "/hub/auth/methods").json()
         self.assertEqual(info["methods"], {"email": True, "discord": False})
-        self.assertEqual(info["account"], {"name": self.rows("profiles")[0][1], "emailHint": "p***@example.invalid"})
+        self.assertEqual(info["account"], {
+            "name": self.rows("profiles")[0][1],
+            "emailHint": "p***@example.invalid",
+            "needsUsername": True,
+        })
         self.assertNotIn("player@example.invalid", str(info))
+
+    def test_email_only_account_authenticates_ws_me_and_post_verify_username(self):
+        token = self.register()
+        verified = self.post("verify-email", token=token)
+        self.assertEqual(verified.status, 200)
+        vbody = verified.json()
+        self.assertTrue(vbody["ok"])
+        self.assertTrue(vbody["needsUsername"])
+        generated = self.rows("profiles")[0][1]
+        self.assertRegex(generated, r"^ant[0-9a-f]{10}$")
+        self.assertTrue(textrules.valid_name(generated))
+
+        # /hub/me and real WebSocket handshake must both authenticate (never Guest) with zero Discord link.
+        me = self.v.call("GET", "/hub/me").json()
+        self.assertIsNotNone(me["you"])
+        self.assertEqual(me["you"]["name"], generated)
+        self.assertEqual(self.rows("discord_links"), [])
+
+        ws_client = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_client.close)
+        self.assertTrue(ws_client.ok)
+        welcome = ws_client.recv_json()
+        self.assertEqual(welcome["t"], "welcome")
+        self.assertIsNotNone(welcome["you"])
+        self.assertEqual(welcome["you"]["name"], generated)
+
+        # Post-verify live username checks & validation rules (reserved, short, valid).
+        self.assertFalse(self.post("check-username", username="admin").json()["ok"])
+        self.assertEqual(self.post("check-username", username="admin").json()["why"], "reserved")
+        self.assertEqual(self.post("check-username", username="ab").json()["why"], "short")
+        ok_check = self.post("check-username", username="ColonyKing").json()
+        self.assertEqual(ok_check, {"ok": True, "why": "", "username": "ColonyKing"})
+
+        # Save chosen username -> updates WS live, /hub/me, play_name, and /hub/auth/methods.
+        saved = self.post("set-username", username="ColonyKing")
+        self.assertEqual(saved.status, 200)
+        self.assertEqual(saved.json(), {"ok": True, "username": "ColonyKing", "shown": "ColonyKing"})
+        pushed = None
+        for _ in range(12):
+            frame = ws_client.recv_json()
+            if frame.get("t") == "you":
+                pushed = frame
+                break
+        self.assertIsNotNone(pushed)
+        self.assertEqual(pushed["you"]["name"], "ColonyKing")
+        self.assertEqual(pushed["you"]["nick"], "ColonyKing")
+        me_after = self.v.call("GET", "/hub/me").json()
+        self.assertEqual(me_after["you"]["name"], "ColonyKing")
+        self.assertEqual(me_after["play"]["name"], "ColonyKing")
+        methods_after = self.v.call("GET", "/hub/auth/methods").json()
+        self.assertEqual(methods_after["account"]["name"], "ColonyKing")
+        self.assertFalse(methods_after["account"]["needsUsername"])
+        # Underlying profile.username remains valid lowercase for hub moderation & believable().
+        self.assertEqual(self.rows("profiles")[0][1], generated)
+
+        # Second account cannot take the same name or a lookalike.
+        second = self.visitor()
+        second_fields = dict(email="second@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", second, **second_fields).status, 200)
+        self.assertEqual(self.post("verify-email", second, token=self.token()).status, 200)
+        self.assert_error(self.post("set-username", second, username="colonyking"), 400, "taken")
+        self.assert_error(self.post("set-username", second, username="C0lonyKing"), 400, "lookalike")
+
+        # Existing Discord account linking email does not prompt for a username.
+        discord_v = self.member()
+        third_fields = dict(email="third@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("link-email", discord_v, **third_fields).status, 200)
+        link_verify = self.post("verify-email", discord_v, token=self.token())
+        self.assertEqual(link_verify.status, 200)
+        self.assertFalse(link_verify.json()["needsUsername"])
+
+    def test_legacy_uppercase_ant_profile_authenticates_and_normalizes(self):
+        account = self.verify()
+        legacy = "Ant0123456789"
+        self.rig.call(self.rig.store.db.execute, "UPDATE profiles SET username=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.execute, "UPDATE sessions SET name=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.commit)
+
+        me = self.v.call("GET", "/hub/me").json()
+        self.assertIsNotNone(me["you"])
+        self.assertEqual(me["you"]["name"], "ant0123456789")
+        self.assertEqual(self.rows("profiles")[0][1], "ant0123456789")
+
+        ws_client = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_client.close)
+        self.assertTrue(ws_client.ok)
+        welcome = ws_client.recv_json()
+        self.assertIsNotNone(welcome["you"])
+        self.assertEqual(welcome["you"]["name"], "ant0123456789")
+
+        # Even if the profile row is missing, a legacy uppercase Ant<10hex> session still passes believable().
+        self.rig.call(self.rig.store.db.execute, "DELETE FROM profiles WHERE account=?", (account,))
+        self.rig.call(self.rig.store.db.execute, "UPDATE sessions SET name=? WHERE account=?", (legacy, account))
+        self.rig.call(self.rig.store.db.commit)
+        ws_no_profile = flow.hc.Client(
+            self.v.port,
+            origin=self.v.origin,
+            headers={"Cookie": self.v.jar.header(), "Sec-Fetch-Site": "same-origin"},
+        )
+        self.addCleanup(ws_no_profile.close)
+        self.assertTrue(ws_no_profile.ok)
+        welcome2 = ws_no_profile.recv_json()
+        self.assertIsNotNone(welcome2["you"])
+        self.assertEqual(welcome2["you"]["name"], "ant0123456789")
+
+    def test_link_email_conflict_sends_notice_without_enumeration(self):
+        # Verified account A owns player@example.invalid.
+        account_a = self.verify()
+        self.assertEqual(len(self.box), 1)
+        self.assertFalse(self.rows("email_tokens"))
+
+        # Discord-only user tries to link the already-verified email.
+        discord_v = self.member()
+        conflict_fields = dict(email=" PLAYER@Example.invalid ", password=secrets.token_hex(10))
+        conflict_resp = self.post("link-email", discord_v, **conflict_fields)
+        self.assertEqual((conflict_resp.status, conflict_resp.json()), (200, {"ok": True}))
+        for _ in range(100):
+            if len(self.box) == 2:
+                break
+            time.sleep(.01)
+        self.assertEqual(len(self.box), 2)
+        recipient, subject, text, markup = self.box[-1]
+        self.assertEqual(recipient, "player@example.invalid")
+        self.assertEqual(subject, "Your Ants & Uncles email is already linked to another account")
+        self.assertIn("Someone tried to link this email to another Ants & Uncles account.", text)
+        self.assertIn("sign in with your email and link Discord from Manage Account", text)
+        self.assertIn("If you didn't request this, you can safely ignore this email.", text)
+        self.assertNotIn("#verify=", text)
+        self.assertNotIn("#verify=", markup)
+        self.assertNotIn("verify-email", markup)
+        self.assertIn("#090e15", markup)
+        self.assertIn("#121a26", markup)
+        self.assertIn("#f0bc56", markup)
+        self.assertIn("ACCOUNT NOTICE", markup)
+        self.assertNotRegex(markup, r"(?i)<(script|svg|img|style|link)\b")
+        # Zero token minted and email_accounts still belongs solely to account A.
+        self.assertFalse(self.rows("email_tokens"))
+        self.assertEqual(self.rows("email_accounts")[0][0], account_a)
+        self.assertEqual(len(self.rows("email_accounts")), 1)
+
+        # Unverified pending email owned by another account must NOT trigger a conflict notice.
+        pending_v = self.visitor()
+        pending_fields = dict(email="pending@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", pending_v, **pending_fields).status, 200)
+        self.assertEqual(len(self.box), 3)
+        self.assertEqual(self.post("link-email", discord_v, **pending_fields).json(), {"ok": True})
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 3)
+
+        # Verified account B registers a second verified email, then account A (which already has an email)
+        # calls link-email with B's email -> generic 200, NO conflict notice sent.
+        b_v = self.visitor()
+        b_fields = dict(email="other@example.invalid", password=secrets.token_hex(10))
+        self.assertEqual(self.post("register", b_v, **b_fields).status, 200)
+        self.assertEqual(self.post("verify-email", b_v, token=self.token()).status, 200)
+        self.assertEqual(len(self.box), 4)
+        self.assertEqual(self.post("link-email", self.v, **b_fields).json(), {"ok": True})
+        time.sleep(.05)
+        self.assertEqual(len(self.box), 4)
+
+        # Normal link-email with an unused email still returns the identical 200 body and sends a verify token.
+        unused_fields = dict(email="fresh@example.invalid", password=secrets.token_hex(10))
+        ok_resp = self.post("link-email", discord_v, **unused_fields)
+        self.assertEqual((ok_resp.status, ok_resp.body), (conflict_resp.status, conflict_resp.body))
+        self.assertEqual(len(self.box), 5)
+        self.assertEqual(self.box[-1][0], "fresh@example.invalid")
+        self.assertEqual(self.box[-1][1], "Confirm your linked email for Ants & Uncles")
+        self.assertEqual(self.post("verify-email", discord_v, token=self.token()).status, 200)
 
 
 class Transports(unittest.TestCase):
@@ -376,6 +560,9 @@ class Transports(unittest.TestCase):
                 msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", title, text, html=markup)
                 decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
                 self.assertEqual(decoded["Subject"], subject)
+                self.assertIsNotNone(decoded["Date"])
+                self.assertIsNotNone(parsedate_to_datetime(decoded["Date"]))
+                self.assertRegex(decoded["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
                 self.assertEqual(decoded.get_content_type(), "multipart/alternative")
                 parts = list(decoded.iter_parts())
                 self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
@@ -391,6 +578,34 @@ class Transports(unittest.TestCase):
                 self.assertNotIn(url, rich)
                 self.assertIn('role="presentation"', rich)
                 self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+
+    def test_link_conflict_email_is_multipart_with_headers_and_no_token(self):
+        subject, text, markup = mailer.build_link_conflict_email("https://play.example.invalid")
+        self.assertEqual(subject, "Your Ants & Uncles email is already linked to another account")
+        msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", subject, text, html=markup)
+        decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
+        self.assertEqual(decoded["Subject"], subject)
+        self.assertIsNotNone(decoded["Date"])
+        self.assertIsNotNone(parsedate_to_datetime(decoded["Date"]))
+        self.assertRegex(decoded["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
+        self.assertEqual(decoded.get_content_type(), "multipart/alternative")
+        parts = list(decoded.iter_parts())
+        self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
+        self.assertEqual([p.get_content_charset() for p in parts], ["utf-8", "utf-8"])
+        plain, rich = (p.get_content() for p in parts)
+        self.assertIn("Someone tried to link this email to another Ants & Uncles account.", plain)
+        self.assertIn("sign in with your email and link Discord from Manage Account", plain)
+        self.assertIn("If you didn't request this, you can safely ignore this email.", plain)
+        self.assertIn("ACCOUNT NOTICE", rich)
+        self.assertIn('role="presentation"', rich)
+        self.assertIn("play.example.invalid", rich)
+        self.assertNotIn("#verify=", plain)
+        self.assertNotIn("#verify=", rich)
+        self.assertNotIn("#reset=", rich)
+        self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+        for bad in ("javascript:alert(1)", "https://", "http://a\nb"):
+            with self.assertRaises(ValueError):
+                mailer.build_link_conflict_email(bad)
 
     def test_reject_unsafe_links_and_clean_headers(self):
         for url in ("javascript:alert(1)", "data:text/html,bad", "//example.invalid", "https://", "http://a\nb"):
@@ -418,6 +633,8 @@ class Transports(unittest.TestCase):
                 self.assertTrue(transport.send("player@example.invalid", subject, text, html=markup))
                 msg = client.send_message.call_args.args[0]
                 self.assertEqual(msg.get_content_type(), "multipart/alternative")
+                self.assertIsNotNone(parsedate_to_datetime(msg["Date"]))
+                self.assertRegex(msg["Message-ID"], r"^<[^@<>\s]+@example\.invalid>$")
                 self.assertEqual(msg.get_body(("html",)).get_content().strip(), markup)
                 self.assertEqual(msg.get_body(("plain",)).get_content().strip(), text)
 
@@ -482,3 +699,19 @@ class Transports(unittest.TestCase):
         clock[0] += 1801
         self.assertIsNone(db.consume(store, digest, "reset", "changed"))
         self.assertEqual(db.credentials(store, email), (account, "stored"))
+
+        # Linking an already-verified email from a separate Discord account reports email_conflict;
+        # linking from an account that already has an email reports self_exists.
+        discord_acct = db.discord_account(store, flow.OLD)
+        discord_sess = secrets.token_hex(32)
+        store.add_session(discord_sess, discord_acct, "player", 300, 10, 100)
+        self.assertEqual(
+            db.issue_status(store, "verify", email, "other", secrets.token_hex(32), discord_sess),
+            "email_conflict",
+        )
+        own_sess = secrets.token_hex(32)
+        store.add_session(own_sess, account, "owner", 300, 10, 100)
+        self.assertEqual(
+            db.issue_status(store, "verify", "another@example.invalid", "other", secrets.token_hex(32), own_sess),
+            "self_exists",
+        )

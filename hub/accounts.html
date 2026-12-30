@@ -150,6 +150,20 @@
   #delete-form p { color: #e2c0be }
   .destructive { background: #b53536; border-color: #e16b65; color: white }
   .destructive:enabled:hover { background: #ce3e3b }
+  .verified-wrap { text-align: center }
+  .verified-pill {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0 auto 2px; padding: 5px 12px;
+    border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--green);
+    background: #168a4a24; border: 1px solid #3cba7959;
+  }
+  .verified-pill svg { width: 14px; height: 14px }
+  .counter { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums }
+  .status-line { margin-top: 6px; font-size: 12.5px; color: var(--muted); min-height: 18px }
+  .status-line.is-ok { color: var(--green); font-weight: 600 }
+  .status-line.is-err { color: var(--red) }
+  .secondary-btn { width: 100%; min-height: 40px; background: transparent; border-color: var(--line); color: var(--muted); font-size: 14px }
+  .secondary-btn:hover:enabled { color: #eef3f7; border-color: rgba(240, 188, 86, 0.4); background: #202c3c80 }
+  #username { padding-right: 13px }
   @media (max-width: 400px), (max-height: 660px) {
     body { padding: 10px }
     main { padding: 18px 16px 20px }
@@ -178,6 +192,10 @@
     <path id="eye-off-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
           d="M3 3l18 18M9.5 5.3A10 10 0 0 1 12 5c6.5 0 10 7 10 7a19 19 0 0 1-3 4M6 7a18 18 0 0 0-4 5s3.5 7 10 7q2.7 0 5-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
     <path id="discord-icon" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+    <g id="user-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+    </g>
+    <path id="check-icon" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7"/>
   </defs>
 </svg>
 <main>
@@ -275,6 +293,26 @@
   </button>
   <button id="back" class="link" type="button" hidden>Back to sign in</button>
 
+  <form id="username-form" novalidate hidden>
+    <div class="verified-wrap">
+      <span class="verified-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#check-icon"/></svg>Email verified</span>
+    </div>
+    <div>
+      <div class="label-row">
+        <label for="username">Username</label>
+        <span id="username-count" class="counter">0 / 16</span>
+      </div>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#user-icon"/></svg>
+        <input id="username" name="username" type="text" minlength="3" maxlength="16" autocomplete="nickname"
+               spellcheck="false" required placeholder="Choose your display name" aria-describedby="username-status">
+      </div>
+      <p id="username-status" class="status-line" role="status" aria-live="polite">3–16 characters · Unique across Ants &amp; Uncles</p>
+    </div>
+    <button id="save-username" class="primary" type="submit">Save Username &amp; Continue</button>
+    <button id="skip-username" class="secondary-btn" type="button">Skip for now</button>
+  </form>
+
   <section id="danger-zone" aria-label="Delete account" hidden>
     <button id="close-account" class="danger" type="button" aria-expanded="false" aria-controls="delete-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -319,6 +357,7 @@ const screens = {
   'forgot-password': ['Forgot password?', 'Enter your email to get a password reset link.', 'Send Reset Link'],
   'reset-password': ['Reset password', 'Choose a new password for your account.', 'Save New Password'],
   'verify-email': ['Verify email', 'Continue only if you requested this account or email link.', 'Verify Email & Sign In'],
+  'choose-username': ['Choose your username', 'Pick the name other players see in lobbies, chat, and matches.', 'Save Username & Continue'],
   'link-email': ['Manage account', '', 'Link Email']
 };
 const errors = {
@@ -330,8 +369,27 @@ const errors = {
   not_linked: 'This method is no longer linked.', last_method: 'Link another sign-in method first.',
   confirm: 'Type DELETE to confirm.', discord: 'Discord linking is unavailable.'
 };
-let config, action, widget, challenge = '', busy = false;
+const nickErrors = {
+  empty: 'Enter a username.',
+  short: 'Use at least 3 characters.',
+  long: 'Use at most 16 characters.',
+  chars: 'Use letters, digits, spaces, or . _ - \' (start and end with a letter or digit).',
+  script: 'Use Latin or Cyrillic letters.',
+  alphabets: 'Do not mix different alphabets in one username.',
+  reserved: 'That username is reserved. Choose another.',
+  rude: 'That username is not allowed. Choose another.',
+  taken: 'That username is already taken.',
+  lookalike: 'Too close to an existing username. Choose another.',
+  soon: 'You can change your username again later.',
+  banned: 'Your account cannot change its username right now.',
+  rate: 'Too many attempts. Wait a moment and try again.',
+  busy: 'Could not check availability right now. Try again.'
+};
+let config, action, widget, challenge = '', busy = false, nickTimer = 0, nickSeq = 0;
 const form = el('form');
+const usernameForm = el('username-form');
+const usernameInput = el('username');
+const usernameStatus = el('username-status');
 const email = el('email');
 const password = el('password');
 const current = el('current-password');
@@ -466,6 +524,7 @@ function show(mode) {
   const entry = login || mode === 'register';
   const manage = mode === 'link-email';
   const verify = mode === 'verify-email';
+  const choose = mode === 'choose-username';
   const reset = mode === 'reset-password';
   const forgot = mode === 'forgot-password';
   const [title, subtitle, label] = screens[mode];
@@ -479,17 +538,18 @@ function show(mode) {
     tab.tabIndex = selected ? 0 : -1;
   }
   el('account-panel').hidden = danger.hidden = !manage;
+  usernameForm.hidden = !choose;
   expandDelete(false);
   if (manage) accountPanel();
   else {
     message.before(form);
     el('or-divider').after(discord);
   }
-  form.hidden = manage ? config.methods.email || !config.mail : entry && !config.mail;
+  form.hidden = choose ? true : (manage ? config.methods.email || !config.mail : entry && !config.mail);
   discord.hidden = !config.discord || !(entry || (manage && !config.methods.discord));
   discord.querySelector('span').textContent = manage ? 'Link Discord' : 'Continue with Discord';
   el('or-divider').hidden = !entry || form.hidden || discord.hidden;
-  el('back').hidden = entry || manage;
+  el('back').hidden = entry || manage || choose;
   el('back').textContent = config.methods ? 'Back to account' : 'Back to sign in';
   el('forgot').hidden = !login || !config.mail;
   el('address').hidden = email.disabled = verify || reset || form.hidden;
@@ -505,6 +565,15 @@ function show(mode) {
     input.removeAttribute('aria-invalid');
     el(input.id + '-error').textContent = '';
   }
+  if (choose) {
+    usernameForm.reset();
+    clearTimeout(nickTimer);
+    nickSeq += 1;
+    el('username-count').textContent = '0 / 16';
+    usernameInput.removeAttribute('aria-invalid');
+    usernameStatus.className = 'status-line';
+    usernameStatus.textContent = '3–16 characters · Unique across Ants & Uncles';
+  }
   resetChallenge();
   if (entry && form.hidden) {
     el('subtitle').textContent = config.discord ? 'Sign in with Discord to join the lobby.' : '';
@@ -512,14 +581,23 @@ function show(mode) {
   }
 }
 
-function notifyPopup() {
-  if (!popup) return;
+function notifyAuth(kind = 'auth-done') {
   try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_) {}
   try {
     const channel = new BroadcastChannel('ants_hub_auth');
-    channel.postMessage({t: 'auth-done'});
+    channel.postMessage({t: kind});
     channel.close();
   } catch (_) {}
+}
+
+function completeSignIn() {
+  notifyAuth('auth-done');
+  if (popup) {
+    finish(false);
+    window.close();
+  } else {
+    location.replace('/');
+  }
 }
 
 function finish(deleted) {
@@ -532,7 +610,7 @@ function finish(deleted) {
   el('finish').textContent = popup ? 'Close window' : 'Return to Ants & Uncles';
   el('finish').focus();
   action = 'done';
-  notifyPopup();
+  notifyAuth(deleted ? 'auth-out' : 'auth-done');
 }
 async function loadMethods() {
   const response = await fetch('/hub/auth/methods', {cache: 'no-store'});
@@ -566,6 +644,12 @@ async function send(mode, data, button) {
         current.value = '';
         current.focus();
         status('Check your current password and try again.', 'error');
+      } else if (mode === 'set-username') {
+        const msg = nickErrors[result.error] || errors[result.error] || 'Could not save that username. Try another.';
+        usernameInput.setAttribute('aria-invalid', 'true');
+        usernameStatus.className = 'status-line is-err';
+        usernameStatus.textContent = msg;
+        usernameInput.focus();
       } else {
         if (['last_method', 'not_linked', 'login'].includes(result.error)) {
           await loadMethods();
@@ -575,11 +659,16 @@ async function send(mode, data, button) {
       }
     } else if (mode === 'link-discord') {
       location.assign(result.url);
-    } else if (mode === 'login' || mode === 'verify-email') {
-      if (popup) {
-        finish(false);
-        window.close();
-      } else location.replace('/');
+    } else if (mode === 'verify-email') {
+      notifyAuth('auth-done');
+      if (result.needsUsername) {
+        show('choose-username');
+        usernameInput.focus();
+      } else {
+        completeSignIn();
+      }
+    } else if (mode === 'login' || mode === 'set-username') {
+      completeSignIn();
     } else if (mode === 'delete-account') {
       finish(true);
     } else if (mode.startsWith('unlink-')) {
@@ -593,7 +682,7 @@ async function send(mode, data, button) {
     } else {
       home();
       status(mode === 'forgot-password' ? 'If the account exists, check your email for a reset link.'
-        : mode === 'link-email' ? 'Check your inbox to confirm your linked email.'
+        : mode === 'link-email' ? 'Check your inbox for confirmation instructions — or next steps if this email is already used by another account.'
         : 'Check your inbox to verify your email. If already registered, sign in.', 'success');
     }
   } catch (_) {
@@ -670,12 +759,71 @@ el('finish').addEventListener('click', () => {
   if (popup) window.close();
   else location.replace('/');
 });
+function setNickStatus(text, kind = '') {
+  usernameStatus.className = kind ? 'status-line ' + kind : 'status-line';
+  usernameStatus.textContent = text;
+  usernameInput.setAttribute('aria-invalid', String(kind === 'is-err'));
+}
+async function checkUsernameLive(raw, seq) {
+  try {
+    const response = await fetch('/hub/auth/check-username', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: raw})
+    });
+    if (seq !== nickSeq || action !== 'choose-username') return;
+    const result = await response.json();
+    if (!response.ok) {
+      setNickStatus(nickErrors[result.error] || errors[result.error] || 'Could not check availability.', 'is-err');
+    } else if (result.ok) {
+      setNickStatus('Available — ready to claim as ' + (result.username || raw.trim()), 'is-ok');
+    } else {
+      setNickStatus(nickErrors[result.why] || 'Choose a different username.', 'is-err');
+    }
+  } catch (_) {}
+}
+usernameInput.addEventListener('input', () => {
+  const raw = usernameInput.value;
+  const trimmed = raw.trim();
+  el('username-count').textContent = Array.from(trimmed).length + ' / 16';
+  clearTimeout(nickTimer);
+  nickSeq += 1;
+  if (!trimmed) {
+    usernameInput.removeAttribute('aria-invalid');
+    usernameStatus.className = 'status-line';
+    usernameStatus.textContent = '3–16 characters · Unique across Ants & Uncles';
+    return;
+  }
+  if (Array.from(trimmed).length < 3) {
+    setNickStatus(nickErrors.short, 'is-err');
+    return;
+  }
+  const seq = nickSeq;
+  usernameInput.removeAttribute('aria-invalid');
+  usernameStatus.className = 'status-line';
+  usernameStatus.textContent = 'Checking availability…';
+  nickTimer = setTimeout(() => checkUsernameLive(raw, seq), 260);
+});
+usernameForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy || usernameForm.hidden) return;
+  const trimmed = usernameInput.value.trim();
+  if (Array.from(trimmed).length < 3) {
+    setNickStatus(nickErrors.short, 'is-err');
+    usernameInput.focus();
+    return;
+  }
+  clearTimeout(nickTimer);
+  send('set-username', {username: usernameInput.value}, el('save-username'));
+});
+el('skip-username').addEventListener('click', () => {
+  if (!busy) completeSignIn();
+});
 document.addEventListener('keydown', event => {
   if (!action || action === 'done' || busy) return;
   if (event.key === 'Escape') {
     const cancel = document.querySelector('.confirm-bar:not([hidden]) .cancel');
     if (!deleteForm.hidden) el('cancel-delete').click();
     else if (cancel) cancel.click();
+    else if (action === 'choose-username') completeSignIn();
     else if (!el('back').hidden || action === 'register') home();
     else if (popup) window.close();
   } else if (event.key === 'Enter' && event.target === document.body && !form.hidden && deleteForm.hidden) {
