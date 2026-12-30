@@ -63,7 +63,11 @@ function bootHarness(opts) {
     const stage = makeEl('div', 'game-stage');
     const box = makeEl('div', 'game-container');
     const canvas = makeEl('canvas', 'canvas');
+    const chatKeys = makeEl('input', 'chat-keys');
+    const mobileChatBtn = makeEl('button', 'btnMobileChat');
+    mobileChatBtn.hidden = true;
     box.appendChild(canvas);
+    box.appendChild(chatKeys);
     stage.appendChild(box);
     canvas.requestPointerLock = () => { lockCalls++; lockEl = canvas; };
     stage.requestFullscreen = () => Promise.resolve();
@@ -71,6 +75,7 @@ function bootHarness(opts) {
     const winListeners = [], docListeners = [];
     const media = { coarse: !!opts.coarse, hoverNone: !!opts.hoverNone };
     const toolState = { mask: opts.mask !== undefined ? opts.mask : 0, setCalls: [] };
+    const touchUiCalls = [];
     const touchKeysState = { on: true, room: true };
     const FakeDate = function () { return new Date(nowMs); };
     FakeDate.now = () => nowMs;
@@ -88,6 +93,8 @@ function bootHarness(opts) {
             if (id === 'game-stage') return stage;
             if (id === 'game-container') return box;
             if (id === 'canvas') return canvas;
+            if (id === 'chat-keys') return chatKeys;
+            if (id === 'btnMobileChat') return mobileChatBtn;
             if (id === 'game-menu') return opts.menuOpen ? makeEl('div', 'game-menu') : null;
             return null;
         },
@@ -105,6 +112,7 @@ function bootHarness(opts) {
         localStorage: { getItem() { return null; }, setItem() {} },
         matchMedia(q) {
             if (q === '(hover: none) and (pointer: coarse)') return { matches: media.coarse };
+            if (q === '(pointer: coarse)') return { matches: media.coarse };
             if (q === '(hover: none)') return { matches: media.hoverNone || media.coarse };
             return { matches: false };
         },
@@ -128,6 +136,8 @@ function bootHarness(opts) {
         _ants_match_running() { return 1; },
         _ants_probe(n) { return n === 60 ? -1 : 0; },
         _ants_menu_get() { return 0; },
+        _ants_chat_probe(what) { return what === 6 ? 1 : 0; },
+        _ants_set_touch_ui(t, v) { touchUiCalls.push([t, v]); },
         _ants_touch_cancel() {},
         _ants_touch_tool_probe() { return toolState.mask; },
         _ants_touch_tool_set(tool, locked) {
@@ -188,7 +198,7 @@ function bootHarness(opts) {
         }
     }
     return {
-        win, doc, stage, box, canvas, ctx, media, toolState, touchKeysState,
+        win, doc, stage, box, canvas, chatKeys, mobileChatBtn, ctx, media, toolState, touchUiCalls, touchKeysState,
         fireWin, fireDoc, fireCanvas, advance,
         getLockCalls: () => lockCalls,
         getExitLockCalls: () => exitLockCalls,
@@ -269,10 +279,28 @@ try {
         h.ctx.relayout(true);
         expect('portrait switches to tt-up (no tt-side / tt-left) with --tt-row', [h.stage.classList.contains('tt-up'), h.stage.classList.contains('tt-side'), h.stage.classList.contains('tt-left'), h.stage.style.props['--tt-row']], [true, false, false, '52px']);
 
+        // Focusing #chat-keys hides HTML #touch-tools rail cleanly while keeping antsTouchToolsHosted() === true
+        // so C++ never pops in its fallback canvas Box Select pill over the minimap while typing.
+        h.doc.activeElement = h.chatKeys;
+        h.win.antsSyncMobileChatUi();
+        expect('while #chat-keys is focused, #touch-tools hides (tk-gone) yet antsTouchToolsHosted() stays true', [rail.classList.contains('tk-gone'), h.win.antsTouchToolsHosted()], [true, true]);
+        h.doc.activeElement = null;
+        h.win.antsSyncMobileChatUi();
+        expect('blurring #chat-keys restores #touch-tools visibility', [rail.classList.contains('tk-gone'), h.win.antsTouchToolsHosted()], [false, true]);
+
         // Turning off Touch buttons hides #touch-tools and hands fallback back to C++
         h.touchKeysState.on = false;
         h.ctx.relayout(true);
         expect('Touch buttons off hides #touch-tools and clears antsTouchToolsHosted()', [h.stage.classList.contains('tt-on'), h.win.antsTouchToolsHosted()], [false, false]);
+    }
+
+    // 4. Non-touch desktop where Chrome reports (hover: none) but (pointer: coarse) is false suppresses all touch UI (#775)
+    {
+        const h = bootHarness({ coarse: false, hoverNone: true, width: 1440, height: 900, dpr: 1, mask: 0 });
+        h.win.antsSyncMobileChatUi();
+        h.ctx.relayout(true);
+        expect('desktop with bare (hover: none) keeps #btnMobileChat hidden and reports touch_ui=0 to C++', [h.mobileChatBtn.hidden, h.touchUiCalls.slice(-1)[0]], [true, [0, 0]]);
+        expect('desktop with bare (hover: none) suppresses #touch-tools and antsTouchToolsHosted()', [h.stage.classList.contains('tt-on'), h.win.antsTouchToolsHosted()], [false, false]);
     }
 } catch (e) {
     console.log('ERROR ' + (e && e.stack ? e.stack : e));

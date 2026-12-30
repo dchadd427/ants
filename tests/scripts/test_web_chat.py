@@ -129,6 +129,8 @@ class MobileOneTapChatTriggers(unittest.TestCase):
         self.assertIn("Module._ants_set_touch_ui", viewport)
         self.assertIn("window.antsOpenMobileChat", viewport)
         self.assertIn("window.antsSyncMobileChatUi", viewport)
+        self.assertIn("window.matchMedia('(pointer: coarse)')", viewport)
+        self.assertNotIn("window.matchMedia('(hover: none)')", viewport)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for a phone's keyboard was NOT run (tests/scripts/web_chat_check.js)")

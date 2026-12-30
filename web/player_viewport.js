@@ -1131,7 +1131,7 @@ var antsGameTouches = function () { return 0; };
     var input = document.getElementById('chat-keys');
     if (!input || !canvas || !boxElement) return;
     var MAX = 100, TAP_MS = 400, TAP_SLOP = 10, POLL_MS = 400, NONE = -2, CHAT = -1;
-    var start = null, poll = null, composing = false, sending = false, touchInBox = false;
+    var start = null, poll = null, composing = false, sending = false, touchInBox = false, openedByTouchAt = 0;
     function ask(what) { try { return Module._ants_chat_probe ? Module._ants_chat_probe(what) : -1; } catch (err) { return -1; } }
     function tell(what, value) { try { return Module._ants_chat_do ? Module._ants_chat_do(what, value || 0) : -1; } catch (err) { return -1; } }
     function takesText() { return isReadyToPlay && ask(0) === 1; }
@@ -1207,6 +1207,7 @@ var antsGameTouches = function () { return 0; };
     }
     function afterBlur() {
         if (poll !== null) { clearInterval(poll); poll = null; }
+        openedByTouchAt = 0;
         input.value = '';
         if (!sending && !touchInBox && isReadyToPlay && ask(0) === 1) tell(5);
         setPadChatOpen(false);
@@ -1263,6 +1264,19 @@ var antsGameTouches = function () { return 0; };
         if (isOpen() && t && !touchInBox) close();
         start = list.length === 1 && t ? { id: t.identifier, x: t.clientX, y: t.clientY, time: e.timeStamp } : null;
     }, { passive: true });
+    function swallowGhostMouse(e) {
+        if (!isOpen() || !openedByTouchAt) return;
+        if (Date.now() - openedByTouchAt > 600) { openedByTouchAt = 0; return; }
+        if (e && e.target === canvas) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        }
+    }
+    ['mousedown', 'mouseup', 'click'].forEach(function (name) {
+        if (typeof document.addEventListener === 'function') document.addEventListener(name, swallowGhostMouse, true);
+        canvas.addEventListener(name, swallowGhostMouse, true);
+    });
     canvas.addEventListener('touchend', function (e) {
         var t = e.changedTouches && e.changedTouches[0], tap = start;
         start = null;
@@ -1271,6 +1285,7 @@ var antsGameTouches = function () { return 0; };
         if (e.timeStamp - tap.time > TAP_MS || Math.abs(t.clientX - tap.x) > TAP_SLOP || Math.abs(t.clientY - tap.y) > TAP_SLOP) return;
         if (!virtualPadActive() && (takesText() || canOpenChat()) && boxAt(tap.x, tap.y) !== NONE) {
             if (!takesText() && tell(4) !== 1 && !takesText()) return;
+            openedByTouchAt = Date.now();
             open();
         }
     }, { passive: true });
@@ -1283,7 +1298,7 @@ var antsSyncMobileChatUi = (function () {
     var topChatBtn = document.getElementById('btnMobileChat');
     var lastTouchUi = null, lastPadOn = null;
     function isTouchDevice() {
-        return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+        return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     }
     function canOpenMobileChat() {
         if (ANTS_REPLAY_MODE || !isReadyToPlay || isOverlayModalOpen()) return false;
@@ -1313,6 +1328,9 @@ var antsSyncMobileChatUi = (function () {
         }
         if (window.antsVirtualPad && typeof window.antsVirtualPad.setChatVisible === 'function') {
             window.antsVirtualPad.setChatVisible(padOn && fs && chatEligible);
+        }
+        if (typeof antsTouchTools !== 'undefined' && antsTouchTools && typeof antsTouchTools.refresh === 'function') {
+            antsTouchTools.refresh(true);
         }
     }
     if (typeof window !== 'undefined') {
@@ -1349,7 +1367,7 @@ if (window.AntsHudFullscreen) {
 if (window.AntsTouchKeys && !ANTS_REPLAY_MODE) {
     antsTouchKeys = window.AntsTouchKeys.forPage({
         doc: document, win: window, stage: stageElement, canvas: canvas,
-        touch: function () { return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches); },
+        touch: function () { return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); },
         ready: function () { return isReadyToPlay; }, watching: function () { return ANTS_REPLAY_MODE; },
         running: function () { try { return !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (err) { return false; } },
         ask: function (what) { try { return Module._ants_probe ? Module._ants_probe(what) : -1; } catch (err) { return -1; } },
@@ -1411,17 +1429,18 @@ if (!ANTS_REPLAY_MODE && stageElement && canvas && typeof document.createElement
             });
         }
         function refresh(quiet) {
-            var isTouch = !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+            var isTouch = !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
             var padOn = !!(window.antsVirtualPad && window.antsVirtualPad.get()), keysOn = !antsTouchKeys || antsTouchKeys.get(), running = false;
             try { running = isReadyToPlay && !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (e) {}
             var hasExport = typeof Module !== 'undefined' && typeof Module._ants_touch_tool_probe === 'function';
             var room = isTouch && keysOn && !padOn && running && hasExport && (!antsTouchKeys || antsTouchKeys.room());
             var mask = room ? probe() : -1;
             var countdown = room && mask < 0 && (function () { try { return Module._ants_probe && Module._ants_probe(60) >= 0; } catch (e) { return false; } })();
-            var visible = room && mask >= 0 && !document.getElementById('game-menu') && !(document.activeElement && document.activeElement.id === 'chat-keys');
+            var chatOpen = !!(document.activeElement && document.activeElement.id === 'chat-keys');
+            var visible = room && mask >= 0 && !document.getElementById('game-menu') && !chatOpen;
             if (mask >= 0) { state.tool = mask & 3; state.locked = !!(mask & 4); state.canPaint = !!(mask & 8); state.left = !!(mask & 16); }
             else { state.tool = 0; state.locked = false; state.canPaint = false; }
-            state.hosted = !!(room && (visible || countdown));
+            state.hosted = !!(room && (visible || countdown || chatOpen));
             rail.hidden = !room; rail.style.display = room ? '' : 'none';
             rail.classList.toggle('tk-gone', !(visible || countdown)); rail.classList.toggle('tk-disabled', countdown);
             if (visible || countdown) syncButtons(countdown);
