@@ -322,11 +322,16 @@ async function main() {
         p.w.advance(R.ASK_AFTER_MS);
         check('a word that is no match, or a seat whose key the game does not keep: nothing is shown or opened', p.w.sockets.length === 0 && p.host.hidden);
 
-        // Issue #476: post-match results screen never opens a seat-locking background socket and immediately shows a single "Back to Lobby" button
+        // Issue #781: post-match results screen shows immediately at 0ms AND opens a live scorecard-hold LobbyClient socket (kind:'game', keyOnly:true) to keep the room reserved & visible until Back to Lobby or Leave
         p.win.antsMatchOver(golden['two-players']);
-        check('the match is over: the strip shows immediately at 0ms without opening a background seat-locking socket', !p.host.hidden && p.win.resized === 1 && p.w.sockets.length === 0);
+        check('the match is over: the strip shows immediately at 0ms and opens one scorecard-hold socket', !p.host.hidden && p.win.resized === 1 && p.w.sockets.length === 1);
         p.win.antsMatchOver(golden['two-players']);
-        check('... once', p.win.resized === 1 && p.w.sockets.length === 0);
+        check('... once', p.win.resized === 1 && p.w.sockets.length === 1);
+        p.w.last().open();
+        p.w.last().receive(welcome(1, KEY, 0));
+        p.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, isPublic: true, platforms: [0x13, 0x13, 0, 0] }));
+        same('scorecard hold socket paints live room chips on the strip', all(p.host, (x) => x.className.indexOf('rmt-chip') !== -1).map((x) => x.textContent), ['Maple · host · here', 'Sam · on the results screen']);
+        const sentBeforeBack = p.w.last().sent.length;
         const buttons = all(p.host, (x) => x.tag === 'button');
         same('the strip has one single Back to Lobby button (no Back to Ants & Uncles kickout button)', [byClass(p.host, 'rmt-title').textContent, byClass(p.host, 'rmt-text').textContent, buttons.map((b) => b.textContent), byClass(p.host, 'rmt-note').textContent], [
             'The match is over', 'Return to your game room to play again: same room, same settings, open for anyone to join.', ['Back to Lobby'], 'The same Back to Lobby button is on the game\u2019s results screen.']);
@@ -334,13 +339,31 @@ async function main() {
 
         const idle = page();
         idle.win.antsMatchOver(golden['two-players']);
+        idle.w.last().open();
+        idle.w.last().receive(welcome(1, KEY, 0));
         idle.w.advance(24 * 3600 * 1000);
         check('a person who chooses nothing stays where the game is: a day later no timer has taken the tab anywhere', idle.loc.assigned.length === 0 && !idle.host.hidden && idle.session.items['ants.lobby'] === undefined);
 
         byClass(p.host, 'btn').fire('click');
+        check('Back to Lobby drops the scorecard-hold socket quietly without sending Leave', p.w.last().closed && p.w.last().sent.length === sentBeforeBack);
         same('Back to Lobby hands the room, the key, the name and the match to sessionStorage', [JSON.parse(p.session.items['ants.lobby']), JSON.parse(p.session.items['ants.back'])],
             [{ c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, t: 1760600000000 }, { c: 'k7m2xq', t: 1760600000000, m: 'TREASURE.LVL', p: ['Maple', 'Sam', '', ''], w: 'Maple won with 2,040.', r: 2 }]);
         same('... and navigates to the room address', p.loc.assigned, ['/?room=k7m2xq']);
+
+        // Rejoin Welcome (match still finishing on server) drops quietly without Leave and retries after 600ms; MatchRunning also retries
+        const rtry = page();
+        rtry.win.antsMatchOver(golden['two-players']);
+        rtry.w.last().open();
+        const rtrySock0 = rtry.w.last();
+        const sent0 = rtrySock0.sent.length;
+        rtrySock0.receive(welcome(1, KEY, 1));
+        check('rejoin Welcome drops quietly (no Leave) and retries after 600ms', rtrySock0.closed && rtrySock0.sent.length === sent0 && rtry.w.sockets.length === 1);
+        rtry.w.advance(600);
+        check('... retry opens a second hold socket', rtry.w.sockets.length === 2);
+        rtry.w.last().open();
+        rtry.w.last().receive(reject(N.REJECT.MatchRunning));
+        rtry.w.advance(600);
+        check('... MatchRunning rejection retries cleanly', rtry.w.sockets.length === 3);
 
         // Multi-shard join=/ws/s2 preserves shard path in ants.lobby hand-over
         const shardPage = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam' });
@@ -408,16 +431,26 @@ async function main() {
     {
         const nav = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1' });
         nav.win.antsMatchOver(golden['two-players']);
+        nav.w.last().open();
+        nav.w.last().receive(welcome(1, KEY, 0));
+        const navSentBefore = nav.w.last().sent.length;
         nav.win.fire('pagehide');
         const held = JSON.parse(nav.session.items['ants.lobby']);
         same('navigation from results preserves the seat and shard', [held.k, held.w], [KEYHEX, '/ws/s2']);
+        check('pagehide drops scorecard-hold socket quietly without sending Leave', nav.w.last().closed && nav.w.last().sent.length === navSentBefore);
     }
-    {   // programmatic antsLeaveToHub fallback
+    {   // programmatic antsLeaveToHub explicitly leaves the scorecard-hold socket and navigates to / without ants.lobby
         const p = page();
         check('antsLeaveToHub is false before match over', typeof p.win.antsLeaveToHub === 'function' && p.win.antsLeaveToHub() === false && p.loc.assigned.length === 0);
         check('... undefined on non-game page', page({ search: '' }).win.antsLeaveToHub === undefined);
         p.win.antsMatchOver(golden['two-players']);
-        check('antsLeaveToHub navigates to / with the same seat', p.win.antsLeaveToHub() === true && JSON.parse(p.session.items['ants.lobby']).k === KEYHEX && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
+        p.w.last().open();
+        p.w.last().receive(welcome(1, KEY, 0));
+        const sentBeforeHub = p.w.last().sent.length;
+        check('antsLeaveToHub sends Leave on scorecard-hold socket, clears ants.lobby, and navigates to /',
+            p.win.antsLeaveToHub() === true && p.w.last().closed && p.w.last().sent.length === sentBeforeHub + 1 &&
+            N.hexOf(p.w.last().sent[sentBeforeHub]) === N.hexOf(N.encodeLeave()) &&
+            p.session.items['ants.lobby'] === undefined && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
         const u = page();
         u.session.setItem = () => { throw new Error('blocked'); };
         u.win.antsMatchOver(golden['two-players']);

@@ -77,8 +77,15 @@
   {
    "id": "a_game_with_no_computer_player_opens_a_socket",
    "file": "web/hub_here.js",
-   "old": "if (args.indexOf('--bot') === -1) return null;",
+   "old": "if (args.indexOf('--bot') === -1 && args.indexOf('--alone') === -1) return null;",
    "new": "",
+   "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
+  },
+  {
+   "id": "an_alone_solo_game_opens_no_socket",
+   "file": "web/hub_here.js",
+   "old": "if (args.indexOf('--bot') === -1 && args.indexOf('--alone') === -1) return null;",
+   "new": "if (args.indexOf('--bot') === -1) return null;",
    "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
   },
   {

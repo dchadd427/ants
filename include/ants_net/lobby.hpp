@@ -97,6 +97,10 @@ inline constexpr uint32_t kLobbyListedAgeCapMs = 30u * 24u * 3600u * 1000u;
 inline constexpr uint32_t kLobbyForgiveMs = 60u * 1000u;
 /// ... and post-match reopened lobby rooms never reserve or lock seats (`kLobbyReserveMs = 0u`): all open slots are immediately joinable by anyone.
 inline constexpr uint32_t kLobbyReserveMs = 0u;
+/// ... post-match grace window after reopen() during which the lobby stays listed and blocks newcomers while players transition to POTG / End-Game Scorecard.
+inline constexpr uint32_t kLobbyPostMatchGraceMs = 15u * 1000u;
+/// ... maximum hold duration when a live scorecard-hold connection drops without Leave (covers Back-to-Lobby navigation without ghost locks).
+inline constexpr uint32_t kScorecardDropHoldMs = 20u * 1000u;
 
 /// What a lobby room's match was made of (HostLobby::rematch), for the lobby room that the server opens again with the same code when the match is over (HostLobby::reopen): the plan (the map, what each
 /// color is, the teams, the game mode), whether the room was public and every person of the match with the seat, name, key, place in the order of the Welcomes and platform that the room gave them.
@@ -200,6 +204,8 @@ public:
         uint32_t forgive_ms{kLobbyForgiveMs};
         /// A lobby room that was opened again after its match (reopen): a seat that is reserved for a person of the match is given up this long after the reopening, if the person has not come back by then
         uint32_t reserve_ms{kLobbyReserveMs};
+        /// Post-match grace window after reopen() before any player connects a scorecard hold or returns to the lobby (0 = off).
+        uint32_t post_match_grace_ms{0u};
         /// Flood control (flood.hpp): the messages that one guest may send, a token bucket. A message beyond it is not handled and is a violation (eight throw the guest out).
         uint32_t message_burst{kMessageBurst};
         uint32_t messages_per_second{kMessagesPerSecond};
@@ -416,6 +422,19 @@ public:
     /// The seat is reserved for a person of the match who is not back
     bool reserved(uint8_t seat) const noexcept { return seat < sim::MAX_PLAYERS && guests_[seat].reserved; }
     bool any_reserved() const noexcept;
+    /// True while any seated guest is holding a post-match scorecard connection (`on_scorecard`).
+    bool any_on_scorecard() const noexcept;
+    /// True while a reopened post-match lobby is being held for players on POTG / End-Game Scorecard (no player back in the lobby yet).
+    bool scorecard_holding() const noexcept;
+    /// Host seat & display name to show in listings while nobody leads yet (e.g. during post-match scorecard hold).
+    uint8_t listed_host_seat() const noexcept;
+    std::string listed_host_name() const;
+    struct PendingReturn {
+        uint8_t seat{255};
+        std::string name;
+        uint32_t order{0};
+    };
+    std::vector<PendingReturn> pending_rematch_people() const;
     /// Read-only constant-time lookup for starting/loading rooms: returns the matching seat (0 .. 3) or 255 if none holds `key`, and sets `in_game` when that seat already has a game client connected.
     uint8_t check_rejoin_key(const SeatKey& key, bool& in_game) const noexcept;
     /// The persons who are in the room now: the host, a guest with a connection and a seat that is held; a reserved seat only while its results screen holds it (what the server's room counts to live and for /busy)
@@ -465,6 +484,7 @@ private:
         uint32_t forgive_at_ms{0};               // a lobby room: when one violation and one ignored request of each kind are forgiven next
         bool reserved{false};                    // a lobby room that was opened again after its match: the seat waits for its person of the match (see (7) above), since reserved_since_ms
         uint32_t reserved_since_ms{0};
+        bool on_scorecard{false};                // post-match live scorecard hold socket (`kClientGame`, `want_seat == 255`): keeps room visible & reserved until Back to Lobby or explicit Leave
         bool game_handoff{false};                // a lobby room whose seat took over as kClientGame during starting_.active: closing/leaving before Begun aborts the start handoff back to the lobby
     };
     struct Starting {                            // the leader's START of a lobby room, while it waits for every person's game
@@ -480,6 +500,7 @@ private:
     };
     struct RematchReturn {
         uint8_t seat{255};
+        std::string name;
         SeatKey key{};
         uint32_t order{0};
     };
@@ -553,7 +574,9 @@ private:
     uint32_t joins_{0};                      // the Welcomes sent so far (Guest::join_order)
     uint32_t match_order_{0};                // the rematch: the last place in the order of a person of the match (a guest with a later one is a newcomer); 0 for a room that was not opened again
     bool reopened_{false};                   // true once reopen() initialized this lobby room from a finished match
-    std::vector<RematchReturn> rematch_people_;  // non-blocking return affinity (preferred color, key, join order) for players returning from the finished match
+    bool post_match_grace_{false};           // true during post_match_grace_ms right after reopen(), cleared as soon as any player returns or grace elapses
+    uint32_t reopened_since_ms_{0};
+    std::vector<RematchReturn> rematch_people_;  // non-blocking return affinity (preferred color, name, key, join order) for players returning from the finished match
     uint32_t ignored_start_requests_{0};
     uint32_t ignored_seat_moves_{0};
     uint32_t seat_moves_{0};

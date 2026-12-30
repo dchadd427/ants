@@ -234,7 +234,7 @@ void HostLobby::broadcast(const std::vector<uint8_t>& msg) {
 void HostLobby::sync_room_flags() {
     if (!cfg_.lobby_room) return;
     uint8_t games = 0;
-    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) games = static_cast<uint8_t>(games | (in_game(s) || guests_[s].reserved ? 1u << s : 0u));      // (the rematch: a person who is not back is on the game page)
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) games = static_cast<uint8_t>(games | (in_game(s) || guests_[s].reserved || guests_[s].on_scorecard ? 1u << s : 0u));      // (the rematch: a person who is not back is on the game page)
     room_.in_game = games;
     uint8_t ready = 0;                                                                                                            // (protocol 27: the marks of the persons that the START waits for: a leader's, a game's and a reserved seat's is never shown)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) ready = static_cast<uint8_t>(ready | (must_ready(s) && guests_[s].ready ? 1u << s : 0u));
@@ -305,7 +305,7 @@ void HostLobby::elect_leader() {
     if (leads()) {
         for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
             if (!person(s) || room_.slots[s].state != SlotState::Client) continue;               // (a guest whose connection ended and whose seat is held leads still: it counts as present)
-            if (guests_[s].reserved) continue;                                                   // (the rematch: a person who is not back does not lead; the match's order makes the host lead again on return)
+            if (guests_[s].reserved || guests_[s].on_scorecard) continue;                        // (the rematch: a person who is not back does not lead; the match's order makes the host lead again on return)
             if (kept && !of_match(s)) continue;                                                   // (... and while a seat is kept, a newcomer never leads: it would remove the kept seats)
             if (best == kNoLeader || guests_[s].join_order < guests_[best].join_order) best = s;
         }
@@ -316,7 +316,7 @@ void HostLobby::elect_leader() {
     // player leaves so nobody remains in the room (and nobody from a finished match has pending return affinity) does the empty room reset to private.
     if (public_) {
         const uint8_t chooser = seat_of_order(public_by_);
-        const bool chooser_pending = (chooser < sim::MAX_PLAYERS && guests_[chooser].reserved) || rematch_has_order(public_by_);
+        const bool chooser_pending = (chooser < sim::MAX_PLAYERS && (guests_[chooser].reserved || guests_[chooser].on_scorecard)) || rematch_has_order(public_by_);
         if (best == kNoLeader && !chooser_pending) {
             public_ = false;
             public_by_ = 0;
@@ -371,7 +371,7 @@ bool HostLobby::can_remove(uint8_t target) const noexcept {
 
 bool HostLobby::can_transfer_leader(uint8_t target) const noexcept {
     return phase_ == Phase::Room && !starting_.active && target < sim::MAX_PLAYERS && target != room_.leader
-        && room_.slots[target].state == SlotState::Client && guests_[target].conn != nullptr && !guests_[target].reserved;
+        && room_.slots[target].state == SlotState::Client && guests_[target].conn != nullptr && !guests_[target].reserved && !guests_[target].on_scorecard;
 }
 
 bool HostLobby::move_seat(uint8_t from, uint8_t to) {
@@ -488,6 +488,7 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
         }
     }
     phase_ = Phase::Loading;
+    post_match_grace_ = false;
     rematch_people_.clear();
     if (public_ && room_.leader < sim::MAX_PLAYERS) public_by_ = guests_[room_.leader].join_order;
     starting_ = Starting{};                                      // (a lobby room: the leader's request is done)
@@ -568,9 +569,11 @@ void HostLobby::take_over(uint8_t seat, Pending& p, const HelloMsg& hello, uint3
     g.kind = hello.client_kind;                                  // (and a page that goes to the game page comes back as a game)
     if (handoff_to_game) g.game_handoff = true;
     else if (hello.client_kind == kClientPage) g.game_handoff = false;
-    if (g.reserved && (hello.client_kind == kClientPage || hello.want_seat < sim::MAX_PLAYERS)) {        // (the rematch: the person's page is back, or a game that asks for a color (the front page's Rejoin), an
+    if ((g.reserved || g.on_scorecard) && (hello.client_kind == kClientPage || hello.want_seat < sim::MAX_PLAYERS)) {        // (the rematch: the person's page is back, or a game that asks for a color (the front page's Rejoin), an
                                                                  // ordinary guest from now on, who may lead; the results screen asks for none: it holds the seat and changes nothing)
         g.reserved = false;
+        g.on_scorecard = false;
+        post_match_grace_ = false;
         ++returns_;
         elect_leader();
     }
@@ -621,7 +624,7 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
     if (hello.client_kind == kClientPage && !cfg_.lobby_room) return reject(RejectReason::BadRequest);       // (protocol 16: a page cannot play a match, and only a lobby room seats one)
     if (hello.client_kind == kClientLoader) {
         const uint8_t holder = seat_of_key(hello.key);
-        if (!starting_.active || holder >= sim::MAX_PLAYERS || guests_[holder].kind == kClientGame || guests_[holder].reserved)
+        if (!starting_.active || holder >= sim::MAX_PLAYERS || guests_[holder].kind == kClientGame || guests_[holder].reserved || guests_[holder].on_scorecard)
             return reject(RejectReason::BadRequest);
         return take_over(holder, p, hello, now_ms);
     }
@@ -632,10 +635,22 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
     if (phase_ != Phase::Room) return reject(RejectReason::MatchRunning);                    // (a key in a match that loads or runs is the session's business, not the lobby's)
     if (starting_.active) return reject(RejectReason::MatchRunning);                         // (a lobby room whose START waits for the games takes no newcomer)
     size_t matched_return = rematch_people_.size();
+    bool scorecard_return = false;
     if (cfg_.lobby_room && !key_is_zero(hello.key) && (hello.client_kind == kClientPage || hello.want_seat < sim::MAX_PLAYERS)) {
         for (size_t i = 0; i < rematch_people_.size(); ++i) {
             if (key_matches(rematch_people_[i].key, hello.key)) matched_return = i;
         }
+    } else if (cfg_.lobby_room && !key_is_zero(hello.key) && hello.client_kind == kClientGame && hello.want_seat >= sim::MAX_PLAYERS) {
+        for (size_t i = 0; i < rematch_people_.size(); ++i) {
+            if (key_matches(rematch_people_[i].key, hello.key)) {
+                matched_return = i;
+                scorecard_return = true;
+            }
+        }
+    }
+    const bool returning_match_player = matched_return < rematch_people_.size();
+    if (cfg_.lobby_room && !returning_match_player && any_on_scorecard() && scorecard_holding()) {
+        return reject(RejectReason::MatchRunning);
     }
     uint8_t seat = 255;
     if (cfg_.lobby_room) {
@@ -671,8 +686,14 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
     guests_[seat].join_order = join_order;
     guests_[seat].key = key;
     guests_[seat].kind = hello.client_kind;
+    guests_[seat].on_scorecard = scorecard_return;
     guests_[seat].heard_ms = now_ms;
     guests_[seat].forgive_at_ms = now_ms + cfg_.forgive_ms;
+    if (scorecard_return) {
+        if (returns_ > 0) --returns_;
+    } else {
+        post_match_grace_ = false;
+    }
     room_.slots[seat].state = SlotState::Client;
     room_.slots[seat].name = accepted_name(hello.name, hello.name_pass, "Player " + std::to_string(static_cast<unsigned>(seat) + 1u), true);
     room_.slots[seat].platform = hello.platform;
@@ -734,10 +755,10 @@ void HostLobby::handle_guest_message(uint8_t seat, const std::vector<uint8_t>& m
             if (cfg_.lobby_room) {
                 // A lobby room (protocol 16): the PLAN decides what a START seats and which teams it makes, so the request only asks, and the leader's is kept until every person is a game (pump_start).
                 // One that cannot be honoured, or a second one while the first waits, is ignored and counted like any other.
-                if (phase_ == Phase::Room && !starting_.active && seat == room_.leader && start_possible() && everyone_ready()) {
+                if (phase_ == Phase::Room && !starting_.active && seat == room_.leader && !any_on_scorecard() && start_possible() && everyone_ready()) {
                     arm_start(seat, now_ms);
                 } else {
-                    if (phase_ == Phase::Room && !starting_.active && seat == room_.leader && any_reserved()) notify(seat, not_back_notice());      // (the rematch: the START waits for them, and says so)
+                    if (phase_ == Phase::Room && !starting_.active && seat == room_.leader && (any_reserved() || any_on_scorecard())) notify(seat, not_back_notice());      // (the rematch: the START waits for them, and says so)
                     else if (phase_ == Phase::Room && !starting_.active && seat == room_.leader && start_possible()) notify(seat, not_ready_notice());      // (protocol 27: the START waits for Ready, and says whose)
                     ++ignored_start_requests_;
                     if (++guests_[seat].ignored_start_requests > kIgnoredStartRequestsAllowed) violation(seat);
@@ -929,6 +950,9 @@ void HostLobby::handle_guest_message(uint8_t seat, const std::vector<uint8_t>& m
 void HostLobby::update(uint32_t now_ms) {
     if (phase_ == Phase::Begun) return;              // the match has taken the connections over
     last_update_ms_ = now_ms;
+    if (cfg_.lobby_room && phase_ == Phase::Room && post_match_grace_ && now_ms - reopened_since_ms_ >= cfg_.post_match_grace_ms) {
+        post_match_grace_ = false;
+    }
     // connections that have not said Hello yet
     for (size_t i = 0; i < pending_.size();) {
         Pending& p = pending_[i];
@@ -954,7 +978,8 @@ void HostLobby::update(uint32_t now_ms) {
         }
         if (guests_[s].conn == nullptr) {
             // a held seat (a lobby room): its hold runs out, but not while the leader's START waits (that has its time: the games are on their way, and a page that goes to the game closes its link first)
-            if (guests_[s].held && !starting_.active && now_ms - guests_[s].held_since_ms >= cfg_.hold_ms) {
+            const uint32_t seat_hold_ms = guests_[s].on_scorecard ? std::min(cfg_.hold_ms, kScorecardDropHoldMs) : cfg_.hold_ms;
+            if (guests_[s].held && !starting_.active && now_ms - guests_[s].held_since_ms >= seat_hold_ms) {
                 ++hold_expiries_;
                 remove_guest(s, false, RejectReason::Kicked);
             }
@@ -1103,7 +1128,7 @@ bool HostLobby::start_possible() const noexcept {
 // Every person is a game (a seat that is held has no machine, a page cannot play, the results screen that holds a reserved seat plays nothing): the match can be started
 bool HostLobby::everyone_in_game() const noexcept {
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
-        if (room_.slots[s].state == SlotState::Client && (!in_game(s) || guests_[s].reserved)) return false;
+        if (room_.slots[s].state == SlotState::Client && (!in_game(s) || guests_[s].reserved || guests_[s].on_scorecard)) return false;
     }
     return true;
 }
@@ -1166,10 +1191,12 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     room_.countdown_seconds = r.countdown_seconds;
     countdown_overridden_ = r.countdown_overridden;
     reopened_ = true;
+    reopened_since_ms_ = now_ms;
+    post_match_grace_ = cfg_.post_match_grace_ms > 0;
     rematch_people_.clear();
     bool chooser_in_match = false;
     for (const Rematch::Person& p : r.people) {
-        rematch_people_.push_back(RematchReturn{p.seat, p.key, p.order});
+        rematch_people_.push_back(RematchReturn{p.seat, p.name, p.key, p.order});
         joins_ = std::max(joins_, p.order);                                              // (a newcomer comes after every person of the match)
         match_order_ = std::max(match_order_, p.order);
         if (r.public_by != 0 && p.order == r.public_by) chooser_in_match = true;
@@ -1189,6 +1216,82 @@ bool HostLobby::any_reserved() const noexcept {
         if (g.reserved) return true;
     }
     return false;
+}
+
+bool HostLobby::any_on_scorecard() const noexcept {
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (room_.slots[s].state == SlotState::Client && person(s) && guests_[s].on_scorecard) return true;
+    }
+    return false;
+}
+
+bool HostLobby::scorecard_holding() const noexcept {
+    if (!cfg_.lobby_room || !reopened_ || phase_ != Phase::Room) return false;
+    bool has_scorecard = false;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (room_.slots[s].state != SlotState::Client || !person(s)) continue;
+        if (!guests_[s].on_scorecard) return false;
+        has_scorecard = true;
+    }
+    return has_scorecard || (post_match_grace_ && !rematch_people_.empty());
+}
+
+uint8_t HostLobby::listed_host_seat() const noexcept {
+    if (room_.leader < sim::MAX_PLAYERS) return room_.leader;
+    uint8_t best_seat = 255;
+    uint32_t best_order = 0;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (room_.slots[s].state != SlotState::Client || !person(s)) continue;
+        if (best_seat == 255 || guests_[s].join_order < best_order) {
+            best_seat = s;
+            best_order = guests_[s].join_order;
+        }
+    }
+    for (const RematchReturn& ret : rematch_people_) {
+        if (ret.seat >= sim::MAX_PLAYERS) continue;
+        if (best_seat == 255 || (ret.order != 0 && (best_order == 0 || ret.order < best_order))) {
+            best_seat = ret.seat;
+            best_order = ret.order;
+        }
+    }
+    return best_seat;
+}
+
+std::string HostLobby::listed_host_name() const {
+    if (room_.leader < sim::MAX_PLAYERS) {
+        const std::string& nm = room_.slots[room_.leader].name;
+        return nm.empty() ? "Player " + std::to_string(static_cast<unsigned>(room_.leader) + 1u) : nm;
+    }
+    uint8_t best_seat = 255;
+    uint32_t best_order = 0;
+    std::string best_name;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (room_.slots[s].state != SlotState::Client || !person(s)) continue;
+        if (best_seat == 255 || guests_[s].join_order < best_order) {
+            best_seat = s;
+            best_order = guests_[s].join_order;
+            best_name = room_.slots[s].name;
+        }
+    }
+    for (const RematchReturn& ret : rematch_people_) {
+        if (ret.seat >= sim::MAX_PLAYERS) continue;
+        if (best_seat == 255 || (ret.order != 0 && (best_order == 0 || ret.order < best_order))) {
+            best_seat = ret.seat;
+            best_order = ret.order;
+            best_name = ret.name;
+        }
+    }
+    if (best_seat >= sim::MAX_PLAYERS) return std::string();
+    return best_name.empty() ? "Player " + std::to_string(static_cast<unsigned>(best_seat) + 1u) : best_name;
+}
+
+std::vector<HostLobby::PendingReturn> HostLobby::pending_rematch_people() const {
+    std::vector<PendingReturn> out;
+    out.reserve(rematch_people_.size());
+    for (const RematchReturn& ret : rematch_people_) {
+        out.push_back(PendingReturn{ret.seat, ret.name, ret.order});
+    }
+    return out;
 }
 
 bool HostLobby::anyone_back() const noexcept {
@@ -1264,7 +1367,7 @@ void HostLobby::unhook_reserved(uint8_t seat) {
 std::string HostLobby::not_back_notice() const {
     std::vector<std::string> names;
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
-        if (guests_[s].reserved) names.push_back(room_.slots[s].name);
+        if (guests_[s].reserved || guests_[s].on_scorecard) names.push_back(room_.slots[s].name);
     }
     return names_notice(names, kNoticeNotBack, kNoticeNotBackMany);
 }
@@ -1272,7 +1375,7 @@ std::string HostLobby::not_back_notice() const {
 // Protocol 27. A person whom the START waits for to say Ready: a seat that a person holds as a page (a game needs no Ready: it is open already, and a reserved seat waits for its person's return, which any_reserved()
 // holds the START back for) and that does not lead (the leader's START is their ready)
 bool HostLobby::must_ready(uint8_t seat) const noexcept {
-    return cfg_.lobby_room && seat < sim::MAX_PLAYERS && room_.slots[seat].state == SlotState::Client && seat != room_.leader && person(seat) && !guests_[seat].reserved && !in_game(seat);
+    return cfg_.lobby_room && seat < sim::MAX_PLAYERS && room_.slots[seat].state == SlotState::Client && seat != room_.leader && person(seat) && !guests_[seat].on_scorecard && !guests_[seat].reserved && !in_game(seat);
 }
 
 bool HostLobby::ready(uint8_t seat) const noexcept {
@@ -1435,7 +1538,7 @@ void HostLobby::abort_start_handoff(uint8_t returning_seat, uint32_t now_ms, boo
     for (uint8_t o = 0; o < sim::MAX_PLAYERS; ++o) {
         if (o == returning_seat) continue;
         Guest& peer = guests_[o];
-        if (room_.slots[o].state != SlotState::Client || peer.reserved) continue;
+        if (room_.slots[o].state != SlotState::Client || peer.reserved || peer.on_scorecard) continue;
         if (peer.kind == kClientPage && (peer.held || (peer.conn && !peer.conn->is_open()))) {
             guests_[o] = Guest{};
             room_.slots[o] = RoomMsg::Slot{};

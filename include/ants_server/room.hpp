@@ -128,6 +128,7 @@ struct RoomSpec {
     /// Protocol 29: set by the server that has the hub's key (RoomManager::set_name_gate; HostLobby::Config::name_gate): a name is taken as it is only with a good pass, else it is a guest's. Unset: names are only checked by the wire.
     std::function<bool(const std::string& name, const std::string& pass)> name_gate;
     uint32_t reserve_ms{net::kLobbyReserveMs};      // the rematch: a lobby room that was opened again after its match holds the seat of a person of the match this long at the most (HostLobby::Config::reserve_ms)
+    uint32_t post_match_grace_ms{net::kLobbyPostMatchGraceMs};  // post-match grace window keeping reopened lobbies visible & protected while players transition to POTG / Scorecard
     bool has_seed{false};
     uint32_t seed{1};                       // the match's random seed (the server draws one when the spec has none)
     uint32_t wait_ms{120000};               // a room that has not started after this long fails ("nobody came", "somebody is missing")
@@ -241,9 +242,10 @@ struct ListedSeats {
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
     uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
     bool starting{false};                   // true while the leader's START waits for every person's game
+    bool post_match{false};                 // true while reopened room is held for players viewing POTG / End-Game Scorecard
 
-    /// True when a newcomer can join now (at least one open color and not starting; reopened post-match rooms are never locked)
-    bool joinable() const noexcept { return free_colors > 0 && !starting; }
+    /// True when a newcomer can join now (at least one open color, not starting, and not held on post-match scorecard)
+    bool joinable() const noexcept { return free_colors > 0 && !starting && !post_match; }
 };
 
 /// One row of the public list of games (GET /lobbies, docs/PUBLIC_ROOMS.md; Room::listing): an active waiting public lobby room (including full, starting, or rematch-reserved rooms).

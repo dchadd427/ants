@@ -574,6 +574,7 @@
     if (room.private === true) return false;
     if (typeof room.code !== 'string' || !room.code.trim()) return false;
     if (room.starting === true) return false;
+    if (room.post_match === true) return false;
     if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
     const people = Number(room.people) || 0;
     const bots = Number(room.bots) || 0;
@@ -583,12 +584,13 @@
 
   /**
    * Computes display labels and joinability for a `GET /lobbies` card (both public and private,
-   * including full (`free === 0`) and `starting === true` rooms; post-match rooms with open slots
-   * always display as standard OPEN joinable rooms).
+   * including full (`free === 0`), `starting === true`, and `post_match === true` rooms; once
+   * a player clicks Back to Lobby, `post_match` clears and open slots display as OPEN + Join).
    */
   function describeListedLobbyStatus(room) {
     const isPrivate = Boolean(room && room.private === true);
     const isStarting = Boolean(room && room.starting === true);
+    const isPostMatch = Boolean(room && room.post_match === true);
     const isReserved = false;
     const people = Number(room && room.people) || 0;
     const bots = Number(room && room.bots) || 0;
@@ -611,6 +613,9 @@
       if (isStarting) {
         badgeText = 'Private \u00b7 Starting';
         footerNote = 'Match starting';
+      } else if (isPostMatch) {
+        badgeText = 'Private \u00b7 Post-Match';
+        footerNote = 'Viewing scorecard';
       } else if (isFull) {
         badgeText = 'Private \u00b7 Full';
         footerNote = 'Room full';
@@ -622,6 +627,11 @@
       badgeText = 'STARTING';
       footerNote = 'Match starting';
       actionLabel = 'Starting';
+    } else if (isPostMatch) {
+      badgeCls = 'badge locked';
+      badgeText = 'POST-MATCH';
+      footerNote = 'Viewing scorecard';
+      actionLabel = 'Scorecard';
     } else if (isFull) {
       badgeCls = 'badge locked';
       badgeText = `${filled}/${size} FULL`;
@@ -632,6 +642,7 @@
     return {
       isPrivate,
       isStarting,
+      isPostMatch,
       isReserved,
       isFull,
       freeSeats,

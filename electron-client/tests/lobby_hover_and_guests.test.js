@@ -193,6 +193,7 @@ test('Section 34: applyWhoRowsMessage & renderSidebarPlayers list each guest ind
   let navStatsCalls = 0;
   const ctx = {
     state,
+    window: {},
     $: (id) => (id === 'playerList' ? playerList : null),
     el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
     document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
@@ -796,14 +797,19 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
     slot: 3,
   });
 
-  // Scenario 7: solo launchFromLobby sends solo:true (no pub:false) and resets cleanly on launch failure
+  // Scenario 7: Issue #781 — connected 1-human 0-bot room stays on ants_server (calls lobbyClient.start() instead of leaving!);
+  // disconnected offline solo fallback sends solo:true (no pub:false) and resets cleanly on launch failure
   const soloSent = [];
   let soloLaunchResult = { ok: false, error: 'Map missing.' };
+  let soloStartCalls = 0;
+  let soloDisconnectCalls = 0;
+  let soloOfflineLaunchCalls = 0;
   const soloState = {
     ws: { readyState: 1, send: (s) => soloSent.push(JSON.parse(s)) },
     wsAuthenticated: true,
     activeView: 'lobby',
     gameRunning: false,
+    gameOnScorecard: false,
     gameLaunchKind: '',
     spectateMap: '',
     activeMatchMeta: null,
@@ -813,6 +819,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
     lobbyClient: {
       canAct: () => true,
       isLeader: () => true,
+      start: () => { soloStartCalls++; return true; },
       leave: () => {},
     },
     lobby: {
@@ -836,11 +843,12 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
     state: soloState,
     window: { AntsLobbyPool: require('../src/lobby_pool'), AntsLobbyNet: { waitingFor: () => [] } },
     SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
-    platform: { launchGame: async () => soloLaunchResult },
+    platform: { launchGame: async () => { soloOfflineLaunchCalls++; return soloLaunchResult; } },
     findMapInCatalog: () => ({ file: 'GAUNTLET.LVL' }),
     captureLobbyReturnSnapshot: (m, c) => ({ mode: m, code: c }),
     closeColorPopover: () => {},
     disconnectLobbyClient: () => {
+      soloDisconnectCalls++;
       soloState.lobbyClient = null;
       soloState.lobby.connected = false;
       soloState.lobby.serverRoom = null;
@@ -870,20 +878,39 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
     soloSandbox
   );
 
-  // Failed online-solo launch -> starts with solo:true, then reverts to at:'look' (never stuck on play!)
+  // Connected 1-human 0-bot room stays on server and calls state.lobbyClient.start()!
   await soloSandbox.out.launchFromLobby();
-  assert.deepEqual(soloSent[0], { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
-  assert.equal('pub' in soloSent[0], false);
+  assert.equal(soloStartCalls, 1, 'connected 1-human 0-bot room must start on server via lobbyClient.start()');
+  assert.equal(soloDisconnectCalls, 0, 'connected solo room must NOT disconnect from ants_server');
+  assert.equal(soloOfflineLaunchCalls, 0, 'connected solo room must NOT fall back to offline launchGame');
+
+  // Disconnected offline local solo launch -> failed launch reverts cleanly to at:'look'; successful launch keeps solo:true + map
+  soloState.lobbyClient = null;
+  soloState.lobby.connected = false;
+  soloState.lobby.serverRoom = null;
+  soloState.lobby.roomCode = '';
+  soloState.lobby.slotNumber = null;
+  await soloSandbox.out.launchFromLobby();
+  assert.equal(soloOfflineLaunchCalls, 1);
   assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'look' });
   assert.equal(soloState.gameRunning, false);
   assert.equal(soloState.activeMatchMeta, null);
 
-  // Successful offline local launch -> onGameStatus('running') keeps solo:true + map
   soloLaunchResult = { ok: true };
   await soloSandbox.out.launchFromLobby();
   soloState.gameRunning = true;
   soloSandbox.out.sendHubPresence(true);
   assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
+
+  // Electron online scorecard presence reports at:'wait' (not at:'play') while gameOnScorecard is true
+  soloState.gameLaunchKind = 'online';
+  soloState.gameOnScorecard = true;
+  soloState.activeMatchMeta = { pub: true, solo: false, map: 'TREASURE.LVL', slot: 5, n: 1 };
+  soloSandbox.out.sendHubPresence(true);
+  assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', slot: 5 });
+  soloState.activeMatchMeta = { pub: false, solo: false, map: 'TREASURE.LVL', slot: 5, n: 1 };
+  soloSandbox.out.sendHubPresence(true);
+  assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'wait', pub: false });
 
   // Scenario 8: alreadyRunning duplicate launches (spectateLiveMatch, launchFromLobby, starting) MUST preserve active presence!
   const dupSent = [];
@@ -1002,6 +1029,7 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
 
   const ctx = {
     state,
+    window: {},
     $: (id) => (id === 'playerList' ? playerList : null),
     el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
     document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
@@ -1033,6 +1061,9 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
 
   vm.runInNewContext(
     [
+      extractFunctionSource(APP_SRC, 'extractBarePlayerName'),
+      extractFunctionSource(APP_SRC, 'findLiveMatchForPresence'),
+      extractFunctionSource(APP_SRC, 'findLobbyForPresence'),
       extractFunctionSource(APP_SRC, 'applyWhoRowsMessage'),
       extractFunctionSource(APP_SRC, 'resolvePlayerPresence'),
       extractFunctionSource(APP_SRC, 'renderSidebarPlayers'),
@@ -1113,11 +1144,26 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
   assert.equal(reopenedBtn.textContent, 'Join');
   assert.equal(Boolean(reopenedBtn.disabled), false);
 
-  // buildOpenRoomCardSig changes when free/starting change so reconcileCards updates the button
+  // buildOpenRoomCardSig changes when free/starting/post_match change so reconcileCards updates the button
+  const postMatchRoom = { code: 'room-5', host: 'Fay', map: 'TREASURE.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 5, post_match: true };
+  const postMatchCard = ctx.out.buildOpenRoomCard(postMatchRoom, '');
+  const postMatchBtn = collectNodes(postMatchCard, (n) => n.tagName === 'BUTTON')[0];
+  assert.equal(postMatchBtn.textContent, 'Scorecard');
+  assert.equal(postMatchBtn.disabled, true);
+
+  // Online true solo (at:'play', pub:true, n:1, slot:2) renders "Playing Solo · TREASURE (#2)"
+  state.hub.live = [{ id: 'solo-1', map: 'TREASURE.LVL', slot: 2, players: ['Green (SoloOnline)'] }];
+  const onlineSoloPres = ctx.out.resolvePlayerPresence({ rowId: 9, name: 'SoloOnline', at: 'play', pub: true, map: 'TREASURE.LVL', n: 1, slot: 2 });
+  assert.equal(onlineSoloPres.dotCls, 'play');
+  assert.equal(onlineSoloPres.detail, 'Playing Solo \u00b7 TREASURE (#2)');
+  state.hub.live = [];
+
   const sigOpen = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1 }, '');
   const sigStarting = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, starting: true }, '');
+  const sigPostMatch = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, post_match: true }, '');
   const sigFull = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 4, bots: 0, free: 0, size: 4, slot: 1 }, '');
   assert.notEqual(sigOpen, sigStarting);
+  assert.notEqual(sigOpen, sigPostMatch);
   assert.notEqual(sigOpen, sigFull);
 });
 
@@ -1317,6 +1363,7 @@ test('Issue #231: guest rename updates Online Players sidebar live on who diff, 
   };
   const ctx = {
     state,
+    window: {},
     $: (id) => (id === 'playerList' ? playerList : null),
     el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
     document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
@@ -1542,4 +1589,106 @@ test('#518 custom guest ban dialog sends whole minutes or permanent for the sele
     form.listeners.submit[0]({ preventDefault() {} });
   }
   assert.deepEqual(sent, ['/ban guest:g42 3', '/ban guest:g42 180', '/ban guest:g42 permanent']);
+});
+
+test('#781 Electron scorecard hold lifecycle: opens kind:game keyOnly client on match-over, retries on rejoin/MatchRunning, drops on Back to Lobby, leaves on Back to Ants & Uncles', () => {
+  const created = [];
+  const timers = [];
+  class FakeHoldClient {
+    constructor(opts) {
+      this.opts = opts;
+      this.handlers = {};
+      this.connected = false;
+      this.dropped = false;
+      this.left = false;
+      created.push(this);
+    }
+    on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); return this; }
+    emit(ev, data) { for (const fn of (this.handlers[ev] || []).slice()) fn(data); }
+    connect() { this.connected = true; }
+    drop() { this.dropped = true; }
+    leave() { this.left = true; }
+  }
+  const state = {
+    moderated: false,
+    gameRunning: true,
+    gameOnScorecard: true,
+    lobbyClient: null,
+    scorecardHoldClient: null,
+    scorecardHoldRetryTimer: null,
+    scorecardHoldSeq: 0,
+    activeMatchMeta: { pub: true, solo: false, map: 'TREASURE.LVL', slot: 3, n: 1 },
+    settings: { serverUrl: 'https://beta.playants.org' },
+    lobby: {
+      lastMatchReturn: { mode: 'online', code: 'room-3', seatKey: 'ab'.repeat(16), wsPath: '/ws/s1' },
+    },
+  };
+  let presenceUpdates = 0;
+  let polls = 0;
+  const ctx = vm.createContext({
+    state,
+    window: {
+      AntsLobbyNet: {
+        LobbyClient: FakeHoldClient,
+        REJECT: { MatchRunning: 3, NoSuchRoom: 6 },
+        bytesOfHex: (h) => new Uint8Array(16).fill(h ? 0xab : 0),
+      },
+    },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    toGameWsUrl: (base, ws) => `wss://beta.playants.org${ws}`,
+    getActivePlayDisplayName: () => 'SoloAce',
+    getLocalPlatformByte: () => 1,
+    validHubMapFile: (m) => m,
+    sendHubPresence: () => { presenceUpdates++; },
+    pollHubState: () => { polls++; },
+  });
+  vm.runInContext(
+    [
+      extractFunctionSource(APP_SRC, 'clearScorecardHold'),
+      extractFunctionSource(APP_SRC, 'startScorecardHold'),
+    ].join('\n'),
+    ctx
+  );
+
+  ctx.startScorecardHold('room-3');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].opts.kind, 'game');
+  assert.equal(created[0].opts.keyOnly, true);
+  assert.equal(created[0].opts.code, 'room-3');
+  assert.equal(created[0].opts.url, 'wss://beta.playants.org/ws/s1');
+
+  // Rejoin Welcome (server still finishing match) drops quietly and retries after 600ms
+  created[0].emit('welcome', { seat: 0, rejoin: true });
+  assert.equal(created[0].dropped, true);
+  assert.equal(created[0].left, false);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 600);
+  timers.shift().fn();
+  assert.equal(created.length, 2);
+
+  // MatchRunning refusal also retries
+  created[1].emit('refused', { reason: 3 });
+  assert.equal(timers.length, 1);
+  timers.shift().fn();
+  assert.equal(created.length, 3);
+
+  // Room event refreshes presence & hub poll
+  created[2].emit('room', { isPublic: true, map: 'ISLANDS.LVL' });
+  assert.equal(state.activeMatchMeta.map, 'ISLANDS.LVL');
+  assert.equal(presenceUpdates, 1);
+  assert.equal(polls, 1);
+
+  // Back to Lobby calls clearScorecardHold('drop') (NO Leave!)
+  ctx.clearScorecardHold('drop');
+  assert.equal(created[2].dropped, true);
+  assert.equal(created[2].left, false);
+  assert.equal(state.scorecardHoldClient, null);
+
+  // Back to Ants & Uncles calls clearScorecardHold('leave') (sends Leave!)
+  ctx.startScorecardHold('room-3');
+  assert.equal(created.length, 4);
+  ctx.clearScorecardHold('leave');
+  assert.equal(created[3].left, true);
+  assert.equal(created[3].dropped, false);
 });

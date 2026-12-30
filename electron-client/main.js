@@ -1739,6 +1739,15 @@ async function launchGame(options) {
     }
     return false;
   };
+  const parseMatchOverLine = (rawLine) => {
+    const line = String(rawLine || '').trim();
+    const match = /^\[ANTS_MATCH_OVER\]\s+([A-Za-z0-9_-]{1,32})\s*$/i.exec(line);
+    if (match) {
+      sendGameStatus({ state: 'match-over', room: match[1].toLowerCase() });
+      return true;
+    }
+    return false;
+  };
   try {
     const launchCwd = IS_PACKAGED ? app.getPath('userData') : REPO_ROOT;
     child = spawn(binaryPath, args, {
@@ -1760,7 +1769,7 @@ async function launchGame(options) {
         for (const part of parts) {
           if (isGameReadyLine(part)) {
             splashCtrl.markReady();
-          } else {
+          } else if (!parseMatchOverLine(part)) {
             parseExitActionLine(part);
           }
         }
@@ -1967,6 +1976,7 @@ async function launchGame(options) {
             line &&
             !/^Failed to initialize Ants Application$/i.test(line) &&
             !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line) &&
+            !/^\[ANTS_MATCH_OVER\]\s+/i.test(line) &&
             !/^\[ANTS_WINDOW_READY\]\s*$/i.test(line),
         );
       errorDetail = lines.length > 0 ? lines[0] : stderrChunks.trim().slice(0, 240);

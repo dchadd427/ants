@@ -752,6 +752,27 @@
    "old": "            if (!st.over) return false;\n            toHub();",
    "new": "            toHub();",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
+  },
+  {
+   "id": "page_scorecard_no_hold_socket",
+   "file": "web/front/rematch.js",
+   "old": "            hold(6);\n            show();",
+   "new": "            show();",
+   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
+  },
+  {
+   "id": "page_back_sends_leave_instead_of_drop",
+   "file": "web/front/rematch.js",
+   "old": "            if (st.client) { st.client.drop(); st.client = null; }\n            st.left = true;\n            loc.assign('/?room='",
+   "new": "            if (st.client) { st.client.leave(); st.client = null; }\n            st.left = true;\n            loc.assign('/?room='",
+   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
+  },
+  {
+   "id": "page_to_hub_does_not_send_leave",
+   "file": "web/front/rematch.js",
+   "old": "            if (st.client) { st.client.leave(); st.client = null; }",
+   "new": "            if (st.client) { st.client.drop(); st.client = null; }",
+   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   }
  ]
 }

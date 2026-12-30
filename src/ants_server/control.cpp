@@ -611,6 +611,7 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("size", JsonValue::make_int(l.size));
         e.set("age", JsonValue::make_int(l.age_ms / 1000));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
+        if (l.post_match) e.set("post_match", JsonValue::make_bool(true));
         if (l.starting) e.set("starting", JsonValue::make_bool(true));
         JsonValue seated = JsonValue::make_array();
         for (const LobbySeat& p : l.players) {
@@ -637,6 +638,7 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("free", JsonValue::make_int(l.free_colors));
         e.set("size", JsonValue::make_int(l.size));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
+        if (l.post_match) e.set("post_match", JsonValue::make_bool(true));
         if (l.starting) e.set("starting", JsonValue::make_bool(true));
         list.push_back(std::move(e));
     }

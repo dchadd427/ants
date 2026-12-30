@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include "ants_app/application.hpp"
+#include "application_internal.hpp"
 
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
@@ -305,6 +306,11 @@ void Application::check_match_over() {
         fn(match_over_json(net_->join_target().room, net_->my_seat(), net_->start_info(), world.match_result));
     }
     if (net_) net_->freeze();                                    // the host stops sealing turns (and the key is let go of: the room is over)
+#if !defined(__EMSCRIPTEN__)
+    if (application_detail::launched_from_external_lobby() && network_active() && !net_->join_target().room.empty() && net_->my_seat() < sim::MAX_PLAYERS) {
+        std::cerr << "[ANTS_MATCH_OVER] " << net_->join_target().room << "\n" << std::flush;
+    }
+#endif
     if (should_auto_play_potg(report) && start_potg_playback(report.play, true)) {
         return;
     }

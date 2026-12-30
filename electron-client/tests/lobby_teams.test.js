@@ -593,4 +593,20 @@ test('isListedLobbyJoinable and describeListedLobbyStatus keep post-match open r
 
   const privStarting = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 2, bots: 0, free: 2, size: 4, starting: true };
   assert.equal(teams.describeListedLobbyStatus(privStarting).badgeText, 'Private \u00b7 Starting');
+
+  // Issue #781: post_match scorecard hold keeps room visible & non-joinable until Back to Lobby clears post_match
+  const postMatchHold = { code: 'room-6', host: 'Fay', map: 'TREASURE.LVL', people: 1, bots: 0, free: 3, size: 4, post_match: true };
+  assert.equal(teams.isListedLobbyJoinable(postMatchHold), false);
+  const pmStatus = teams.describeListedLobbyStatus(postMatchHold);
+  assert.equal(pmStatus.joinable, false);
+  assert.equal(pmStatus.isPostMatch, true);
+  assert.equal(pmStatus.badgeCls, 'badge locked');
+  assert.equal(pmStatus.badgeText, 'POST-MATCH');
+  assert.equal(pmStatus.footerNote, 'Viewing scorecard');
+  assert.equal(pmStatus.actionLabel, 'Scorecard');
+
+  const privPostMatch = { private: true, host: 'Fay', map: 'TREASURE.LVL', people: 1, bots: 0, free: 3, size: 4, post_match: true };
+  assert.equal(teams.isListedLobbyJoinable(privPostMatch), false);
+  assert.equal(teams.describeListedLobbyStatus(privPostMatch).badgeText, 'Private \u00b7 Post-Match');
+  assert.equal(teams.describeListedLobbyStatus(privPostMatch).footerNote, 'Viewing scorecard');
 });

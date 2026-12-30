@@ -738,16 +738,26 @@ void run_rematch_tests() {
             ASSERT_TRUE(ctl::to_json(status_to_json(end)).find("\"public\":true") != std::string::npos);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
             ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->lobby_public && lobby->reserved == 0);
-            ASSERT_EQ(listed(w), "");                                                               // (nobody connected yet: empty reopened lobby is NOT listed)
+            // Immediately after match end (post-match grace): room stays visibly listed with post_match:true & host:"Pia" (zero flicker!)
+            ASSERT_EQ(listed(w), code);
+            const ctl::JsonValue grace_row = row_of(w, code);
+            ASSERT_TRUE(grace_row.get("post_match").as_bool_or(false));
+            ASSERT_EQ(grace_row.get("host").str(), "Pia");
+            ASSERT_EQ(grace_row.get("people").as_int_or(-1), 2);
+            ASSERT_EQ(grace_row.get("free").as_int_or(-1), 1);
 
-            w.run(2000);
+            // Create a newer open public room while rmt00040 is in post_match grace: joinable opn00001 sorts ahead of non-joinable post_match rmt00040!
             Client& open_host = w.connect_page("Open", "opn00001", lobby_block_of());
             w.run(300);
             open_host.lobby->request_visibility(true);
             w.run(300);
+            ASSERT_EQ(listed(w), "opn00001," + code);
+
+            // After 15s grace elapses with nobody connected (no scorecard socket), rmt00040 is omitted (zero #476 zombie!)
+            w.run(net::kLobbyPostMatchGraceMs + 500);
             ASSERT_EQ(listed(w), "opn00001");
 
-            // Pia returns alone (Bob never returns): room is IMMEDIATELY joinable (`free: 2`, NO `reserved` key!) and sorts ahead of newer 1-person `opn00001`!
+            // Pia returns alone (Bob never returns): room is IMMEDIATELY joinable (`free: 2`, NO `reserved` or `post_match` key!) and sorts ahead of newer 1-person `opn00001`!
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
@@ -756,6 +766,7 @@ void run_rematch_tests() {
             ASSERT_EQ(listed(w), code + ",opn00001");
             const ctl::JsonValue row = row_of(w, code);
             ASSERT_FALSE(row.has("reserved"));
+            ASSERT_FALSE(row.has("post_match"));
             ASSERT_FALSE(row.has("starting"));
             ASSERT_EQ(row.get("host").str(), "Pia");
             ASSERT_EQ(row.get("people").as_int_or(-1), 1);
@@ -784,6 +795,20 @@ void run_rematch_tests() {
             std::optional<RoomStatus> lobby = lobby_of(w, code);
             ASSERT_TRUE(lobby.has_value() && lobby->reopened && !lobby->lobby_public && lobby->reserved == 0);
             ASSERT_EQ(listed(w), "");
+            // During post-match grace, private room stays listed as a locked private row with post_match:true and ZERO code/non-host leak!
+            const auto grace_locked = locked_rows(w);
+            ASSERT_EQ(grace_locked.size(), size_t{1});
+            ASSERT_TRUE(grace_locked[0].get("private").as_bool_or(false) && grace_locked[0].get("post_match").as_bool_or(false) && grace_locked[0].get("host").str() == "Pia");
+            ASSERT_FALSE(grace_locked[0].has("code") || grace_locked[0].has("players") || grace_locked[0].has("title") || grace_locked[0].has("age"));
+            {
+                ctl::HttpRequest grq;
+                grq.method = "GET";
+                grq.path = "/lobbies";
+                const std::string gbody = handle_public_replays(w.mgr, grq, w.now).body;
+                ASSERT_TRUE(gbody.find(code) == std::string::npos && gbody.find("Bob") == std::string::npos);
+            }
+            // After post-match grace expires with nobody connected, private room is omitted
+            w.run(net::kLobbyPostMatchGraceMs + 500);
             ASSERT_EQ(locked_rows(w).size(), size_t{0});
 
             w.next_key = p.pia;
@@ -799,7 +824,7 @@ void run_rematch_tests() {
             ASSERT_TRUE(body.find(code) == std::string::npos && body.find("Bob") == std::string::npos);
             const auto locked = locked_rows(w);
             ASSERT_EQ(locked.size(), size_t{1});
-            ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && !locked[0].has("reserved") && locked[0].get("host").str() == "Pia");
+            ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && !locked[0].has("reserved") && !locked[0].has("post_match") && locked[0].get("host").str() == "Pia");
             ASSERT_FALSE(locked[0].has("code") || locked[0].has("players") || locked[0].has("title") || locked[0].has("age"));
         }
     } TEST_END();
@@ -946,6 +971,129 @@ void run_rematch_tests() {
             ASSERT_TRUE(alice_reopen.lobby->request_visibility(true));
             w.run(200);
             ASSERT_EQ(listed(w), code);
+        }
+    } TEST_END();
+
+    TEST_CASE("S3.242 Issue #781 True 1-Player Solo Online Lobby & Live Scorecard Hold Lifecycle: 1 Human (0 Bots) Starts And Appears On /live With Zero Delay; Finished Match Stays Visible & Reserved On /lobbies Throughout POTG/Scorecard (>2 Min) Until Back To Lobby Or Explicit Leave") {
+        // 1. True 1-player solo (1 human, 0 bots) starts on ants_server, stays on GET /live with slot & 0s delay, and cleans up on explicit leave
+        {
+            World w(rematch_limits());
+            int64_t clock_s = 1760700000;
+            ReplayConfig rc;
+            rc.dir = (fs::path(temp_dir_for("solo-online-781")) / "replays").string();
+            rc.game_version = "v0.0.0-test";
+            rc.build_id = "solo781";
+            rc.min_free_bytes = 0;
+            rc.clock_s = [&clock_s]() { return clock_s; };
+            std::string why;
+            ASSERT_MSG(w.mgr.enable_replays(rc, true, why), why);
+
+            const std::string code = "room-3";
+            Client& pia = w.connect_page("Pia", code, lobby_block_of());
+            w.run(300);
+            ASSERT_TRUE(pia.lobby->is_leader());
+            ASSERT_TRUE(pia.lobby->request_visibility(true));
+            w.run(200);
+            ASSERT_EQ(listed(w), code);
+            const net::SeatKey pia_key = pia.lobby->key();
+
+            ASSERT_TRUE(pia.lobby->request_start());
+            w.run(200);
+            ASSERT_TRUE(w.status(code).starting);
+            pia.end->close();
+            Client& pia_game = w.connect_game("Pia", code, pia_key);
+            ASSERT_TRUE(until_running(w, code, 8000));
+            w.run(kPre + 2000);
+            const RoomStatus running = w.status(code);
+            ASSERT_EQ(running.state, RoomState::Running);
+            ASSERT_EQ(static_cast<int>(running.joined), 1);
+            ASSERT_EQ(pia_game.lobby->start_info().roster, uint8_t{0x01});
+            ASSERT_FALSE(pia_game.session->desynced());
+
+            // Live board lists the solo room immediately with slot=3 and 0s spectate delay
+            ctl::HttpRequest lrq;
+            lrq.method = "GET";
+            lrq.path = "/live";
+            ctl::JsonValue lj;
+            ASSERT_TRUE(ctl::parse_json(handle_public_replays(w.mgr, lrq, w.now).body, lj, &why));
+            ASSERT_EQ(lj.get("count").as_int_or(-1), 1);
+            const ctl::JsonValue& live_row = lj.get("live").at(0);
+            ASSERT_EQ(live_row.get("slot").as_int_or(-1), 3);
+            ASSERT_EQ(live_row.get("live_delay_remaining_s").as_int_or(-1), 0);
+
+            // Explicit mid-match leave ends cleanly with "everybody left"
+            pia_game.session->leave();
+            for (int i = 0; i < 400 && w.status(code).state == RoomState::Running; ++i) w.run(10);
+            ASSERT_EQ(w.ended(code).state, RoomState::Finished);
+            ASSERT_EQ(w.ended(code).reason, std::string("everybody left"));
+            ASSERT_EQ(listed(w), "");
+        }
+
+        // 2. Live scorecard hold keeps finished public room visible & protected for > 2 min, survives Back-to-Lobby navigation, and releases immediately on Leave
+        {
+            World w(rematch_limits());
+            const std::string code = "room-4";
+            Played p;
+            play_and_quit(w, code, plan_of({K::Open, K::Open, K::Open, K::Nobody}), p, true, 0, std::string(), true);
+
+            // Immediately listed with post_match:true & slot=4 (non-joinable on /lobbies during post-match grace)
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(row_of(w, code).get("post_match").as_bool_or(false));
+            ASSERT_EQ(row_of(w, code).get("slot").as_int_or(-1), 4);
+            ASSERT_EQ(row_of(w, code).get("host").str(), "Pia");
+
+            // Pia connects scorecard-hold socket (kClientGame, want_seat==255, matching key) -> strangers actively rejected!
+            Client& pia_sc = w.connect_game("Pia", code, p.pia);
+            w.run(200);
+            ASSERT_EQ(pia_sc.lobby->phase(), net::ClientLobby::Phase::InRoom);
+            ASSERT_EQ(pia_sc.lobby->my_seat(), uint8_t{0});
+            Client& early_stranger = w.connect_page("Sid", code, lobby_block_of());
+            ASSERT_EQ(refusal_of(w, early_stranger), net::RejectReason::MatchRunning);
+
+            // Even 120 seconds later (past 15s grace AND 60s empty_close_ms), room stays listed & protected!
+            w.run(120000);
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(row_of(w, code).get("post_match").as_bool_or(false));
+            ASSERT_EQ(row_of(w, code).get("host").str(), "Pia");
+            Client& mid_stranger = w.connect_page("Ned", code, lobby_block_of());
+            ASSERT_EQ(refusal_of(w, mid_stranger), net::RejectReason::MatchRunning);
+
+            // Pia drops scorecard socket to navigate Back to Lobby -> STILL visible & protected during navigation!
+            pia_sc.end->close();
+            w.run(300);
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(row_of(w, code).get("post_match").as_bool_or(false));
+            Client& nav_stranger = w.connect_page("Hal", code, lobby_block_of());
+            ASSERT_EQ(refusal_of(w, nav_stranger), net::RejectReason::MatchRunning);
+
+            // Pia's lobby page connects with p.pia -> post_match clears IMMEDIATELY, room flips to OPEN & joinable!
+            w.next_key = p.pia;
+            Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
+            w.next_key = net::SeatKey{};
+            w.run(300);
+            ASSERT_TRUE(pia_back.lobby->is_leader() && pia_back.lobby->room_is_public());
+            ASSERT_EQ(listed(w), code);
+            ASSERT_FALSE(row_of(w, code).has("post_match"));
+            ASSERT_EQ(row_of(w, code).get("free").as_int_or(-1), 2);
+            Client& ok_stranger = w.connect_page("Eve", code, lobby_block_of());
+            w.run(300);
+            ASSERT_EQ(ok_stranger.lobby->phase(), net::ClientLobby::Phase::InRoom);
+        }
+
+        // 3. Explicit Leave from scorecard releases the room immediately (once no other rematch player holds it)
+        {
+            World w(rematch_limits());
+            const std::string code = "room-6";
+            Played p;
+            play_and_quit(w, code, plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p, true, 0, std::string(), true);
+            Client& pia_sc = w.connect_game("Pia", code, p.pia);
+            Client& bob_sc = w.connect_game("Bob", code, p.bob);
+            w.run(200);
+            ASSERT_TRUE(row_of(w, code).get("post_match").as_bool_or(false));
+            pia_sc.lobby->leave();
+            bob_sc.lobby->leave();
+            w.run(300);
+            ASSERT_EQ(listed(w), "");
         }
     } TEST_END();
 }
