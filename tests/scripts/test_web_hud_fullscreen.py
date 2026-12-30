@@ -71,5 +71,72 @@ class ThePagesOwnCode(unittest.TestCase):
         self.assertIn("0 failures", done.stdout)
 
 
+class EmscriptenFullscreenNoop(unittest.TestCase):
+    """Web fullscreen is page-owned on #game-stage (web/player_viewport.js). SDL3's Emscripten backend
+    unconditionally calls emscripten_exit_fullscreen() on SDL_EVENT_WINDOW_SHOWN (window creation and
+    visibilitychange) and emscripten_request_fullscreen_strategy() on #canvas when restoring pending
+    fullscreen flags (#737). src/ants_app/emscripten_fullscreen_noop.js overrides those HTML5 library
+    hooks at link time so the page never loses or yields #game-stage fullscreen."""
+
+    NOOP_JS = os.path.join(REPO, "src", "ants_app", "emscripten_fullscreen_noop.js")
+
+    def test_cmake_wires_js_library_and_link_depends_under_emscripten(self):
+        self.assertTrue(os.path.isfile(self.NOOP_JS), self.NOOP_JS)
+        cmake = read("src", "ants_app", "CMakeLists.txt")
+        block = re.search(
+            r"if\(EMSCRIPTEN\)\s*\n(?:(?!endif\(\)).)*?emscripten_fullscreen_noop\.js(?:(?!endif\(\)).)*?endif\(\)",
+            cmake,
+            re.S,
+        )
+        self.assertIsNotNone(block, "emscripten_fullscreen_noop.js must be configured inside if(EMSCRIPTEN)")
+        text = block.group(0)
+        self.assertIn("--js-library=${CMAKE_CURRENT_SOURCE_DIR}/emscripten_fullscreen_noop.js", text)
+        self.assertIn("LINK_DEPENDS", text)
+
+    def test_no_cpp_source_calls_emscripten_fullscreen_directly(self):
+        for root, _, names in os.walk(os.path.join(REPO, "src")):
+            for name in names:
+                if not name.endswith((".c", ".cc", ".cpp", ".h", ".hpp")):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8") as f:
+                    body = f.read()
+                self.assertNotRegex(body, r"\bemscripten_(?:exit|request)_fullscreen\w*\s*\(", path)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_noop_library_returns_safe_codes_without_touching_dom(self):
+        script = (
+            "const fs = require('fs'), vm = require('vm');\n"
+            "let registered = null, domTouched = false;\n"
+            "const ctx = {\n"
+            "  addToLibrary: (obj) => { registered = obj; },\n"
+            "  document: {\n"
+            "    fullscreenElement: { id: 'game-stage' },\n"
+            "    exitFullscreen: () => { domTouched = true; throw new Error('exitFullscreen called'); },\n"
+            "  },\n"
+            "};\n"
+            "vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);\n"
+            "if (!registered) throw new Error('addToLibrary was not called');\n"
+            "const checks = [\n"
+            "  ['emscripten_exit_fullscreen', 0],\n"
+            "  ['emscripten_request_fullscreen', -1],\n"
+            "  ['emscripten_request_fullscreen_strategy', -1],\n"
+            "];\n"
+            "for (const [name, expected] of checks) {\n"
+            "  if (typeof registered[name] !== 'function') throw new Error('missing ' + name);\n"
+            "  if (!Array.isArray(registered[name + '__deps']) || registered[name + '__deps'].length !== 0) {\n"
+            "    throw new Error('expected empty __deps for ' + name);\n"
+            "  }\n"
+            "  const rc = registered[name]('#canvas', 1, 0);\n"
+            "  if (rc !== expected) throw new Error(name + ' returned ' + rc + ', expected ' + expected);\n"
+            "}\n"
+            "if (domTouched) throw new Error('DOM fullscreen API was touched');\n"
+            "console.log('emscripten_fullscreen_noop OK');\n"
+        )
+        done = subprocess.run([shutil.which("node"), "-e", script, self.NOOP_JS], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("emscripten_fullscreen_noop OK", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
