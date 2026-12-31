@@ -115,7 +115,7 @@ bool CommanderBot::State::contest_held(const BotView& v, uint32_t ant) const {
 
 // Phase 23: a free Combat Ant is sent to the contested pile; with none, HarvestTask takes it like a Worker. One already
 // looping on a quiet pile is sent over too (at most every 200 ticks): the engine's harvest loop never makes it idle.
-bool CommanderBot::State::contest_harvest(const BotView& v, Orders& out) {
+bool CommanderBot::State::contest_harvest(const BotView& v, GatedOrders& out) {
     if (!leash_on(v)) return false;
     for (const auto& a : v.mine()) {
         if (v.has_pending_path(a.id) || !a.takes_orders()) continue;

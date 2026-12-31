@@ -73,7 +73,7 @@ void CommanderBot::State::commit_walks(const BotView& v, uint32_t victim) {
     }
 }
 
-bool CommanderBot::State::chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit,
+bool CommanderBot::State::chase(const BotView& v, GatedOrders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit,
                                 int32_t need) {
     Orders order;
     order.attack(ids, victim.tile, Priority::Urgent, true);

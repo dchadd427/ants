@@ -26,6 +26,28 @@
 
 namespace ants::ai {
 
+struct CommanderOrderGate;
+
+// Commander-local compile-time order sink (Commander R5): non-copyable read-only wrapper around Orders&.
+// Producers only observe empty()/size()/intents() and construct transient local Orders proposals for State::issue().
+// Only CommanderOrderGate (defined solely in commander_bot.cpp) can publish intents into the underlying Orders&.
+class GatedOrders {
+public:
+    explicit GatedOrders(Orders& raw) noexcept : raw_(raw) {}
+    GatedOrders(const GatedOrders&) = delete;
+    GatedOrders& operator=(const GatedOrders&) = delete;
+    GatedOrders(GatedOrders&&) = delete;
+    GatedOrders& operator=(GatedOrders&&) = delete;
+
+    bool empty() const noexcept { return raw_.intents().empty(); }
+    size_t size() const noexcept { return raw_.intents().size(); }
+    const std::vector<Intent>& intents() const noexcept { return raw_.intents(); }
+
+private:
+    friend struct CommanderOrderGate;
+    Orders& raw_;
+};
+
 struct CommanderBot::State {
     using Tile = sim::TileCoord;
     using Type = sim::AntType;
@@ -145,8 +167,8 @@ struct CommanderBot::State {
     Tile escort{-1, -1}, fallback{-1, -1};
     uint64_t assist_after{};
     bool water{};
-    bool joint_opening(const BotView& v, Orders& out);
-    bool assist(const BotView& v, Orders& out);
+    bool joint_opening(const BotView& v, GatedOrders& out);
+    bool assist(const BotView& v, GatedOrders& out);
     uint64_t next_contact{};
     std::map<std::pair<int, int>, uint64_t> claims;
     static bool on_mound(const sim::Grid& grid, Tile t);
@@ -162,18 +184,18 @@ struct CommanderBot::State {
     bool reflex{}, response{}, brawling{}, battle_started{};
     Tile shore_rally{-1, -1};
     static Tile queue_of(const BotView& v) { return v.hill_orders().queue; }
-    bool hill_points(const BotView& v, Orders& out);
+    bool hill_points(const BotView& v, GatedOrders& out);
     void observe_hits(const BotView& v);
-    bool retaliate(const BotView& v, Orders& out);
+    bool retaliate(const BotView& v, GatedOrders& out);
     bool attacking_squad(uint32_t enemy, const std::vector<const AntView*>& fighters) const;
-    bool contact(const BotView& v, Orders& out);
-    bool claim_adjacent(const BotView& v, Orders& out);
-    bool team_supplies(const BotView& v, Orders& out);
-    bool utility(const BotView& v, Orders& out);
+    bool contact(const BotView& v, GatedOrders& out);
+    bool claim_adjacent(const BotView& v, GatedOrders& out);
+    bool team_supplies(const BotView& v, GatedOrders& out);
+    bool utility(const BotView& v, GatedOrders& out);
     bool scarce{}, lockout{}, pursuit{};
     uint8_t leader{sim::MAX_PLAYERS};
     void assess_food(const BotView& v);
-    bool finish(const BotView& v, Orders& out);
+    bool finish(const BotView& v, GatedOrders& out);
     CommanderPlan plan;
     CommanderStats stats;
     std::map<uint32_t, Role> observed;
@@ -203,7 +225,7 @@ struct CommanderBot::State {
     // Stage 1C-R2: the producers' one Urgent attack click at `victim` (commit: stamp its admitted walks). While it is
     // resolved chase_victim names the victim and chases() tells resolve_click() whether an ant continues on it.
     // Stage 1C-R3: `need` > 0 is the power the attackers left by resolve_click()'s filters must still bring.
-    bool chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true,
+    bool chase(const BotView& v, GatedOrders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true,
                int32_t need = 0);
     bool chases(const BotView& v, uint32_t id) const;
     uint32_t chase_victim{};
@@ -235,23 +257,23 @@ struct CommanderBot::State {
     static constexpr TaskId kPlugsId = 30;
     PlugTask plugs{kPlugsId, tactics};
     uint64_t next_unplug_scan{};
-    bool step_unplug_powerup(const BotView& v, Orders& out);
+    bool step_unplug_powerup(const BotView& v, GatedOrders& out);
     uint64_t deny_after{};
     bool contested{}, connected{}, escort_opening{}, can_escort{};
     bool maintain_wall{}, repairing{};
     int32_t last_score{};
     unsigned thefts{};
     void update_defense(const BotView& v);
-    bool repair(const BotView& v, Orders& out);
+    bool repair(const BotView& v, GatedOrders& out);
     bool guide{}, staffed{}, ferrying{};
     std::vector<Tile> home_span;
     uint64_t next_repair{};
-    bool extend_crossing(const BotView& v, Orders& out);
-    bool haul(const BotView& v, Orders& out);
-    bool reinforce(const BotView& v, Orders& out);
+    bool extend_crossing(const BotView& v, GatedOrders& out);
+    bool haul(const BotView& v, GatedOrders& out);
+    bool reinforce(const BotView& v, GatedOrders& out);
     bool serving(const BotView& v, int32_t side) const;
-    bool pocket(const BotView& v, Orders& out);
-    bool hunt(const BotView& v, Orders& out);
+    bool pocket(const BotView& v, GatedOrders& out);
+    bool hunt(const BotView& v, GatedOrders& out);
     Tile choke(const BotView& v) const;
     bool raid_open(const BotView& v, const AntView& a) const;
     std::vector<uint8_t> terrain;
@@ -261,8 +283,8 @@ struct CommanderBot::State {
     std::map<uint32_t, Flight> flights;
     Tile heal_food(const BotView& v, const AntView& a) const;
     bool heal_route(const BotView& v, const AntView& a, Tile& destination) const;
-    bool route_food(const BotView& v, Orders& out);
-    bool reset_trapped(const BotView& v, Orders& out);
+    bool route_food(const BotView& v, GatedOrders& out);
+    bool reset_trapped(const BotView& v, GatedOrders& out);
     uint32_t reset_ant{}, last_reset{};
     Tile last_bomb{-1, -1};
     uint64_t last_reset_until{};
@@ -280,22 +302,22 @@ struct CommanderBot::State {
     std::vector<Breakout> breakouts;
     uint32_t active_pilot{};
     bool pilot(uint32_t id) const;
-    bool advance(Breakout& job, const BotView& v, Orders& out);
-    bool clear_bridge(const BotView& v, Orders& out);
+    bool advance(Breakout& job, const BotView& v, GatedOrders& out);
+    bool clear_bridge(const BotView& v, GatedOrders& out);
     std::vector<Tile> second_lane;
     bool long_entry() const {
         return home_span.size() > 1 && home_span.back().chebyshev_dist(home_span[home_span.size() - 2]) == 1;
     }
     bool wide(const BotView& v) const;
-    bool widen(const BotView& v, Orders& out);
+    bool widen(const BotView& v, GatedOrders& out);
     bool return_lane{};
     size_t outbound{};
     uint64_t next_widen{};
     void plan_breakout(const BotView& v);
-    bool breakout(const BotView& v, Orders& out);
-    bool vault_orders(const BotView& v, Orders& out);
-    bool vault(const BotView& v, Orders& out, const AntView& a);
-    bool relay(const BotView& v, Orders& out, const AntView& carrier);
+    bool breakout(const BotView& v, GatedOrders& out);
+    bool vault_orders(const BotView& v, GatedOrders& out);
+    bool vault(const BotView& v, GatedOrders& out, const AntView& a);
+    bool relay(const BotView& v, GatedOrders& out, const AntView& carrier);
     bool regroup(const BotView& v, const AntView& a);
     bool safe_launch(const BotView& v, const AntView& a, Tile bomb) const;
     IslandInfo islands;
@@ -319,23 +341,23 @@ struct CommanderBot::State {
     void allocate(const BotView& v, Budget budget);
     bool valid_click(const BotView& v, const Intent& intent) const;
     bool resolve_click(const BotView& v, Intent& intent, bool* detoured = nullptr) const;
-    bool issue(const BotView& v, Orders& out, Intent intent, const Orders* batch = nullptr);
-    void run(const BotView& v, Orders& out);
+    bool issue(const BotView& v, GatedOrders& out, Intent intent, const Orders* batch = nullptr);
+    void run(const BotView& v, GatedOrders& out);
     Role assignment(uint32_t id) const;
-    bool island_orders(const BotView& v, Orders& out);
-    bool deposit(const BotView& v, Orders& out);
-    bool pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
-    bool combat(const BotView& v, Orders& out);
-    bool release_thief(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool thief(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool bomber(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool swimmer(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool firefighter(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action);
-    bool pickup(const BotView& v, Orders& out);
-    bool dispatch_task(Task& task, const BotView& v, Orders& out);
-    bool dispatch_explore(const BotView& v, Orders& out);
-    void economy(const BotView& v, Orders& out);
+    bool island_orders(const BotView& v, GatedOrders& out);
+    bool deposit(const BotView& v, GatedOrders& out);
+    bool pursue(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters);
+    bool combat(const BotView& v, GatedOrders& out);
+    bool release_thief(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool thief(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool bomber(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool swimmer(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool firefighter(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool cast(const BotView& v, GatedOrders& out, const AntView& a, Member& m, Tile site, Action action);
+    bool pickup(const BotView& v, GatedOrders& out);
+    bool dispatch_task(Task& task, const BotView& v, GatedOrders& out);
+    bool dispatch_explore(const BotView& v, GatedOrders& out);
+    void economy(const BotView& v, GatedOrders& out);
     static HarvestTask::Params harvesting();   // HarvestTask's CommanderBot settings
     Owner harvest_owner(const BotView& v, const AntView& a, const Member& m) const;   // economy()'s one owner per ant
 
@@ -370,70 +392,70 @@ struct CommanderBot::State {
     // ---- Issue #701: State::run()'s explicit priority table (commander_steps.cpp) ----
     // Each step either ends the look (true: it issued the look's click, or it owns the rest of the look) or passes
     // to the next step (false). The tables list the steps in priority order.
-    using Step = bool (State::*)(const BotView&, Orders&);
+    using Step = bool (State::*)(const BotView&, GatedOrders&);
     struct StepRow { const char* name; Step step; };
-    bool run_steps(const StepRow* rows, size_t count, const BotView& v, Orders& out);
-    bool step_heal(const BotView& v, Orders& out);
-    bool step_lost_target(const BotView& v, Orders& out);
-    bool step_brawl(const BotView& v, Orders& out);
-    bool step_hop(const BotView& v, Orders& out);
-    bool step_repair_first(const BotView& v, Orders& out);
-    bool step_escort_pickup(const BotView& v, Orders& out);
-    bool step_repair(const BotView& v, Orders& out);
-    bool step_reflexes(const BotView& v, Orders& out);
-    bool step_punish_rush(const BotView& v, Orders& out);
-    bool step_guard_hill(const BotView& v, Orders& out);
-    bool step_claim_adjacent(const BotView& v, Orders& out);
-    bool step_team_support(const BotView& v, Orders& out);
-    bool step_ally_defense(const BotView& v, Orders& out);
-    bool step_assist(const BotView& v, Orders& out);
-    bool step_breakout(const BotView& v, Orders& out);
-    bool step_pilot_hold(const BotView& v, Orders& out);
-    bool step_clear_bridge(const BotView& v, Orders& out);
-    bool step_connected(const BotView& v, Orders& out);
-    bool step_headon(const BotView& v, Orders& out);
-    bool step_bank_connected(const BotView& v, Orders& out);
-    bool step_swimmer_reinforce(const BotView& v, Orders& out);
-    bool step_widen(const BotView& v, Orders& out);
-    bool step_extend_crossing(const BotView& v, Orders& out);
-    bool step_cargo_guard(const BotView& v, Orders& out);
-    bool step_ferry(const BotView& v, Orders& out);
-    bool step_economy(const BotView& v, Orders& out);
-    bool step_team_supplies(const BotView& v, Orders& out);
-    bool step_utility(const BotView& v, Orders& out);
-    bool step_reset_trapped(const BotView& v, Orders& out);
-    bool step_pocket(const BotView& v, Orders& out);
-    bool step_drown(const BotView& v, Orders& out);
-    bool step_hunt_torch(const BotView& v, Orders& out);
-    bool step_hunt(const BotView& v, Orders& out);
-    bool step_free_thieves(const BotView& v, Orders& out);
-    bool step_finish(const BotView& v, Orders& out);
-    bool step_lockout_hold(const BotView& v, Orders& out);
-    bool step_route_food(const BotView& v, Orders& out);
-    bool step_loaded_pilot(const BotView& v, Orders& out);
-    bool step_sealed(const BotView& v, Orders& out);
-    bool step_deposit(const BotView& v, Orders& out);
-    bool step_island_orders(const BotView& v, Orders& out);
-    bool step_long_haul(const BotView& v, Orders& out);
-    bool step_combat(const BotView& v, Orders& out);
-    bool step_contest_harvest(const BotView& v, Orders& out);
-    bool step_playbook_guard(const BotView& v, Orders& out);
-    bool step_bomber_meta(const BotView& v, Orders& out);
-    bool step_specialists(const BotView& v, Orders& out);
-    bool step_hatch(const BotView& v, Orders& out);
-    bool step_pickup(const BotView& v, Orders& out);
+    bool run_steps(const StepRow* rows, size_t count, const BotView& v, GatedOrders& out);
+    bool step_heal(const BotView& v, GatedOrders& out);
+    bool step_lost_target(const BotView& v, GatedOrders& out);
+    bool step_brawl(const BotView& v, GatedOrders& out);
+    bool step_hop(const BotView& v, GatedOrders& out);
+    bool step_repair_first(const BotView& v, GatedOrders& out);
+    bool step_escort_pickup(const BotView& v, GatedOrders& out);
+    bool step_repair(const BotView& v, GatedOrders& out);
+    bool step_reflexes(const BotView& v, GatedOrders& out);
+    bool step_punish_rush(const BotView& v, GatedOrders& out);
+    bool step_guard_hill(const BotView& v, GatedOrders& out);
+    bool step_claim_adjacent(const BotView& v, GatedOrders& out);
+    bool step_team_support(const BotView& v, GatedOrders& out);
+    bool step_ally_defense(const BotView& v, GatedOrders& out);
+    bool step_assist(const BotView& v, GatedOrders& out);
+    bool step_breakout(const BotView& v, GatedOrders& out);
+    bool step_pilot_hold(const BotView& v, GatedOrders& out);
+    bool step_clear_bridge(const BotView& v, GatedOrders& out);
+    bool step_connected(const BotView& v, GatedOrders& out);
+    bool step_headon(const BotView& v, GatedOrders& out);
+    bool step_bank_connected(const BotView& v, GatedOrders& out);
+    bool step_swimmer_reinforce(const BotView& v, GatedOrders& out);
+    bool step_widen(const BotView& v, GatedOrders& out);
+    bool step_extend_crossing(const BotView& v, GatedOrders& out);
+    bool step_cargo_guard(const BotView& v, GatedOrders& out);
+    bool step_ferry(const BotView& v, GatedOrders& out);
+    bool step_economy(const BotView& v, GatedOrders& out);
+    bool step_team_supplies(const BotView& v, GatedOrders& out);
+    bool step_utility(const BotView& v, GatedOrders& out);
+    bool step_reset_trapped(const BotView& v, GatedOrders& out);
+    bool step_pocket(const BotView& v, GatedOrders& out);
+    bool step_drown(const BotView& v, GatedOrders& out);
+    bool step_hunt_torch(const BotView& v, GatedOrders& out);
+    bool step_hunt(const BotView& v, GatedOrders& out);
+    bool step_free_thieves(const BotView& v, GatedOrders& out);
+    bool step_finish(const BotView& v, GatedOrders& out);
+    bool step_lockout_hold(const BotView& v, GatedOrders& out);
+    bool step_route_food(const BotView& v, GatedOrders& out);
+    bool step_loaded_pilot(const BotView& v, GatedOrders& out);
+    bool step_sealed(const BotView& v, GatedOrders& out);
+    bool step_deposit(const BotView& v, GatedOrders& out);
+    bool step_island_orders(const BotView& v, GatedOrders& out);
+    bool step_long_haul(const BotView& v, GatedOrders& out);
+    bool step_combat(const BotView& v, GatedOrders& out);
+    bool step_contest_harvest(const BotView& v, GatedOrders& out);
+    bool step_playbook_guard(const BotView& v, GatedOrders& out);
+    bool step_bomber_meta(const BotView& v, GatedOrders& out);
+    bool step_specialists(const BotView& v, GatedOrders& out);
+    bool step_hatch(const BotView& v, GatedOrders& out);
+    bool step_pickup(const BotView& v, GatedOrders& out);
     // Phase 16: the Cheerio reserve, water knockback and a squad that never waits.
     static constexpr uint16_t kReserveValue = 30;
     bool reserve_pile(const BotView& v, const PileInfo& info) const;
     bool reserve_released(const BotView& v) const;
-    bool keep_reserve(const BotView& v, Orders& out);
+    bool keep_reserve(const BotView& v, GatedOrders& out);
     struct Aim {
         uint32_t ant{}, enemy{};
         Tile stand{-1, -1};
         uint64_t until{};
     } aim;
     Tile drown_stand(const BotView& v, const AntView& a, const AntView& e) const;
-    bool drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
+    bool drown(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters);
     std::vector<const AntView*> drown_fighters(const BotView& v);
 
     // Phase 18: adaptive playbooks (commander_playbooks.cpp) and their sites (commander_routes.cpp).
@@ -467,22 +489,22 @@ struct CommanderBot::State {
     size_t escorts_near(const BotView& v, const AntView& a) const;
     bool fire_covered(const BotView& v, const AntView& a, Tile site) const;
     Tile fire_fallback(const BotView& v, const AntView& a) const;
-    bool fire_hold(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool guard_fire(const BotView& v, Orders& out, const AntView& a, Member& m);
-    bool playbook_guard(const BotView& v, Orders& out);
+    bool fire_hold(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool guard_fire(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
+    bool playbook_guard(const BotView& v, GatedOrders& out);
 
     // Phase 20 (#683): 2v2 team coordination and the early rush guard (commander_team.cpp).
     bool team_on(const BotView& v) const;
     bool ally_claims(const BotView& v, Tile t, int32_t own) const;
     void yield_hat(Tile t);
     void team_food(const BotView& v);
-    bool ally_defense(const BotView& v, Orders& out);
+    bool ally_defense(const BotView& v, GatedOrders& out);
     int32_t ally_strength(const BotView& v, Tile t, int32_t radius) const;
     int32_t enemy_strength(const BotView& v, Tile t, int32_t radius) const;
-    bool team_focus(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters, const AntView& victim);
+    bool team_focus(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters, const AntView& victim);
     bool rushing(const BotView& v) const { return v.tick() < rush_until; }
     void watch_rush(const BotView& v);
-    bool punish_rush(const BotView& v, Orders& out);
+    bool punish_rush(const BotView& v, GatedOrders& out);
     struct Gap { int32_t distance{}; uint64_t at{}; };
     std::map<uint32_t, Gap> rush_gaps;    // enemy fighter -> its distance to our hill, sampled every 40 ticks
     std::set<uint32_t> rushers;
@@ -497,15 +519,15 @@ struct CommanderBot::State {
     bool on_lane(Tile t) const;
     void plan_perimeter(const BotView& v);
     Tile fight_site(const BotView& v, const AntView& a) const;
-    bool bomber_meta(const BotView& v, Orders& out);
+    bool bomber_meta(const BotView& v, GatedOrders& out);
     bool torch_absent(const BotView& v, uint8_t enemy) const;
     std::vector<Tile> lock_ring(const BotView& v, uint8_t enemy) const;
     void plan_lock(const BotView& v, Budget& budget);
-    bool torch(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool torch(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
     bool relight_due(const BotView& v, const std::vector<Tile>& ring) const;
-    bool torch_standby(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool torch_standby(const BotView& v, GatedOrders& out, const AntView& a, Member& m);
     bool torch_at_ring(const AntView& a) const;
-    bool hunt_torch(const BotView& v, Orders& out);
+    bool hunt_torch(const BotView& v, GatedOrders& out);
     std::vector<Tile> perimeter, lock;    // the perimeter sites; the open tiles of the active lock
     // Phase 24.1: the ring of a shut lock whose Fire Ant stands by (relight_due), and the lock walls we have lit.
     std::vector<Tile> lock_hold, lock_lit;
@@ -519,10 +541,10 @@ struct CommanderBot::State {
     uint64_t next_perimeter{}, fight_bomb_after{}, torch_hunt_after{};
 
     // Phase 22 (#691): human-playtest fixes (commander_thief_guard.cpp, commander_torch.cpp, commander_bomber.cpp).
-    bool guard_hill(const BotView& v, Orders& out);
+    bool guard_hill(const BotView& v, GatedOrders& out);
     void watch_torches(const BotView& v);
     bool torch_opening(const BotView& v, uint8_t enemy) const;
-    bool grab_bomber(const BotView& v, Orders& out);
+    bool grab_bomber(const BotView& v, GatedOrders& out);
     std::array<uint8_t, sim::MAX_PLAYERS> enemy_torches{};   // the enemy team's living Fire Ants at the last look
     std::array<bool, sim::MAX_PLAYERS> torch_lost{};         // we saw that team lose a Fire Ant
     uint64_t guard_after{};
@@ -539,9 +561,9 @@ struct CommanderBot::State {
     bool squad_free(const BotView& v, const AntView& a) const;   // a squad Combat Ant with no fight near goes to food
     bool food_fighter(const BotView& v, const AntView& a) const; // a free Combat Ant that harvests where the enemy does
     int32_t contest_pile(const BotView& v, const AntView& a) const;   // the pile it works (-1: HarvestTask decides)
-    bool contest_harvest(const BotView& v, Orders& out);
+    bool contest_harvest(const BotView& v, GatedOrders& out);
     Tile base_site(const BotView& v, const AntView& a, uint8_t& enemy) const;
-    bool base_abort(const BotView& v, Orders& out);
+    bool base_abort(const BotView& v, GatedOrders& out);
     bool base_threat(const BotView& v, Tile t) const;            // Phase 23.1: an enemy Combat/Fire Ant or a crowd of 3 near t
     bool contest_held(const BotView& v, uint32_t ant) const;     // contest_harvest backs off this ant for now
     Tile base_target{-1, -1};                                    // the site the Bomber walks to
@@ -569,9 +591,9 @@ struct CommanderBot::State {
     void plan_ring(const BotView& v, Budget& budget);
     RingSide pick_ring(const BotView& v, Budget& budget);
     // Light the ring's out walls, put out a dying one the Fire Ant stands beside, else walk it beside the next to die.
-    bool ring_work(const BotView& v, Orders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre);
-    bool keep_ring(const BotView& v, Orders& out);
-    bool step_ring(const BotView& v, Orders& out);
+    bool ring_work(const BotView& v, GatedOrders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre);
+    bool keep_ring(const BotView& v, GatedOrders& out);
+    bool step_ring(const BotView& v, GatedOrders& out);
 
     // Phase 26 (#724): Tier-1 Survival & Recovery (commander_survival.cpp).
     bool static_map_open{};                                      // tick-0 map has >=1 statically reachable pile
@@ -622,18 +644,18 @@ struct CommanderBot::State {
     bool can_reach_home(const BotView& v, const AntView& a) const;
     bool has_tight_home_fire_cage(const BotView& v) const;
     void update_fire_cage(const BotView& v);
-    bool step_cage_breach(const BotView& v, Orders& out);
-    bool step_leash_chases(const BotView& v, Orders& out);
-    bool step_rescue_ally(const BotView& v, Orders& out);
-    bool step_rush_peel(const BotView& v, Orders& out);
-    bool rescue_ally(const BotView& v, Orders& out);
+    bool step_cage_breach(const BotView& v, GatedOrders& out);
+    bool step_leash_chases(const BotView& v, GatedOrders& out);
+    bool step_rescue_ally(const BotView& v, GatedOrders& out);
+    bool step_rush_peel(const BotView& v, GatedOrders& out);
+    bool rescue_ally(const BotView& v, GatedOrders& out);
     bool self_drown_exposed(const BotView& v, const AntView& a, Tile pos, int32_t enemy_radius = 4) const;
     Tile safe_shore_tile(const BotView& v, const AntView& a) const;
     bool near_enemy_hill_danger(const BotView& v, const AntView& a, const AntView* foe) const;
     bool sole_fire_vip(const BotView& v, const AntView& a) const;
     bool strategic_hatch(const BotView& v) const;
-    bool ally_cage_rescue(const BotView& v, Orders& out);
-    bool issue_recall_or_stop(const BotView& v, Orders& out, const AntView& a, Tile preferred);
+    bool ally_cage_rescue(const BotView& v, GatedOrders& out);
+    bool issue_recall_or_stop(const BotView& v, GatedOrders& out, const AntView& a, Tile preferred);
 };
 
 }  // namespace ants::ai

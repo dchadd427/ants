@@ -145,7 +145,7 @@ void CommanderBot::State::team_food(const BotView& v) {
 }
 
 // The ally's hill is raided while ours is quiet: our free Combat and Fire Ants answer.
-bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
+bool CommanderBot::State::ally_defense(const BotView& v, GatedOrders& out) {
     if (v.tick() < ally_defend_after || v.tick() < defend_until || rushing(v) || (params.cage_breach && (fire_caged || cage_alert)))
         return false;
     const auto& hill = v.map()->hill(v.ally());
@@ -209,7 +209,7 @@ bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
 
 // The squad is about to strike `victim`. If the enemy there outweighs the squad plus the allied fighters
 // beside it, walk to the nearest allied fighter and fight together instead.
-bool CommanderBot::State::team_focus(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters,
+bool CommanderBot::State::team_focus(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters,
                                      const AntView& victim) {
     const auto radius = static_cast<int32_t>(params.team_focus_radius);
     int32_t ours = ally_strength(v, victim.tile, radius);
@@ -376,7 +376,7 @@ void CommanderBot::State::watch_rush(const BotView& v) {
 }
 
 // Our fighters strike a rusher near home when they outweigh everything around it.
-bool CommanderBot::State::punish_rush(const BotView& v, Orders& out) {
+bool CommanderBot::State::punish_rush(const BotView& v, GatedOrders& out) {
     if (rushers.empty() || v.tick() < punish_after || v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;

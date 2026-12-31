@@ -115,7 +115,7 @@ bool CommanderBot::State::regroup(const BotView& v, const AntView& a) {
 
 // A worker with cargo needs a planter on this side. Keep its launch
 // square reserved across the staging, plant and hop clicks.
-bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& carrier) {
+bool CommanderBot::State::relay(const BotView& v, GatedOrders& out, const AntView& carrier) {
     const auto& map = *v.map();
     const auto here = map.ant_component(v.seat(), carrier.tile);
     const auto home = map.hill_component(v.seat());
@@ -170,7 +170,7 @@ bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& ca
 
 // On landing, take the bite before a pickup can change the pilot's class.
 // A surviving carrier may be one safe map-mine chain away from home.
-bool CommanderBot::State::pocket(const BotView& v, Orders& out) {
+bool CommanderBot::State::pocket(const BotView& v, GatedOrders& out) {
     for (const auto& a : v.mine()) {
         if (!ready_after_blast(a) || v.has_pending_path(a.id)) continue;
         if (gates.component(a.tile) == gates.home()) {
@@ -324,7 +324,7 @@ void CommanderBot::State::plan_breakout(const BotView& v) {
 
 // Keep one owner through conversion. In particular a walking pilot must
 // never be reassigned by the expedition between planting and takeoff.
-bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
+bool CommanderBot::State::breakout(const BotView& v, GatedOrders& out) {
     for (auto& job : breakouts) {
         if (!job.pilot) continue;
         active_pilot = job.pilot;
@@ -339,7 +339,7 @@ bool CommanderBot::State::pilot(uint32_t id) const {
     return std::any_of(breakouts.begin(), breakouts.end(), [id](const Breakout& r) { return r.pilot == id; });
 }
 
-bool CommanderBot::State::advance(Breakout& job, const BotView& v, Orders& out) {
+bool CommanderBot::State::advance(Breakout& job, const BotView& v, GatedOrders& out) {
     const auto cancel = [&]() {
         ledger.release(job.pilot, reserved);
         flights.erase(job.pilot);
@@ -436,7 +436,7 @@ bool CommanderBot::State::wide(const BotView& v) const {
         [&](Tile t) { return v.grid().get_cell(t).has_completed_bridge(); });
 }
 
-bool CommanderBot::State::clear_bridge(const BotView& v, Orders& out) {
+bool CommanderBot::State::clear_bridge(const BotView& v, GatedOrders& out) {
     const auto& grid = v.grid();
     const auto foot = [&](Tile t) {
         for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
@@ -475,7 +475,7 @@ bool CommanderBot::State::clear_bridge(const BotView& v, Orders& out) {
 }
 
 // Offset the entire chain together so each new tile joins its neighbours.
-bool CommanderBot::State::widen(const BotView& v, Orders& out) {
+bool CommanderBot::State::widen(const BotView& v, GatedOrders& out) {
     if (home_span.empty() || wide(v) || v.tick() < next_widen || v.ticks_left() < 1200) return false;
     if (params.island_survival && std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
             return a.type != Type::Swimmer && a.hp > 0;
@@ -519,7 +519,7 @@ bool CommanderBot::State::widen(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::extend_crossing(const BotView& v, Orders& out) {
+bool CommanderBot::State::extend_crossing(const BotView& v, GatedOrders& out) {
     if (params.island_survival && std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
             return a.type != Type::Swimmer && a.hp > 0;
         })) {
@@ -560,7 +560,7 @@ bool CommanderBot::State::extend_crossing(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::haul(const BotView& v, Orders& out) {
+bool CommanderBot::State::haul(const BotView& v, GatedOrders& out) {
     const auto& hill = v.map()->hill(v.seat());
     // Staging a moving carrier breaks its repeat order. In the last third,
     // give the doorway a turn when a loaded walker stalls near the queue.
@@ -668,7 +668,7 @@ bool CommanderBot::State::haul(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::reinforce(const BotView& v, Orders& out) {
+bool CommanderBot::State::reinforce(const BotView& v, GatedOrders& out) {
     if (relief.row.empty()) return false;
     const auto release = [&]() {
         ledger.release(relief.pilot, reserved);
@@ -699,7 +699,7 @@ bool CommanderBot::State::reinforce(const BotView& v, Orders& out) {
     return release();
 }
 
-bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
+bool CommanderBot::State::vault_orders(const BotView& v, GatedOrders& out) {
     if (params.cage_breach && fire_caged) return false;
     if (minefield) {
         if (!v.fire_walls().empty() && dispatch_task(field_work, v, out)) return true;
@@ -759,7 +759,7 @@ bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::vault(const BotView& v, Orders& out, const AntView& a) {
+bool CommanderBot::State::vault(const BotView& v, GatedOrders& out, const AntView& a) {
     const auto& map = *v.map();
     const auto home = map.hill_component(v.seat());
     const auto here = map.ant_component(v.seat(), a.tile);

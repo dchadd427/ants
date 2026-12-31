@@ -17,7 +17,7 @@
 
 namespace ants::ai {
 
-bool CommanderBot::State::run_steps(const StepRow* rows, size_t count, const BotView& v, Orders& out) {
+bool CommanderBot::State::run_steps(const StepRow* rows, size_t count, const BotView& v, GatedOrders& out) {
     for (size_t i = 0; i < count; ++i) {
         if (trace) trace_step = rows[i].name;                // (provenance only: no step reads it)
         if ((this->*rows[i].step)(v, out)) return true;
@@ -25,7 +25,7 @@ bool CommanderBot::State::run_steps(const StepRow* rows, size_t count, const Bot
     return false;
 }
 
-void CommanderBot::State::run(const BotView& v, Orders& out) {
+void CommanderBot::State::run(const BotView& v, GatedOrders& out) {
     // Issue #701: the enemy snapshot every module reads this look.
     look_threats(v);
     tactics.memory.update(v, *v.map(), true);
@@ -231,7 +231,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
 // ---- The common steps ----
 
 // Hurt ants walk home (or bite a Cheerio on the way); recovering fighters regroup at the queue.
-bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_heal(const BotView& v, GatedOrders& out) {
     const auto& home = v.map()->hill(v.seat());
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
@@ -305,7 +305,7 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
 }
 
 // The squad's victim is gone: an idle member of the last selection on a hazard edge steps inland.
-bool CommanderBot::State::step_lost_target(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_lost_target(const BotView& v, GatedOrders& out) {
     if (!target || std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) { return e.id == target; })) return false;
     target = 0;
     for (const auto& a : v.mine()) {
@@ -321,7 +321,7 @@ bool CommanderBot::State::step_lost_target(const BotView& v, Orders& out) {
 }
 
 // 187: the brawl owns the look.
-bool CommanderBot::State::step_brawl(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_brawl(const BotView& v, GatedOrders& out) {
     if (v.game_mode() != sim::GameMode::Kills187) return false;
     if (v.fog_of_war() && dispatch_explore(v, out)) return true;
     const bool team = v.ally() < sim::MAX_PLAYERS;
@@ -352,7 +352,7 @@ bool CommanderBot::State::step_brawl(const BotView& v, Orders& out) {
 
 // Finish an armed hop before changing selection. Long approaches
 // and the flight itself leave the click available to everyone else.
-bool CommanderBot::State::step_hop(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_hop(const BotView& v, GatedOrders& out) {
     for (auto& job : breakouts) {
         if (!v.grid().has_bomb_at(job.hop.bomb)) continue;
         const auto ready = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
@@ -368,14 +368,14 @@ bool CommanderBot::State::step_hop(const BotView& v, Orders& out) {
 }
 
 // After repeated raids the keeper gets the first click, even before recruitment.
-bool CommanderBot::State::step_repair_first(const BotView& v, Orders& out) { return thefts >= 2 && repair(v, out); }
-bool CommanderBot::State::step_escort_pickup(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_repair_first(const BotView& v, GatedOrders& out) { return thefts >= 2 && repair(v, out); }
+bool CommanderBot::State::step_escort_pickup(const BotView& v, GatedOrders& out) {
     return escort_opening && !sealed && !can_escort && pickup(v, out);
 }
-bool CommanderBot::State::step_repair(const BotView& v, Orders& out) { return thefts < 2 && repair(v, out); }
-bool CommanderBot::State::step_ring(const BotView& v, Orders& out) { return ring_side != RingSide::None && keep_ring(v, out); }
+bool CommanderBot::State::step_repair(const BotView& v, GatedOrders& out) { return thefts < 2 && repair(v, out); }
+bool CommanderBot::State::step_ring(const BotView& v, GatedOrders& out) { return ring_side != RingSide::None && keep_ring(v, out); }
 
-bool CommanderBot::State::step_reflexes(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_reflexes(const BotView& v, GatedOrders& out) {
     if (stats.reflex_releases * 2 >= total) return false;
     if (retaliate(v, out)) {
         reflex = response = true;
@@ -389,34 +389,34 @@ bool CommanderBot::State::step_reflexes(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::step_punish_rush(const BotView& v, Orders& out) { return punish_rush(v, out); }
+bool CommanderBot::State::step_punish_rush(const BotView& v, GatedOrders& out) { return punish_rush(v, out); }
 // Phase 22: swarm an enemy Thief closing on our hill on every map, before it steals.
-bool CommanderBot::State::step_guard_hill(const BotView& v, Orders& out) { return guard_hill(v, out); }
-bool CommanderBot::State::step_claim_adjacent(const BotView& v, Orders& out) { return claim_adjacent(v, out); }
-bool CommanderBot::State::step_team_support(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_guard_hill(const BotView& v, GatedOrders& out) { return guard_hill(v, out); }
+bool CommanderBot::State::step_claim_adjacent(const BotView& v, GatedOrders& out) { return claim_adjacent(v, out); }
+bool CommanderBot::State::step_team_support(const BotView& v, GatedOrders& out) {
     return v.ally() < sim::MAX_PLAYERS && (sealed || connected) && dispatch_task(support, v, out);
 }
-bool CommanderBot::State::step_ally_defense(const BotView& v, Orders& out) { return team_on(v) && ally_defense(v, out); }
+bool CommanderBot::State::step_ally_defense(const BotView& v, GatedOrders& out) { return team_on(v) && ally_defense(v, out); }
 // Phase 22: Workers walking to an ally's skirmish lost the food race on open maps (TINY, GAUNTLET 2v2). On bridged
 // and sealed maps assist() only answers raids on the ally's hill, and ISLANDS needs that.
-bool CommanderBot::State::step_assist(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_assist(const BotView& v, GatedOrders& out) {
     return v.ally() < sim::MAX_PLAYERS && (sealed || connected) && assist(v, out);
 }
-bool CommanderBot::State::step_breakout(const BotView& v, Orders& out) { return !breakouts.empty() && breakout(v, out); }
+bool CommanderBot::State::step_breakout(const BotView& v, GatedOrders& out) { return !breakouts.empty() && breakout(v, out); }
 
 // Avoid competing flight plans while a pilot owns the launch site.
-bool CommanderBot::State::step_pilot_hold(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_pilot_hold(const BotView& v, GatedOrders& out) {
     if (connected || std::none_of(breakouts.begin(), breakouts.end(), [](const Breakout& r) { return r.pilot; })) return false;
     if (!deposit(v, out)) economy(v, out);
     return true;
 }
 
-bool CommanderBot::State::step_clear_bridge(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_clear_bridge(const BotView& v, GatedOrders& out) {
     return water && (connected || !minefield) && clear_bridge(v, out);
 }
 
 // The harvest step ends every look that reaches it.
-bool CommanderBot::State::step_economy(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_economy(const BotView& v, GatedOrders& out) {
     economy(v, out);
     return true;
 }

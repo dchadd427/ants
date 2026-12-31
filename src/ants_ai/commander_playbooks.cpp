@@ -207,7 +207,7 @@ CommanderBot::State::Tile CommanderBot::State::fire_fallback(const BotView& v, c
 
 // The Fire Ant waits for its escort: it keeps harvesting on our half, or walks back to the nearest
 // escort (else home) when it stands alone in enemy ground.
-bool CommanderBot::State::fire_hold(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::fire_hold(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     ++stats.fire_escort_waits;
     m.action = Action::Harvest;
     m.playbook = false;
@@ -224,7 +224,7 @@ bool CommanderBot::State::fire_hold(const BotView& v, Orders& out, const AntView
 }
 
 // An Escort follows the playbook's Fire Ant and strikes an enemy that closes in on it.
-bool CommanderBot::State::guard_fire(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::guard_fire(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     if (m.recovering || a.holding || a.carried_points) return false;
     const AntView* torch = nullptr;
     for (const auto& o : v.mine()) {
@@ -265,7 +265,7 @@ bool CommanderBot::State::guard_fire(const BotView& v, Orders& out, const AntVie
 
 // Every think while a playbook runs: pull a Bomber off its cut, or a lone Fire Ant out of enemy
 // ground, as soon as an enemy Combat Ant closes in.
-bool CommanderBot::State::playbook_guard(const BotView& v, Orders& out) {
+bool CommanderBot::State::playbook_guard(const BotView& v, GatedOrders& out) {
     if (!playbooks_on(v)) return false;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];

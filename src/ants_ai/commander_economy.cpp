@@ -92,7 +92,7 @@ CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, 
     return Owner::Harvest;
 }
 
-void CommanderBot::State::economy(const BotView& v, Orders& out) {
+void CommanderBot::State::economy(const BotView& v, GatedOrders& out) {
     // One owner per ant: a carrier is the doorway's and the harvest's, an ant a ledger task holds is that task's,
     // and every other ant is the harvest's unless harvest_owner names another owner, which reserves it.
     for (const auto& a : v.mine()) {
@@ -199,7 +199,7 @@ bool CommanderBot::State::reserve_released(const BotView& v) const {
     return v.eggs() && !v.hatching() && v.mine().size() <= 2 && v.score() < 200;
 }
 
-bool CommanderBot::State::keep_reserve(const BotView& v, Orders& out) {
+bool CommanderBot::State::keep_reserve(const BotView& v, GatedOrders& out) {
     // An ant that ate a Cheerio walks back to it after banking. Stop it once,
     // so HarvestTask can send it to ordinary food.
     for (const auto& a : v.mine()) {

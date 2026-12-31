@@ -15,6 +15,18 @@
 #include "commander_util.hpp"
 
 namespace ants::ai {
+
+// Exclusive publication gate for GatedOrders (defined only in this translation unit).
+struct CommanderOrderGate {
+    static void publish(GatedOrders& out, const Intent& intent) { out.raw_.edit().push_back(intent); }
+    static void publish_chain(GatedOrders& out, uint32_t ant, const std::vector<ChainStep>& clicks, Priority priority) {
+        out.raw_.chain(ant, clicks, priority);
+    }
+    static void replace_all(GatedOrders& out, Orders&& replacement) {
+        out.raw_.edit() = std::move(replacement.edit());
+    }
+};
+
 namespace {
 
 GateTask::Params guiding(const BotContext& context, const CommanderParams& params) {
@@ -393,7 +405,7 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
     return true;
 }
 
-bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, const Orders* batch) {
+bool CommanderBot::State::issue(const BotView& v, GatedOrders& out, Intent intent, const Orders* batch) {
     last_issue_detoured = false;
     last_issued_ants.clear();
     bool detoured = false;
@@ -452,10 +464,10 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
             if (trace) trace_decision(v, intent, proposed, "chain_apm", detoured);
             return false;
         }
-        out.chain(c.ants.front(), clicks, intent.priority);
+        CommanderOrderGate::publish_chain(out, c.ants.front(), clicks, intent.priority);
         chain_left = clicks.size();
     } else {
-        out.edit().push_back(intent);
+        CommanderOrderGate::publish(out, intent);
     }
     // Issue #794 Stage 1C: only an admitted click (filters, detour, chain and budget all passed) names its ants.
     last_issued_ants = c.ants;
@@ -683,15 +695,16 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
     }
     if (!v.has_grid() || !v.map()) return;
     if (s.trace) s.trace_step = "none";                      // (Issue #794 provenance only)
-    s.run(v, orders);
+    GatedOrders gated(orders);
+    s.run(v, gated);
     // The 187 hill is closed and its rally clicks only spent the fight budget.
     // Phase 22: a 2v2 colony on open ground spends those clicks on its ants instead. Bridged and sealed maps keep
     // them (ISLANDS 2v2, seeds 31-90: 28 of 120 with them, 21 without).
     const bool opening_island = s.island_token_map && s.sealed && v.tick() < 1200u;
-    if (!opening_island && orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
+    if (!opening_island && gated.empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
         v.game_mode() != sim::GameMode::Kills187 && (v.ally() >= sim::MAX_PLAYERS || s.sealed || s.connected)) {
         if (s.trace) s.trace_step = "hill_points";
-        s.hill_points(v, orders);
+        s.hill_points(v, gated);
     }
     // Issue #242 / Phase 26.5: Hard-bot real mud-humping (MudHump) parity in CommanderBot.
     // Runs every look so tile-entry timestamps, move goals, and token headroom stay synchronized, while passing

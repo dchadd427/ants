@@ -102,7 +102,7 @@ bool CommanderBot::State::attacking_squad(uint32_t enemy, const std::vector<cons
     });
 }
 
-bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
+bool CommanderBot::State::retaliate(const BotView& v, GatedOrders& out) {
     const auto& home = v.map()->hill(v.seat());
     for (const auto& a : v.mine()) {
         const auto it = struck.find(a.id);
@@ -195,7 +195,7 @@ bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::contact(const BotView& v, Orders& out) {
+bool CommanderBot::State::contact(const BotView& v, GatedOrders& out) {
     // An escort formation owns the next strike while it can field a pair.
     if (v.tick() < next_contact || (can_escort && v.ally() >= sim::MAX_PLAYERS && !sealed)) return false;
     std::vector<const AntView*> targets;
@@ -239,7 +239,7 @@ bool CommanderBot::State::contact(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
+bool CommanderBot::State::claim_adjacent(const BotView& v, GatedOrders& out) {
     // With an active land supply team, leave recruitment to team_supplies.
     if (v.ally() < sim::MAX_PLAYERS && !sealed && !connected && !v.piles().empty()) return false;
     for (const auto& a : v.mine()) {
@@ -286,7 +286,7 @@ bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
+bool CommanderBot::State::hunt(const BotView& v, GatedOrders& out) {
     const auto& map = *v.map();
     const bool spare_workers = !params.team_worker_fights && team_on(v);
     // Phase 23 (combat_harvest): a Combat Ant may peel off its walk to food for a valuable enemy on its leash.

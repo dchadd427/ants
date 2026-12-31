@@ -125,7 +125,7 @@ bool CommanderBot::State::base_threat(const BotView& v, Tile t) const {
     return commander_base_threat(v, t, static_cast<int32_t>(params.base_bomb_guard));
 }
 
-bool CommanderBot::State::base_abort(const BotView& v, Orders& out) {
+bool CommanderBot::State::base_abort(const BotView& v, GatedOrders& out) {
     if (base_target.x < 0) return false;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];

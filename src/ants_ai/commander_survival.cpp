@@ -374,7 +374,7 @@ void CommanderBot::State::update_fire_cage(const BotView& v) {
     if (!was_caged) next_plan = 0;
 }
 
-bool CommanderBot::State::step_cage_breach(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_cage_breach(const BotView& v, GatedOrders& out) {
     if (!params.cage_breach || v.game_mode() == sim::GameMode::Kills187) return false;
     if (!fire_caged && !cage_alert) return false;
     const auto& home = v.map()->hill(v.seat());
@@ -740,7 +740,7 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
     return foes >= ours + margin || (a.hp <= 3 && foes > 0);
 }
 
-bool CommanderBot::State::issue_recall_or_stop(const BotView& v, Orders& out, const AntView& a, Tile preferred) {
+bool CommanderBot::State::issue_recall_or_stop(const BotView& v, GatedOrders& out, const AntView& a, Tile preferred) {
     const auto& home = v.map()->hill(v.seat());
     auto try_move = [&](Tile dest) {
         if (dest.x < 0 || dest == a.tile) return false;
@@ -839,7 +839,7 @@ CommanderBot::State::Tile CommanderBot::State::predicted_knock_land(const BotVie
     return e.tile;
 }
 
-bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_leash_chases(const BotView& v, GatedOrders& out) {
     if (v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
 
@@ -1095,7 +1095,7 @@ bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_rush_peel(const BotView& v, GatedOrders& out) {
     if (!params.peel_defense || v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;
@@ -1319,13 +1319,13 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
     return true;
 }
 
-bool CommanderBot::State::step_rescue_ally(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_rescue_ally(const BotView& v, GatedOrders& out) {
     return rescue_ally(v, out);
 }
 
 // Phase 26.4/26.5: Active friendly-ant rescue. Reads rescue_crises (which persists across victim retaliate/retreat)
 // and dispatches 1-2 nearby healthy teammates to collapse 2v1 on the attacker whenever local power outmatches it.
-bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
+bool CommanderBot::State::rescue_ally(const BotView& v, GatedOrders& out) {
     if (!params.peel_defense || v.game_mode() == sim::GameMode::Kills187 || sealed || connected || minefield) return false;
     if (rescue_crises.empty() || v.tick() < rescue_after || !v.map()) return false;
     const auto& home = v.map()->hill(v.seat());
@@ -1576,7 +1576,7 @@ bool CommanderBot::State::strategic_hatch(const BotView& v) const {
     return hatch_pays(hc);
 }
 
-bool CommanderBot::State::ally_cage_rescue(const BotView& v, Orders& out) {
+bool CommanderBot::State::ally_cage_rescue(const BotView& v, GatedOrders& out) {
     if (!params.colony_hygiene || !params.cage_breach || v.ally() >= sim::MAX_PLAYERS ||
         v.game_mode() == sim::GameMode::Kills187 || fire_caged || cage_alert || repairing || locking) return false;
     const auto& theirs = v.map()->hill(v.ally());

@@ -29,7 +29,7 @@ CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
     return it == members.end() ? Role::Economy : it->second.role;
 }
 
-bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
+bool CommanderBot::State::island_orders(const BotView& v, GatedOrders& out) {
     Orders scratch;
     TaskContext context{v, scratch, ledger, profile, *v.map(), v.seat()};
     if (!crossing.probe(context)) {
@@ -153,7 +153,7 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
            (params.island_survival && haul(v, out)) || dispatch_task(ferry, v, out) || dispatch_task(traps, v, out);
 }
 
-bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
+bool CommanderBot::State::deposit(const BotView& v, GatedOrders& out) {
     if (!v.hill_enterable()) return false;
     if (guide) {
         if (v.tick() < next_focus) return false;
@@ -171,7 +171,7 @@ bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& out) {
+bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, GatedOrders& out) {
     Orders candidates;
     TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
     task.step(context);
@@ -266,7 +266,7 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     return !out.intents().empty();
 }
 
-bool CommanderBot::State::dispatch_explore(const BotView& v, Orders& out) {
+bool CommanderBot::State::dispatch_explore(const BotView& v, GatedOrders& out) {
     Orders candidates;
     TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
     explore.step(context);

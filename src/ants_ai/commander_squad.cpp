@@ -114,7 +114,7 @@ void CommanderBot::State::update_defense(const BotView& v) {
     can_escort = ready >= 2;
 }
 
-bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
+bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters) {
     const AntView* prey = nullptr;
     bool any_knockback = false;
     bool hold_knockback_target = false;
@@ -423,7 +423,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     return strike_prey(pack);
 }
 
-bool CommanderBot::State::combat(const BotView& v, Orders& out) {
+bool CommanderBot::State::combat(const BotView& v, GatedOrders& out) {
     std::vector<uint32_t> pack;
     std::vector<const AntView*> fighters;
     const bool brawl = v.game_mode() == sim::GameMode::Kills187;

@@ -5,28 +5,28 @@
 
 namespace ants::ai {
 
-bool CommanderBot::State::step_team_supplies(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_team_supplies(const BotView& v, GatedOrders& out) {
     return !sealed && v.ally() < sim::MAX_PLAYERS && team_supplies(v, out);
 }
 
 // Dedicated escort and long-haul openings already recruit their own scouts.
-bool CommanderBot::State::step_utility(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_utility(const BotView& v, GatedOrders& out) {
     return !sealed && !minefield && ((!escort_opening && !long_haul) || v.ally() < sim::MAX_PLAYERS) && utility(v, out);
 }
 
-bool CommanderBot::State::step_reset_trapped(const BotView& v, Orders& out) { return reset_trapped(v, out); }
-bool CommanderBot::State::step_pocket(const BotView& v, Orders& out) { return sealed && minefield && pocket(v, out); }
+bool CommanderBot::State::step_reset_trapped(const BotView& v, GatedOrders& out) { return reset_trapped(v, out); }
+bool CommanderBot::State::step_pocket(const BotView& v, GatedOrders& out) { return sealed && minefield && pocket(v, out); }
 
 // Phase 16: a land-side blow drowns a non-Swimmer at any HP. Score play only:
 // in 187 the extra clicks cost more brawls than the drownings won.
-bool CommanderBot::State::step_drown(const BotView& v, Orders& out) { return drown(v, out, drown_fighters(v)); }
+bool CommanderBot::State::step_drown(const BotView& v, GatedOrders& out) { return drown(v, out, drown_fighters(v)); }
 
 // Phase 21: an enemy Fire Ant we outmatch goes first: it is the only ant that puts our walls out.
-bool CommanderBot::State::step_hunt_torch(const BotView& v, Orders& out) { return hunt_torch(v, out); }
-bool CommanderBot::State::step_hunt(const BotView& v, Orders& out) { return !escort_opening && hunt(v, out); }
+bool CommanderBot::State::step_hunt_torch(const BotView& v, GatedOrders& out) { return hunt_torch(v, out); }
+bool CommanderBot::State::step_hunt(const BotView& v, GatedOrders& out) { return !escort_opening && hunt(v, out); }
 
 // An idle Thief whose raid closed goes back to the economy (and takes a hat beside it).
-bool CommanderBot::State::step_free_thieves(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_free_thieves(const BotView& v, GatedOrders& out) {
     if (raid.x < 0) return false;
     if (island_token_map && sealed) return false;
     for (const auto& a : v.mine()) {
@@ -40,27 +40,27 @@ bool CommanderBot::State::step_free_thieves(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::step_finish(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_finish(const BotView& v, GatedOrders& out) {
     if (island_token_map && sealed) return false;
     return (lockout || pursuit) && finish(v, out);
 }
 
 // A lockout or a pursuit: nothing but the harvest after finish().
-bool CommanderBot::State::step_lockout_hold(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_lockout_hold(const BotView& v, GatedOrders& out) {
     if (island_token_map && sealed) return false;
     if (!lockout && !pursuit) return false;
     if (!deposit(v, out)) economy(v, out);
     return true;
 }
 
-bool CommanderBot::State::step_route_food(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_route_food(const BotView& v, GatedOrders& out) {
     return std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& bomb) {
         return bomb.owner != v.seat() && bomb.owner != v.ally();
     }) && route_food(v, out);
 }
 
 // Keep a loaded pilot's route alive even after another island opens.
-bool CommanderBot::State::step_loaded_pilot(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_loaded_pilot(const BotView& v, GatedOrders& out) {
     if (minefield || islands.flights().empty()) return false;
     for (const auto& a : v.mine()) {
         if (a.holding && a.type == Type::Bomber && ready_after_blast(a) && !v.has_pending_path(a.id) &&
@@ -71,7 +71,7 @@ bool CommanderBot::State::step_loaded_pilot(const BotView& v, Orders& out) {
 }
 
 // A sealed island owns the rest of the look.
-bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_sealed(const BotView& v, GatedOrders& out) {
     if (!sealed) return false;
     if (params.island_survival && !minefield && step_hatch(v, out)) return true;
     const bool recruiting = crossing.active() && !islands.token_groups().empty();
@@ -92,7 +92,7 @@ bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
     return true;
 }
 
-bool CommanderBot::State::step_deposit(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_deposit(const BotView& v, GatedOrders& out) {
     if (params.cage_breach && fire_caged) {
         const bool any_bankable = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return (a.holding || a.carried_points) && (a.type == Type::Fire || can_reach_home(v, a));
@@ -101,9 +101,9 @@ bool CommanderBot::State::step_deposit(const BotView& v, Orders& out) {
     }
     return deposit(v, out);
 }
-bool CommanderBot::State::step_island_orders(const BotView& v, Orders& out) { return island_orders(v, out); }
+bool CommanderBot::State::step_island_orders(const BotView& v, GatedOrders& out) { return island_orders(v, out); }
 
-bool CommanderBot::State::step_long_haul(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_long_haul(const BotView& v, GatedOrders& out) {
     if (!long_haul) return false;
     raiders.set_launching(true);
     // Give scouts six seconds to claim tokens. Keep the rest hauling
@@ -112,12 +112,12 @@ bool CommanderBot::State::step_long_haul(const BotView& v, Orders& out) {
     return dispatch_task(raiders, v, out) || (recruiting_scouts && pickup(v, out));
 }
 
-bool CommanderBot::State::step_combat(const BotView& v, Orders& out) { return combat(v, out); }
+bool CommanderBot::State::step_combat(const BotView& v, GatedOrders& out) { return combat(v, out); }
 // Phase 23: a free Combat Ant harvests where the enemy harvests: it scores and brawls on the same trip.
-bool CommanderBot::State::step_contest_harvest(const BotView& v, Orders& out) { return contest_harvest(v, out); }
-bool CommanderBot::State::step_playbook_guard(const BotView& v, Orders& out) { return params.playbooks && playbook_guard(v, out); }
+bool CommanderBot::State::step_contest_harvest(const BotView& v, GatedOrders& out) { return contest_harvest(v, out); }
+bool CommanderBot::State::step_playbook_guard(const BotView& v, GatedOrders& out) { return params.playbooks && playbook_guard(v, out); }
 // Phase 22: a duel Worker near a Bomber hat takes it. Phase 21: put a free Bomber to work.
-bool CommanderBot::State::step_bomber_meta(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_bomber_meta(const BotView& v, GatedOrders& out) {
     if (trace) trace_pickup_path = "grab_bomber";            // (provenance only: the path that authorises a hat click)
     const bool grabbed = grab_bomber(v, out);
     if (trace) trace_pickup_path = nullptr;
@@ -125,7 +125,7 @@ bool CommanderBot::State::step_bomber_meta(const BotView& v, Orders& out) {
 }
 
 // Each specialist role (Bomber, Thief, Fire Ant, Swimmer, escort) works its own site.
-bool CommanderBot::State::step_specialists(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_specialists(const BotView& v, GatedOrders& out) {
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
@@ -149,7 +149,7 @@ bool CommanderBot::State::step_specialists(const BotView& v, Orders& out) {
 
 // Phase 22: a 2v2 colony hatches its fourth Worker like StandardBot (team_hatch_cap).
 // Phase 26: strategic replacement hatching down to 2400 ticks left, fire-cage bank denial, and ISLANDS hatching.
-bool CommanderBot::State::step_hatch(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_hatch(const BotView& v, GatedOrders& out) {
     const bool ok = (params.colony_hygiene || params.island_survival || params.cage_breach)
         ? strategic_hatch(v)
         : (v.mine().size() < (v.ally() < sim::MAX_PLAYERS ? params.team_hatch_cap : 3u) &&
@@ -166,6 +166,6 @@ bool CommanderBot::State::step_hatch(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::step_pickup(const BotView& v, Orders& out) { return !long_haul && pickup(v, out); }
+bool CommanderBot::State::step_pickup(const BotView& v, GatedOrders& out) { return !long_haul && pickup(v, out); }
 
 }  // namespace ants::ai

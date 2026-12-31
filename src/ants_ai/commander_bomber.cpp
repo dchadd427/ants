@@ -50,7 +50,7 @@ bool CommanderBot::State::bomber_hat(const BotView& v, const PowerUpView& p) con
 }
 
 // Phase 21: our harvesting Bomber defuses, bombs a fight or mines the perimeter, in that order.
-bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
+bool CommanderBot::State::bomber_meta(const BotView& v, GatedOrders& out) {
     // Phase 23: a Bomber walking to an enemy doorway that a threat closes on gives it up first. Phase 23.1: before
     // bomber_free, so a colony that fell below three ants mid-walk still pulls its Bomber back.
     if (params.base_bomb && base_abort(v, out)) return true;
@@ -171,7 +171,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
 
 // Phase 22: Phase 21 duels took a Bomber hat only within 10 tiles of the hill and only with an idle Worker,
 // which on TREASURE meant no Bomber at all. A Worker already near a hat during its work takes it now.
-bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
+bool CommanderBot::State::grab_bomber(const BotView& v, GatedOrders& out) {
     if (!params.bomb_duel_near || v.ally() < sim::MAX_PLAYERS || !bomber_free(v) || v.tick() < params.bomb_duel_after ||
         pickup_after[Type::Bomber] > v.tick()) return false;
     if (std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Bomber; })) return false;

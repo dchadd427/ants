@@ -18,7 +18,7 @@ using commander_paths::Routes;
 
 }  // namespace
 
-bool CommanderBot::State::hill_points(const BotView& v, Orders& out) {
+bool CommanderBot::State::hill_points(const BotView& v, GatedOrders& out) {
     const auto& h = v.map()->hill(v.seat());
     if (!v.rally_rules() || !h.present || v.tick() < next_focus) return false;
     auto send = [&](Tile t, bool queue) {
@@ -160,7 +160,7 @@ bool CommanderBot::State::raid_open(const BotView& v, const AntView& a) const {
 
 // Follow the live approach to an enemy hill. An existing land connection
 // beats digging. A defensive cut must lie on a complete, dry route.
-bool CommanderBot::State::finish(const BotView& v, Orders& out) {
+bool CommanderBot::State::finish(const BotView& v, GatedOrders& out) {
     const auto& map = *v.map();
     const auto& home = map.hill(v.seat());
     if (!home.present || home.starts.empty()) return false;
@@ -285,7 +285,7 @@ bool CommanderBot::State::heal_route(const BotView& v, const AntView& a, Tile& d
     return destination != home.entrance;
 }
 
-bool CommanderBot::State::route_food(const BotView& v, Orders& out) {
+bool CommanderBot::State::route_food(const BotView& v, GatedOrders& out) {
     const auto& home = v.map()->hill(v.seat());
     if (!home.present || v.piles().empty() || !v.hill_enterable()) return false;
     if (std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
@@ -365,7 +365,7 @@ bool CommanderBot::State::route_food(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::reset_trapped(const BotView& v, Orders& out) {
+bool CommanderBot::State::reset_trapped(const BotView& v, GatedOrders& out) {
     const auto& home = v.map()->hill(v.seat());
     if (v.game_mode() != sim::GameMode::HighestScore || !home.present || !v.hill_enterable()) return false;
     if (reset_sent) {

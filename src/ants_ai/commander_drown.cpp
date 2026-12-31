@@ -69,7 +69,7 @@ CommanderBot::State::Tile CommanderBot::State::drown_stand(const BotView& v, con
     return best;
 }
 
-bool CommanderBot::State::drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
+bool CommanderBot::State::drown(const BotView& v, GatedOrders& out, const std::vector<const AntView*>& fighters) {
     // A blow from the land side throws a non-Swimmer into water and drowns it at
     // any HP. Strike from such a tile at once, or step onto one first.
     const auto& grid = v.grid();

@@ -11,7 +11,7 @@ namespace ants::ai {
 
 using commander_util::power;
 
-bool CommanderBot::State::repair(const BotView& v, Orders& out) {
+bool CommanderBot::State::repair(const BotView& v, GatedOrders& out) {
     if (!repairing) return false;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
@@ -51,7 +51,7 @@ bool CommanderBot::State::repair(const BotView& v, Orders& out) {
     return false;
 }
 
-bool CommanderBot::State::cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action) {
+bool CommanderBot::State::cast(const BotView& v, GatedOrders& out, const AntView& a, Member& m, Tile site, Action action) {
     // Raid clicks name a mound, not an adjacent construction tile.
     if (site.x < 0 || (action != Action::Raid && cast_threatened(v, a, site))) {
         m.action = Action::Harvest;
@@ -71,7 +71,7 @@ bool CommanderBot::State::cast(const BotView& v, Orders& out, const AntView& a, 
     return true;
 }
 
-bool CommanderBot::State::release_thief(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::release_thief(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     m.role = Role::Economy;
     m.action = Action::Harvest;
     m.retry = 0;
@@ -85,7 +85,7 @@ bool CommanderBot::State::release_thief(const BotView& v, Orders& out, const Ant
     return false;
 }
 
-bool CommanderBot::State::thief(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::thief(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     if (!raid_open(v, a)) return release_thief(v, out, a, m);
     if (m.action == Action::Raid) {
         m.action = Action::Harvest;
@@ -99,7 +99,7 @@ bool CommanderBot::State::thief(const BotView& v, Orders& out, const AntView& a,
     return false;
 }
 
-bool CommanderBot::State::firefighter(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::firefighter(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     if (repairing) return false;
     if (plan.goal == ColonyGoal::Breach) {
         return cast(v, out, a, m, v.grid().has_fire_at(fire) ? fire : Tile{-1, -1}, Action::Extinguish);
@@ -132,11 +132,11 @@ bool CommanderBot::State::firefighter(const BotView& v, Orders& out, const AntVi
     return true;
 }
 
-bool CommanderBot::State::swimmer(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::swimmer(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     return cast(v, out, a, m, bridge, Action::Bridge);
 }
 
-bool CommanderBot::State::bomber(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::bomber(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     if (m.action == Action::Return) {
         m.action = Action::Harvest;
         return false;
@@ -188,7 +188,7 @@ bool CommanderBot::State::bomber(const BotView& v, Orders& out, const AntView& a
     return true;
 }
 
-bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
+bool CommanderBot::State::pickup(const BotView& v, GatedOrders& out) {
     if (long_haul) {
         // A ring of tokens can block a central Thief. Follow the first
         // pickup with its neighbour before releasing the ant to harvest.

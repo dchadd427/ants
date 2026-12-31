@@ -201,7 +201,7 @@ bool CommanderBot::State::torch_at_ring(const AntView& a) const {
 
 // Phase 24.1: the Fire Ant waits a few tiles off a shut ring, on the side it comes from; torch() lights a wall
 // once it goes out. Nothing else may take it meanwhile (harvest_owner: Owner::Standby).
-bool CommanderBot::State::torch_standby(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::torch_standby(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     m.action = Action::Harvest;
     // Phase 25: a dying wall with no enemy near it is put out and lit again fresh, instead of waiting for it to go out.
     if (lock_refresh_on(v) && ring_work(v, out, a, m, lock_hold, lock_guard)) return true;
@@ -223,7 +223,7 @@ bool CommanderBot::State::torch_standby(const BotView& v, Orders& out, const Ant
 }
 
 // The Fire Ant on a lock: it lights the next open tile, or backs off when caught alone.
-bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a, Member& m) {
+bool CommanderBot::State::torch(const BotView& v, GatedOrders& out, const AntView& a, Member& m) {
     if (repairing || plan.goal == ColonyGoal::Breach) return firefighter(v, out, a, m);
     if (a.hp <= 5 && enemy_fighter_near(v, a.tile, 3) && escorts_near(v, a) == 0) {
         m.action = Action::Harvest;
@@ -269,7 +269,7 @@ bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a,
 }
 
 // Free Combat Ants strike an enemy Fire Ant they outmatch: it is the only ant that puts our walls out.
-bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
+bool CommanderBot::State::hunt_torch(const BotView& v, GatedOrders& out) {
     if (!params.torch_lock || !params.torch_hunt_reach || v.game_mode() == sim::GameMode::Kills187 || v.tick() < torch_hunt_after)
         return false;
     const auto reach = static_cast<int32_t>(params.torch_hunt_reach);

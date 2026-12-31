@@ -10,7 +10,7 @@
 
 namespace ants::ai {
 
-bool CommanderBot::State::step_connected(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_connected(const BotView& v, GatedOrders& out) {
     if (!connected) return false;
     if (params.island_survival) {
         // Phase 26 (#724): keep bridge/Swimmer tempo first, then allow hatching, doorstep defense, ferry, drown, economy.
@@ -45,11 +45,11 @@ bool CommanderBot::State::step_connected(const BotView& v, Orders& out) {
     return true;
 }
 
-bool CommanderBot::State::step_headon(const BotView& v, Orders& out) { return dispatch_task(headon, v, out); }
+bool CommanderBot::State::step_headon(const BotView& v, GatedOrders& out) { return dispatch_task(headon, v, out); }
 
 // A queue backing up across consecutive water tiles can cancel a
 // worker's return loop. Allow normal gate waits and ferry trips.
-bool CommanderBot::State::step_bank_connected(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_bank_connected(const BotView& v, GatedOrders& out) {
     const auto& home = v.map()->hill(v.seat());
     for (const auto& a : v.mine()) {
         if ((!a.holding && !a.carried_points) || !ready_after_blast(a) ||
@@ -75,16 +75,16 @@ std::ptrdiff_t swimmer_count(const BotView& v) {
 }
 }  // namespace
 
-bool CommanderBot::State::step_swimmer_reinforce(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_swimmer_reinforce(const BotView& v, GatedOrders& out) {
     if (swimmer_count(v) >= 2) return false;
     tactics.wants[static_cast<size_t>(Type::Swimmer)] = 3;
     return reinforce(v, out) || dispatch_task(tokens, v, out);
 }
-bool CommanderBot::State::step_widen(const BotView& v, Orders& out) { return swimmer_count(v) >= 3 && widen(v, out); }
-bool CommanderBot::State::step_extend_crossing(const BotView& v, Orders& out) { return extend_crossing(v, out); }
+bool CommanderBot::State::step_widen(const BotView& v, GatedOrders& out) { return swimmer_count(v) >= 3 && widen(v, out); }
+bool CommanderBot::State::step_extend_crossing(const BotView& v, GatedOrders& out) { return extend_crossing(v, out); }
 
 // Protect returning cargo and our hill from intruders (Phase 26.2: also guards sealed ISLANDS with Swimmers).
-bool CommanderBot::State::step_cargo_guard(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_cargo_guard(const BotView& v, GatedOrders& out) {
     if (!params.island_survival && v.score() <= 0) return false;
     if (params.island_survival && v.tick() < guard_after) return false;
     const auto& home = v.map()->hill(v.seat());
@@ -162,7 +162,7 @@ bool CommanderBot::State::step_cargo_guard(const BotView& v, Orders& out) {
 }
 
 // Let long ferry trips repeat. Staging clicks cancel the return loop.
-bool CommanderBot::State::step_ferry(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_ferry(const BotView& v, GatedOrders& out) {
     return haul(v, out) || reinforce(v, out) || dispatch_task(ferry, v, out) || island_orders(v, out);
 }
 
@@ -170,7 +170,7 @@ bool CommanderBot::State::step_ferry(const BotView& v, Orders& out) {
 // Runs PlugTask for home-touching plugs, plus a detached-island chokepoint check (e.g. a dropped hat sealing a
 // 1-tile bridge/corridor on ISLANDS) using the legal engine pick-up sequence (`Orders::pick_up`) while strictly
 // sparing intact island token-group Swimmer rows and enemy-camped hats.
-bool CommanderBot::State::step_unplug_powerup(const BotView& v, Orders& out) {
+bool CommanderBot::State::step_unplug_powerup(const BotView& v, GatedOrders& out) {
     if (v.game_mode() == sim::GameMode::Kills187 || v.tick() < 60u || v.powerups().empty() || !v.has_grid() || !v.map()) return false;
     if (dispatch_task(plugs, v, out)) return true;
     const bool any_cantgo = std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {

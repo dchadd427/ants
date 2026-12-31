@@ -46,7 +46,7 @@ void CommanderBot::State::track_approach(const BotView& v, Tile raid_tile) {
 // so the guard stands before the front door is reached. A Thief hovering within the guard radius only gets
 // Combat Ants (kiting it must not pull our Workers off food), and a gate shut by fire walls pulls no Worker
 // for an empty-handed threat outside it.
-bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
+bool CommanderBot::State::guard_hill(const BotView& v, GatedOrders& out) {
     if (!params.thief_guard || v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;

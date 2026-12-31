@@ -183,7 +183,7 @@ void CommanderBot::State::watch_ally_hole(const BotView& v) {
 }
 
 // One Fire Ant at one ring (`centre` is the tile the ring shuts in: the walls' outer side faces away from it).
-bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre) {
+bool CommanderBot::State::ring_work(const BotView& v, GatedOrders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre) {
     const auto& grid = v.grid();
     // The tile to stand on beside wall `w`: outside the ring (no nearer the shut-in centre than the wall itself), walkable,
     // cardinal to the wall before diagonal (a cast needs a cardinal neighbour), then the shortest walk.
@@ -300,7 +300,7 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
 }
 
 // Phase 25: the Fire Ant plan_ring picked keeps that ring.
-bool CommanderBot::State::keep_ring(const BotView& v, Orders& out) {
+bool CommanderBot::State::keep_ring(const BotView& v, GatedOrders& out) {
     const auto& hill = v.map()->hill(ring_side == RingSide::Home ? v.seat() : v.ally());
     if (!hill.present) return false;
     const auto ring = hole_ring(hill);

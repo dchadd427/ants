@@ -8,7 +8,7 @@
 namespace ants::ai {
 
 // Minimize the longer of the two approaches so neither squad opens alone.
-bool CommanderBot::State::joint_opening(const BotView& v, Orders& out) {
+bool CommanderBot::State::joint_opening(const BotView& v, GatedOrders& out) {
     std::vector<uint32_t> pack;
     for (const auto& a : v.mine()) {
         if (a.takes_orders() && !a.holding && !a.carried_points && !v.has_pending_path(a.id) &&
@@ -39,7 +39,7 @@ bool CommanderBot::State::joint_opening(const BotView& v, Orders& out) {
 }
 
 // Aid is local. Never pull a carrier, a patient or a pilot out of its trip.
-bool CommanderBot::State::assist(const BotView& v, Orders& out) {
+bool CommanderBot::State::assist(const BotView& v, GatedOrders& out) {
     const auto& hill = v.map()->hill(v.ally());
     const auto ready = [&](const AntView& a) {
         return a.takes_orders() && !a.holding && !a.carried_points && !pilot(a.id) &&
@@ -125,7 +125,7 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
 
 // A contested drop can be gone by the next idle look. Divert just the
 // nearest empty worker, then let the normal raiding and food tasks resume.
-bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
+bool CommanderBot::State::team_supplies(const BotView& v, GatedOrders& out) {
     if (minefield || v.piles().empty()) return false;
     if (!islands.channels().empty()) {
         // Win a swimming lane early, then keep the other workers on land.
@@ -213,7 +213,7 @@ bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
 
 // Fill missing utility roles from free workers. Leave the normal harvest
 // assignment intact until a pickup actually clears the click filters.
-bool CommanderBot::State::utility(const BotView& v, Orders& out) {
+bool CommanderBot::State::utility(const BotView& v, GatedOrders& out) {
     const AntView* worker = nullptr;
     const PowerUpView* choice = nullptr;
     int best = 1000;
