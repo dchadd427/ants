@@ -284,7 +284,7 @@ CommanderBot::State::AdmitResult CommanderBot::State::admit_ant(const BotView& v
         if (c.type != sim::CommandType::GroupAttack || foe == nullptr) return false;
         const int32_t d = a.tile.chebyshev_dist(foe->tile);
         const auto hit = struck.find(a.id);
-        if (hit != struck.end() && hit->second.enemy == foe->id && d <= 2) return true;
+        if (hit != struck.end() && hit->second.enemy == foe->id && d <= 6) return true;
         return member != nullptr && member->memory.recent_hits >= 2 && d <= 1;
     }();
     const bool is_survival = [&]() -> bool {
@@ -338,7 +338,7 @@ CommanderBot::State::AdmitResult CommanderBot::State::admit_ant(const BotView& v
         (foe->state == sim::UnitState::Flinch || (foe->state == sim::UnitState::Knockback && a.tile.chebyshev_dist(goal) >= 3));
     const bool is_doorway = (a.holding || a.carried_points > 0) && home != nullptr &&
         c.type == sim::CommandType::GroupMove && !intent.pickup &&
-        goal.chebyshev_dist(home->entrance) <= 3 && a.tile.chebyshev_dist(home->entrance) <= 6;
+        goal == home->entrance && a.tile.chebyshev_dist(home->entrance) <= 6;
     const bool is_timed = from_mud_hump || intent.chain != 0u || a.id == active_pilot || is_doorway;
 
     // 2. Central pending-path, already-at-destination, and duplicate heal/same-goal move suppression (Item 1b, no producer timer).
@@ -436,6 +436,17 @@ CommanderBot::State::AdmitResult CommanderBot::State::admit_ant(const BotView& v
     // 7. Live-validated InterruptReason checks for replacing a live Move / Attack / Chain / Stop commitment.
     if (is_survival) return AdmitResult{true, nullptr, InterruptReason::Survival, false, false};  // commit survival escape
     if (is_self_defense) return AdmitResult{true, nullptr, InterruptReason::SelfDefense, false, false};
+
+    // Hostile mine defusal: a Bomber on a routine walk (not heal/pickup/landing/special/attack) clears a live enemy bomb.
+    if (cur.kind == CommitKind::Move && !cur.heal && !cur.pickup && !cur.landing_stage &&
+        c.type == sim::CommandType::GroupSpecial && a.type == Type::Bomber) {
+        const bool hostile_bomb = std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& b) {
+            return b.tile == goal && b.owner != v.seat() && b.owner != v.ally();
+        });
+        if (hostile_bomb) {
+            return AdmitResult{true, nullptr, InterruptReason::Survival, false, false};
+        }
+    }
 
     // TargetInvalid: current victim dead/gone/submerged or pickup gone.
     const AntView* cur_victim = nullptr;
