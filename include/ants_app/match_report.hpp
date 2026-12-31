@@ -77,11 +77,22 @@ struct MatchReport {
         uint32_t raids{0};                                                 // successful home-banked Thief raids in this moment
         uint32_t peak_turn{0};
         uint32_t end_turn{0};
+        enum class FocusKind : uint8_t { Generic, Kill, Bomb, Fire, Raid, Drown };
         struct Focus {
-            uint32_t turn;
-            int32_t x, y;
-            int64_t weight;
+            uint32_t turn{0};
+            int32_t x{0}, y{0};
+            int64_t weight{0};
             bool dramatic{false};  // High-drama physics/climax beat (bomb blast, KO, wipe, hill save, climax peak) -> 0.5x slow-mo
+            // Presentation-only animation timeline (defaults to Generic/0 for synthetic plays; never affects official scoring).
+            FocusKind kind{FocusKind::Generic};
+            uint32_t subject_id{0};                // victim ant id (Kill/Bomb/Fire/Drown) or thief ant id (Raid)
+            uint32_t actor_id{0};                  // killer ant id (Kill/Drown) or thief ant id (Raid)
+            uint32_t vis_start_turn{0};            // turn the visible fatal strike/blast/raid animation begins
+            uint32_t vis_end_turn{0};              // turn the visible death/blast/raid-emerge animation ends
+            uint32_t death_start_turn{0};          // turn victim enters death/drown clip (Kill/Drown)
+            std::array<uint32_t, 3> setup_hits{};  // up to 3 final hits leading up to a Kill (within 140t of fatal strike)
+            uint8_t setup_hit_count{0};
+            bool lethal{false};                    // true for Kills/Drowns and lethal Bomb/Fire traps
         };
         std::vector<Focus> focus{};
         uint32_t watch_turn() const noexcept { return turn > kWatchLeadTurns ? turn - kWatchLeadTurns : 0; }

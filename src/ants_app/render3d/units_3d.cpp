@@ -767,10 +767,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float tx = wt.smooth_tx;
         float tz = wt.smooth_tz;
 
-        // Presentation-only XZ ease for BlownBack / Hit flights (root XZ stripped from pose texture)
+        // Presentation-only XZ ease for BlownBack / Hit flights (root XZ stripped from pose texture).
+        // Drive from sim clip_elapsed_ms when locomotion-driven so 0.5x POTG slow-mo keeps displacement
+        // locked 1:1 with the slowed 3D flight pose instead of finishing early on wall time.
         FlightTrack& ft = flights_[ant.id];
         const bool is_flight_state = (ant.state == ants::sim::UnitState::Knockback ||
                                       ant.state == ants::sim::UnitState::Flinch);
+        const float flight_clock = (ant.loco_clip != 0x7FFEu)
+            ? (static_cast<float>(ant.clip_elapsed_ms) * 0.001f)
+            : time_sec;
         if (ft.last_seen == 0u) {
             ft.prev_tx = base_tx;
             ft.prev_tz = base_tz;
@@ -783,14 +788,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 ft.start_tz = ft.prev_tz;
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
-                ft.start_time = time_sec;
+                ft.start_time = flight_clock;
                 ft.duration = (ant.state == ants::sim::UnitState::Knockback) ? 0.40f : 0.22f;
             } else if (ft.active) {
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
             }
             if (ft.active) {
-                const float elapsed = time_sec - ft.start_time;
+                const float elapsed = flight_clock - ft.start_time;
                 if (elapsed >= ft.duration || elapsed < 0.0f) {
                     ft.active = false;
                 } else {

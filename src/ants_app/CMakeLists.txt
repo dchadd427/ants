@@ -144,6 +144,7 @@ add_library(ants_app STATIC
     application_game_menu.cpp
     game_menu.cpp
     application_replay.cpp
+    application_potg.cpp
     auto_camera.cpp
     others_view.cpp
     application_maps.cpp

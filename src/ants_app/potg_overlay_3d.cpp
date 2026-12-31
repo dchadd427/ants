@@ -112,15 +112,16 @@ PotgOverlayLayout compute_potg_overlay_layout(int32_t canvas_w, int32_t canvas_h
         return layout;
     }
 
-    const int32_t width = std::min(440, canvas_w - 16);
+    const int32_t width = std::min(680, canvas_w - 16);
     const int32_t left = (canvas_w - width) / 2;
-    layout.banner = {left, 6, width, 38};
-    layout.accent_bar = {left + 2, 9, 3, 28};
-    layout.progress_track = {left + 2, 40, width - 4, 2};
-    const int32_t side = width >= 400 ? 110 : 72;
-    layout.skip_btn = {left + width - side, 8, side - 4, 30};
-    layout.name_box = {left + 9, 8, side - 10, 30};
-    layout.eyebrow_box = {left + side, 8, width - 2 * side, 30};
+    layout.banner = {left, 6, width, 40};
+    layout.accent_bar = {left + 2, 9, 3, 30};
+    layout.progress_track = {left + 2, 42, width - 4, 2};
+    const int32_t side = width >= 500 ? 114 : 88;
+    layout.skip_btn = {left + width - side, 8, side - 4, 32};
+    layout.name_box = {left + 9, 8, side - 10, 32};
+    layout.eyebrow_box = {left + side, 8, width - 2 * side, 15};
+    layout.summary_box = {left + side, 24, width - 2 * side, 16};
     return layout;
 }
 
@@ -264,8 +265,17 @@ void render_potg_overlay_3d(IRenderer& r, const PotgOverlayState& state, const P
     r.fill_rect(bar.right(), bar.y, 4, bar.h, with_alpha(team, 48));
     r.fill_rect(bar.right() + 4, bar.y, 6, bar.h, with_alpha(team, 20));
 
-    draw_label(r, layout.eyebrow_box, "PLAY OF THE GAME", FontSize::Px14, kGold, true);
-    std::string left_label = state.player_name;
+    draw_label(r, layout.eyebrow_box, "PLAY OF THE GAME", FontSize::Px12, kGold, true);
+    const std::string banner_text = !state.banner_summary.empty()
+        ? state.banner_summary
+        : (!state.player_name.empty() && !state.summary_line.empty()
+            ? (state.player_name + ": " + state.summary_line)
+            : (!state.summary_line.empty() ? state.summary_line : state.player_name));
+    if (!banner_text.empty()) {
+        draw_label(r, entering(layout.summary_box), banner_text, FontSize::Px12, kTextPrimary, true);
+    }
+
+    std::string left_label = "1x";
     ColorRGBA left_color = kTextSecondary;
     if (state.slow_motion) {
         if (state.playback_speed <= 0.60f) {
@@ -283,6 +293,15 @@ void render_potg_overlay_3d(IRenderer& r, const PotgOverlayState& state, const P
         std::snprintf(speed_buf, sizeof(speed_buf), ">> %.1fx", static_cast<double>(shown_speed));
         left_label = speed_buf;
         left_color = kGold;
+    } else {
+        const float shown_speed = state.playback_speed > 0.05f ? state.playback_speed : 1.0f;
+        if (std::abs(shown_speed - 1.0f) < 0.05f) {
+            left_label = "1x";
+        } else {
+            char speed_buf[24];
+            std::snprintf(speed_buf, sizeof(speed_buf), "%.1fx", static_cast<double>(shown_speed));
+            left_label = speed_buf;
+        }
     }
     draw_label(r, entering(layout.name_box), left_label, FontSize::Px12, left_color, true);
 

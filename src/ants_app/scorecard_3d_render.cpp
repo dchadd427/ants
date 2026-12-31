@@ -382,27 +382,13 @@ void draw_play_section(IRenderer& r,
     draw_text_shadowed(r, fit_text(r, hdr, tw, FontSize::Px10), tx, cy, kGold, FontSize::Px10, tw);
     cy += 16;
 
-    // Line 1: who + combat kills / heist loot + duration (never prints "0 kills", adapts font/phrasing to avoid awkward truncation)
-    const std::string seat_prefix = m.seat_name(play.seat) + ": ";
-    const std::string loot_str = scorecard_grouped_number(play.loot_stolen) + (play.loot_stolen == 1 ? " pt" : " pts");
-    std::string base = seat_prefix;
-    if (play.kills == 0u && play.loot_stolen > 0) {
-        base += "stole " + loot_str;
-    } else if (play.kills > 0u && play.loot_stolen > 0) {
-        base += (play.kills == 1u ? std::string("1 kill") : (std::to_string(play.kills) + " kills")) +
-                " & stole " + loot_str;
-    } else if (play.kills > 0u) {
-        base += scorecard_kills_label(play.kills);
-    } else {
-        base += (play.bonuses & MatchReport::kBombChain) != 0u ? "bomb chain" : "clutch play";
-    }
-    const std::string dur_long = play.seconds > 0u
-        ? (" in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs"))
-        : std::string();
+    // Line 1: who + combat kills / heist loot + duration (shared verbatim with the POTG top banner)
+    const std::string hero_name = m.seat_name(play.seat);
+    const std::string base = scorecard_play_headline(play, hero_name, false);
+    const std::string full = scorecard_play_headline(play, hero_name, true);
     const std::string dur_short = play.seconds > 0u
         ? (" (" + std::to_string(play.seconds) + "s)")
         : std::string();
-    const std::string full = base + dur_long;
 
     FontSize line1_font = FontSize::Px14;
     std::string line1_draw;
@@ -414,7 +400,7 @@ void draw_play_section(IRenderer& r,
     } else if (!dur_short.empty() && r.get_text_width(base + dur_short, FontSize::Px12) <= tw) {
         line1_font = FontSize::Px12;
         line1_draw = base + dur_short;
-    } else if (!dur_long.empty() && r.get_text_width(base, FontSize::Px12) <= tw) {
+    } else if (play.seconds > 0u && r.get_text_width(base, FontSize::Px12) <= tw) {
         line1_font = FontSize::Px12;
         line1_draw = base;
     } else {

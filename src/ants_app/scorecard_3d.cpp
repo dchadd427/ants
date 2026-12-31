@@ -437,6 +437,27 @@ std::string scorecard_kills_label(uint32_t kills) {
     }
 }
 
+std::string scorecard_play_headline(const MatchReport::Play& play,
+                                    const std::string& player_name,
+                                    bool include_duration) {
+    const std::string loot_str = scorecard_grouped_number(play.loot_stolen) + (play.loot_stolen == 1 ? " pt" : " pts");
+    std::string out = player_name.empty() ? std::string() : (player_name + ": ");
+    if (play.kills == 0u && play.loot_stolen > 0) {
+        out += "stole " + loot_str;
+    } else if (play.kills > 0u && play.loot_stolen > 0) {
+        out += (play.kills == 1u ? std::string("1 kill") : (std::to_string(play.kills) + " kills")) +
+               " & stole " + loot_str;
+    } else if (play.kills > 0u) {
+        out += scorecard_kills_label(play.kills);
+    } else {
+        out += (play.bonuses & MatchReport::kBombChain) != 0u ? "bomb chain" : "clutch play";
+    }
+    if (include_duration && play.seconds > 0u) {
+        out += " in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs");
+    }
+    return out;
+}
+
 std::string scorecard_thief_detail(const ScorecardModal& modal) {
     const MatchReport& rep = modal.report();
     const int64_t n = rep.top_thief.value;

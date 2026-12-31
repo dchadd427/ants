@@ -1064,8 +1064,8 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(inside(l.banner, cw, ch));
             ASSERT_LE(l.banner.bottom(), 48);
             ASSERT_EQ(l.banner.x * 2 + l.banner.w, cw);
-            const std::array<LayoutRect, 5> parts = {{
-                l.accent_bar, l.eyebrow_box, l.name_box, l.skip_btn, l.progress_track
+            const std::array<LayoutRect, 6> parts = {{
+                l.accent_bar, l.eyebrow_box, l.summary_box, l.name_box, l.skip_btn, l.progress_track
             }};
             for (size_t i = 0; i < parts.size(); ++i) {
                 ASSERT_TRUE(contains(l.banner, parts[i]));
@@ -1119,16 +1119,61 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(quad_sum.find("quad kill in 2 secs") != std::string::npos);
         ASSERT_TRUE(quad_sum.find("knocked out Obsidian") != std::string::npos);
 
-        // Headless render verification (zero 1998 sprites, draws PLAY OF THE GAME + player + summary + Skip)
+        // Verbatim parity between the scoreboard Play of the Game headline formatter and the top playback banner,
+        // strictly reflecting featured-sequence totals (never whole-match totals)!
+        MatchReport parity_rep{};
+        parity_rep.ok = true;
+        parity_rep.turns = 6000u;
+        parity_rep.roster = 0x03u;
+        parity_rep.winners = 0x01u;
+        parity_rep.raids = {4u, 0u, 0u, 0u};
+        parity_rep.raids_home = {4u, 0u, 0u, 0u};
+        parity_rep.loot_home = {400, 0, 0, 0};
+        parity_rep.play.present = true;
+        parity_rep.play.seat = 0u;
+        parity_rep.play.kills = 1u;
+        parity_rep.play.loot_stolen = 150;
+        parity_rep.play.raids = 3u;
+        parity_rep.play.seconds = 28u;
+        parity_rep.play.turn = 2000u;
+        parity_rep.play.peak_turn = 2560u;
+        parity_rep.play.end_turn = 2560u;
+        const std::string expected_headline = ui3d::scorecard_play_headline(parity_rep.play, "dAwGy");
+        ASSERT_EQ(expected_headline, std::string("dAwGy: 1 kill & stole 150 pts in 28 secs"));
+
+        ants::sim::MatchResult parity_res{};
+        parity_res.is_over = true;
+        parity_res.present_mask = 0x03u;
+        parity_res.stats[0].score = 1500;
+        parity_res.stats[0].enemy_killed = 10u;  // whole-match total (10 kills) MUST NOT replace featured sequence (1 kill)!
+        parity_res.stats[1].score = 400;
+        parity_res.decide_winners();
+        ants::app::ScorecardModal parity_modal;
+        parity_modal.set_mode_3d(true);
+        parity_modal.set_screen(1280, 720, 1.0);
+        parity_modal.set_player_names({"dAwGy", "Crimson", "Azure", "Obsidian"});
+        parity_modal.set_report(parity_rep);
+        parity_modal.show(parity_res, 0u, ants::sim::GameMode::HighestScore);
+        parity_modal.update(0.30f);
+
+        ants::assets::AssetArchive dummy_assets;
+        RecordingScorecardRenderer board_rec;
+        const ui3d::Scorecard3DLayout board_lay = ui3d::compute_scorecard_3d_layout(parity_modal, 1280, 720);
+        ui3d::render_scorecard_3d(board_rec, parity_modal, board_lay, dummy_assets);
+        ASSERT_GT(board_rec.count_exact(expected_headline), 0u);
+
+        // Headless render verification (zero 1998 sprites, verbatim scoreboard headline + PLAY OF THE GAME + live speed + Skip)
         RecordingScorecardRenderer rec;
         ui3d::PotgOverlayState st{};
         st.active = true;
         st.auto_triggered = true;
-        st.team_id = 2u;
-        st.player_name = "Azure";
-        st.summary_line = quad_sum;
+        st.team_id = 0u;
+        st.player_name = "dAwGy";
+        st.summary_line = ui3d::format_potg_summary(parity_rep.play, "");
+        st.banner_summary = expected_headline;
         st.clock_label = "7:00";
         st.progress = 0.45f;
+        st.playback_speed = 1.0f;
         st.anim_time_sec = 0.5f;
         st.skip_hovered = true;
         const ui3d::PotgOverlayLayout lay = ui3d::compute_potg_overlay_layout(960, 540);
@@ -1136,30 +1181,38 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.sprite_draws, 0);
         ASSERT_EQ(rec.png_draws, 0);
         ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
+        ASSERT_GT(rec.count_exact(expected_headline), 0u);
+        ASSERT_FALSE(rec.has_substr("10 kills"));
+        ASSERT_GT(rec.count_exact("1x"), 0u);
         ASSERT_FALSE(rec.has_substr("7:00"));
         ASSERT_FALSE(rec.has_substr("SLOW-MO"));
         st.slow_motion = true;
         st.playback_speed = 0.75f;
         ui3d::render_potg_overlay_3d(rec, st, lay);
         ASSERT_TRUE(rec.has_substr("SLOW-MO 0.75x"));
+        ASSERT_GT(rec.count_exact(expected_headline), 0u);
         rec.clear();
         st.playback_speed = 0.50f;
         ui3d::render_potg_overlay_3d(rec, st, lay);
         ASSERT_TRUE(rec.has_substr("SLOW-MO 0.5x"));
+        ASSERT_GT(rec.count_exact(expected_headline), 0u);
         ASSERT_TRUE(rec.has_substr("Skip"));
 
-        // Fast-forward speed-ramp indicator renders cleanly
+        // Fast-forward speed-ramp indicator renders cleanly alongside the verbatim scoreboard headline
         rec.clear();
         st.slow_motion = false;
         st.fast_forward = true;
-        st.playback_speed = 3.5f;
+        st.playback_speed = 12.0f;
         ui3d::render_potg_overlay_3d(rec, st, lay);
         ASSERT_EQ(rec.sprite_draws, 0);
-        ASSERT_TRUE(rec.has_substr(">> 3.5x"));
+        ASSERT_TRUE(rec.has_substr(">> 12.0x"));
+        ASSERT_GT(rec.count_exact(expected_headline), 0u);
         ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
 
         // Opaque "Loading Play of the Game..." veil renders zero sprites, full backdrop, progress, and Skip
         rec.clear();
+        st.player_name = "Azure";
+        st.summary_line = quad_sum;
         st.loading = true;
         st.load_progress = 0.64f;
         const ui3d::PotgOverlayLayout vlay = ui3d::compute_potg_overlay_layout(960, 540, true);
