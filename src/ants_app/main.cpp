@@ -2,6 +2,7 @@
 #include <cstring>
 #include <iostream>
 #if !defined(__EMSCRIPTEN__)
+#include "ants_ai/bot.hpp"
 #include "ants_app/lan_list.hpp"
 #include "ants_app/version.hpp"
 #include "ants_net/protocol.hpp"
@@ -21,8 +22,10 @@ int main(int argc, char* argv[]) {
     ants::net::set_block_loopback_connects(ants::RELEASE_BUILD);
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lan-list") == 0) return ants::app::lan_list_main(argc, argv);     // no window, no assets: only what the network offers
-        if (std::strcmp(argv[i], "--version") == 0) {                                                  // no window, no assets: which build this is (the corner plate shows the version only)
-            std::cout << "ants " << ants::VERSION_STRING << " build " << ants::BUILD_ID << " (network protocol " << ants::net::kProtocolVersion << ")\n";
+        if (std::strcmp(argv[i], "--version") == 0) {                                                  // no window, no assets: which build and Commander revision this is
+            std::cout << "ants " << ants::VERSION_STRING << " build " << ants::BUILD_ID
+                      << " [" << ants::ai::kCommanderRevision << "]"
+                      << " (network protocol " << ants::net::kProtocolVersion << ")\n";
             return 0;
         }
     }

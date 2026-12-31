@@ -1,4 +1,5 @@
 #include "ants_app/application.hpp"
+#include "ants_app/build_label.hpp"
 #include "ants_app/sdl_platform.hpp"
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
@@ -168,9 +169,9 @@ bool Application::init(const ApplicationConfig& config) {
     map_select_.init(config_.maps_dir);
     map_select_3d_.init(config_.maps_dir, config_.data_root);
     start_menu_3d_.set_data_root(config_.data_root);
-    start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
+    start_menu_3d_.set_version_text(ants::format_hud_build_label());
     online_lobbies_3d_.set_data_root(config_.data_root);
-    online_lobbies_3d_.set_version_text(std::string(ants::VERSION_STRING));
+    online_lobbies_3d_.set_version_text(ants::format_hud_build_label());
     if (!map_fetcher_) {
         map_fetcher_ = make_web_map_fetcher();                           // (the browser: the players' maps come from the site, application_maps.cpp)
 #if !defined(__EMSCRIPTEN__)

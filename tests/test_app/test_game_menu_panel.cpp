@@ -6,6 +6,7 @@
 
 #include "wide_hud_fixtures.hpp"
 
+#include "ants_app/build_label.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
 
@@ -57,7 +58,7 @@ public:
         return true;
     }
     bool fullscreen() override { return full; }
-    std::string version() override { return "v9.9.9"; }
+    std::string version() override { return version_override.empty() ? std::string("v9.9.9") : version_override; }
     std::vector<std::string> choices(int id) override {
         if (id == gm::kResolution) return res_choices;
         if (id == gm::kMonitor) return monitor_choices;
@@ -83,6 +84,7 @@ public:
     std::vector<int> acts;
     int leave_kind{static_cast<int>(gm::LeaveKind::EndsMatch)};
     bool full{false};
+    std::string version_override;
 };
 
 using Part = GameMenuPanel::Part;
@@ -718,6 +720,61 @@ int test_menu_panel(int& checks) {
             bool version = false;
             for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) version = version || e.name == "v9.9.9";
             check(version, "the Game section shows the version that the game says");
+        }
+        {   // compiled build/revision label in both 2D and 3D pause menus (full display + overlong right-well clamp)
+            const std::string compiled = ants::format_pause_build_label("v0.30.7", "r4-123456789", "Commander R4");
+            for (const bool mode3d : {false, true}) {
+                Rig rig;
+                rig.host.version_override = compiled;
+                rig.panel.set_style_3d(mode3d);
+                rig.tab(4);
+                rig.items();
+                rig.panel.on_wheel(-100);
+                rig.items();
+                PanelSpy spy(arc);
+                rig.panel.render(spy, 0);
+                const LayoutRect panel = rig.panel.panel_rect();
+                bool saw_full = false;
+                bool inside_well = true;
+                for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) {
+                    if (e.name == compiled) {
+                        saw_full = true;
+                        inside_well = inside_well && e.x >= panel.x && e.x <= panel.right();
+                    }
+                }
+                check(saw_full && inside_well, mode3d ? "3D pause menu renders compiled build label cleanly inside panel"
+                                                      : "Classic 2D pause menu renders compiled build label cleanly inside well");
+            }
+            {   // 3D pause menu header also surfaces compiled build badge immediately on tab 0 without overflowing
+                Rig rig;
+                rig.host.version_override = compiled;
+                rig.panel.set_style_3d(true);
+                PanelSpy spy(arc);
+                rig.panel.render(spy, 0);
+                bool saw_header_badge = false;
+                for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) {
+                    if (e.name == compiled) saw_header_badge = true;
+                }
+                check(saw_header_badge, "3D pause menu header shows compiled build label on initial tab");
+            }
+            {   // overlong build id is safely clipped with ellipsis instead of colliding with the Version label
+                Rig rig;
+                rig.host.version_override = ants::format_pause_build_label("v0.30.7", "r4-extremely-long-candidate-build-id-0123456789-abcdef0123456789-extra", "Commander R4");
+                rig.panel.set_style_3d(true);
+                rig.tab(4);
+                rig.items();
+                rig.panel.on_wheel(-100);
+                rig.items();
+                PanelSpy spy(arc);
+                rig.panel.render(spy, 0);
+                bool saw_clipped = false;
+                for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) {
+                    if (e.name.rfind("v0.30.7 | Commander R4", 0) == 0 && e.name.size() >= 3 && e.name.substr(e.name.size() - 3) == "...") {
+                        saw_clipped = true;
+                    }
+                }
+                check(saw_clipped, "overlong pause build label clips safely with ellipsis instead of overflowing");
+            }
         }
     }
     checks += g_checks;

@@ -9,6 +9,7 @@
 #include <filesystem>
 
 #include "ants_app/application.hpp"
+#include "ants_app/build_label.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/latency_corner.hpp"
 #include "ants_app/net_overlay.hpp"
@@ -192,8 +193,21 @@ void Application::render_frame() {
     int32_t text_h = renderer_->get_text_height(FontSize::Px12);
     constexpr int32_t spark_w = static_cast<int32_t>(SPARKLINE_SAMPLES);
     constexpr int32_t spark_h = FPS_OVERLAY_SPARK_H;
-    std::string ver_text(ants::VERSION_STRING);
+    const std::optional<int32_t> ping_limit = latency_limit_now();
+    const int32_t widest_ping_w = renderer_->get_text_width(ping_text(LATENCY_SHOWN_MAX_MS), FontSize::Px12);
+    std::string ver_text = ants::format_hud_build_label();
     int32_t ver_w = renderer_->get_text_width(ver_text, FontSize::Px12);
+    const bool classic_match_strip = !layout_.full_bleed && state_ == AppState::Playing && !scorecard_.is_open();
+    if (classic_match_strip && ver_text != ants::VERSION_STRING) {
+        const int32_t left_bound = layout_.score_row_right();
+        const int32_t candidate_x = show_fps
+            ? CornerRow::of(plate, text_w, ver_w, spark_w, spark_h, text_h).version_x
+            : (ping_limit ? (plate.right_edge - widest_ping_w - LATENCY_VERSION_GAP - ver_w) : (plate.right_edge - ver_w));
+        if (candidate_x < left_bound) {
+            ver_text = std::string(ants::VERSION_STRING);
+            ver_w = renderer_->get_text_width(ver_text, FontSize::Px12);
+        }
+    }
     const CornerRow row = CornerRow::of(plate, text_w, ver_w, spark_w, spark_h, text_h);          // (the version, the sparkline and the frame rate: one row from the right edge)
     const int32_t text_x = row.fps_x;
     const int32_t spark_x = row.spark_x;
@@ -201,16 +215,22 @@ void Application::render_frame() {
     const int32_t text_y = row.text_y;
     if (show_fps) renderer_->draw_text(fps_text, text_x, text_y, {255, 255, 255, 255}, FontSize::Px12);
 
-    // Version number display (bottom-right next to FPS sparkline). With the frame rate off the version takes the right edge, and "ping NN ms" (when it is shown and fits) takes the frame rate's place beside it
-    const std::optional<int32_t> ping_limit = latency_limit_now();
+    // Version / build revision display (bottom-right next to FPS sparkline). With the frame rate off the version takes the right edge, and "ping NN ms" (when it is shown and fits) takes the frame rate's place beside it
     int32_t ver_x = row.version_x;
     bool ping_in_fps_place = false;
     if (!show_fps) {
-        const CornerWithoutFps alone = CornerWithoutFps::of(plate, ver_w, renderer_->get_text_width(ping_text(LATENCY_SHOWN_MAX_MS), FontSize::Px12), LATENCY_VERSION_GAP, ping_limit);
+        const CornerWithoutFps alone = CornerWithoutFps::of(plate, ver_w, widest_ping_w, LATENCY_VERSION_GAP, ping_limit);
         ver_x = alone.version_x;
         ping_in_fps_place = alone.ping_in_fps_place;
     }
-    renderer_->draw_text(ver_text, ver_x, text_y, {180, 190, 200, 220}, FontSize::Px12);
+    const bool show_build_plate = (layout_.full_bleed || use_ui_3d()) && ver_text != ants::VERSION_STRING;
+    if (show_build_plate) {
+        renderer_->fill_rect(ver_x - 5, plate.top, ver_w + 10, plate.bottom - plate.top, ants::assets::ColorRGBA{8, 12, 18, 178});
+        renderer_->draw_rect(ver_x - 5, plate.top, ver_w + 10, plate.bottom - plate.top, ants::assets::ColorRGBA{96, 114, 130, 145});
+    }
+    renderer_->draw_text(ver_text, ver_x, text_y,
+                         show_build_plate ? ants::assets::ColorRGBA{220, 230, 240, 242} : ants::assets::ColorRGBA{180, 190, 200, 220},
+                         FontSize::Px12);
     if (show_fps) draw_frame_graph(*renderer_, plate, spark_x, spark_y, spark_w, spark_h, frametime_history_, frametime_index_);
 
     connections_hit_ = LayoutRect{};                         // (set again by the corner, in a match of a network game)

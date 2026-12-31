@@ -1,6 +1,7 @@
 // HUD layout, part 2: the full-screen screens (setup, room, leader, results), the held keys, the button zones, the text sizes and the label wrap.
 // (See test_hud_layout.cpp for what the whole program checks.)
 #include "hud_layout_fixtures.hpp"
+#include "ants_app/build_label.hpp"
 
 void test_screens(const assets::AssetArchive& arc) {
     std::printf("[hud] quit, quick help and start screens\n");
@@ -661,6 +662,33 @@ void test_corner_without_the_frame_rate() {
     check(!tight.ping_in_fps_place && tight.version_x == plate.right_edge - ver_w, "one pixel short of room: the version keeps the right edge and the ping its old place left of it");
     const CornerRow with_fps = CornerRow::of(plate, 50, ver_w, 36, FPS_OVERLAY_SPARK_H, 14);
     check(with_fps.version_x < alone.version_x && with_fps.fps_x + 50 == plate.right_edge, "with the frame rate on, the row is as it was: the frame rate ends at the right edge and the version is left of the graph");
+
+    // Compiled build/revision HUD and pause menu label formatting + 720p / 1080p zero-overlap layout
+    check(ants::ai::kCommanderRevision == "Commander R4" && std::string_view(ants::ai::commander_revision()) == "Commander R4",
+          "compiled commander revision stays Commander R4");
+    check(ants::format_hud_build_label("v0.30.7", "", "Commander R4") == "v0.30.7", "empty build id falls back cleanly to version alone");
+    check(ants::format_hud_build_label("v0.30.7", "unknown", "Commander R4") == "v0.30.7", "unknown build id falls back cleanly to version alone");
+    check(ants::format_pause_build_label("0.30.7", "unknown", "Commander R4") == "v0.30.7", "pause build label normalizes missing v prefix on fallback");
+    const std::string hud_lbl = ants::format_hud_build_label("v0.30.7", "r4-123456789", "Commander R4");
+    const std::string pause_lbl = ants::format_pause_build_label("v0.30.7", "r4-123456789", "Commander R4");
+    check(hud_lbl == "v0.30.7 | Commander R4 | r4-123456789", "HUD build label formats version, Commander revision, and build id cleanly");
+    check(pause_lbl == hud_lbl, "pause build label matches compiled HUD build label verbatim");
+    bool ascii_only = !hud_lbl.empty();
+    for (const char c : hud_lbl) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        ascii_only = ascii_only && u >= 0x20u && u <= 0x7Eu;
+    }
+    check(ascii_only, "build label uses printable ASCII only so TTF and 5x7 bitmap fonts both render cleanly");
+    const int32_t long_ver_w = static_cast<int32_t>(hud_lbl.size()) * 7;  // conservative Px12 width estimate
+    for (const std::pair<int32_t, int32_t> sz : {std::pair<int32_t, int32_t>{1280, 720}, std::pair<int32_t, int32_t>{1920, 1080}}) {
+        const CornerPlate cp = CornerPlate::for_canvas(sz.first, sz.second);
+        const CornerRow r = CornerRow::of(cp, 52, long_ver_w, 36, FPS_OVERLAY_SPARK_H, 12);
+        check(r.version_x > 8 && r.version_x + long_ver_w + CornerRow::kRowGap == r.spark_x && r.spark_x + 36 + CornerRow::kRowGap == r.fps_x && r.fps_x + 52 == cp.right_edge,
+              "compiled build label fits beside sparkline and FPS with zero overlap or clipping at 720p and 1080p");
+        const CornerWithoutFps nf = CornerWithoutFps::of(cp, long_ver_w, 72, 6, 8);
+        check(nf.ping_in_fps_place && nf.version_x > 8 && nf.version_x + long_ver_w + 6 + 72 == cp.right_edge,
+              "compiled build label fits beside ping with Show FPS off at 720p and 1080p");
+    }
 }
 
 // The same rule for the other buttons of the class that the release converted: the setup screen's Up, Down and Leave, the results screen's Leave

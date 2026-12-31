@@ -22,6 +22,11 @@ class BotTraceSink;
 class BotView;
 class MapInfo;
 
+/// Compiled revision label of CommanderBot (advances only when CommanderBot behavior changes land).
+inline constexpr std::string_view kCommanderRevision = "Commander R4";
+/// Returns the compiled CommanderBot revision string (never derived from CLI or seat names).
+const char* commander_revision() noexcept;
+
 // ---- levels and profiles -------------------------------------------------------------------------------------------------------------------------
 
 enum class Level : uint8_t { Easy = 0, Medium = 1, Hard = 2 };

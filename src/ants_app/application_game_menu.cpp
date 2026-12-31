@@ -10,6 +10,7 @@
 #include <string>
 
 #include "ants_app/application.hpp"
+#include "ants_app/build_label.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/screenshot.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -196,8 +197,7 @@ public:
     bool fullscreen() override { return app_.fullscreen_now(); }
     std::string screenshot_folder() override { return app_.menu_settings().screenshot_dir; }
     std::string version() override {
-        std::string v(ants::VERSION_STRING);
-        return (!v.empty() && v[0] == 'v') ? v : ("v" + v);
+        return ants::format_pause_build_label();
     }
     std::vector<std::string> choices(int id) override { return app_.game_menu_choices(id); }
     bool enabled(int id) override { return app_.game_menu_enabled(id); }

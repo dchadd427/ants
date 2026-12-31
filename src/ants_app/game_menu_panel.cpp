@@ -628,7 +628,8 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             } else if (row->kind == game_menu::Kind::Button) {
                 control_w = 140;
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
-                control_w = 90;
+                const int32_t max_ver_w = std::max<int32_t>(90, right - left - static_cast<int32_t>(t.width(row->label, 14.0) / s.f) - 16);
+                control_w = std::clamp<int32_t>(static_cast<int32_t>(t.width(host_.version(), 14.0) / s.f), 90, max_ver_w);
             }
             const bool stacked = row->kind == game_menu::Kind::Choice &&
                 t.width(row->label, 14.0) / s.f + control_w + 12 > right - left;
@@ -739,7 +740,11 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     break;
                 }
                 case game_menu::Kind::Info:
-                    if (renderer != nullptr && shown && std::string(row->key) == "version") t.text(host_.version(), right, top + 16, kDim, 14.0, 2);
+                    if (renderer != nullptr && shown && std::string(row->key) == "version") {
+                        const int32_t max_ver_w = std::max<int32_t>(90, right - left - static_cast<int32_t>(t.width(row->label, 14.0) / s.f) - 16);
+                        const std::string ver = fit_unit_text(t, host_.version(), max_ver_w, 14.0);
+                        t.text(ver, right, top + 16, kDim, 14.0, 2);
+                    }
                     break;
             }
             y += height;
@@ -903,6 +908,21 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         t.outline(142, 16, ctx_w, 19, ctx_bd);
         t.text(ctx_label, 142 + ctx_w / 2, 29, ctx_fg, 9.5, 1);
 
+        // Compiled build/revision badge directly in the 3D pause menu header whenever a compiled build ID is active.
+        const std::string ver_hdr = host_.version();
+        if (ver_hdr.find('|') != std::string::npos) {
+            const int32_t bx = 142 + ctx_w + 10;
+            const int32_t esc_left = kMenuPanelW - 56 - static_cast<int32_t>(t.width("Esc to close", 11.0) / s.f) - 12;
+            const int32_t max_bw = esc_left - bx;
+            if (max_bw >= 80) {
+                const std::string fit = fit_unit_text(t, ver_hdr, max_bw - 14, 10.0);
+                const int32_t bw = std::min(max_bw, static_cast<int32_t>(t.width(fit, 10.0) / s.f) + 14);
+                t.fill(bx, 16, bw, 19, ColorRGBA{16, 24, 34, 215});
+                t.outline(bx, 16, bw, 19, ColorRGBA{160, 178, 198, 95});
+                t.text(fit, bx + 7, 29, kTextSecondary3D, 10.0, 0);
+            }
+        }
+
         t.text("Esc to close", kMenuPanelW - 56, 30, kTextMuted3D, 11.0, 2);
     }
 
@@ -1002,7 +1022,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             } else if (row->kind == game_menu::Kind::Button) {
                 control_w = 148;
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
-                control_w = 96;
+                const int32_t max_ver_w = std::max<int32_t>(96, right - left - static_cast<int32_t>(t.width(row->label, 13.5) / s.f) - 16);
+                control_w = std::clamp<int32_t>(static_cast<int32_t>(t.width(host_.version(), 13.0) / s.f), 96, max_ver_w);
             }
 
             const bool stacked = row->kind == game_menu::Kind::Choice &&
@@ -1187,7 +1208,9 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 }
                 case game_menu::Kind::Info:
                     if (renderer != nullptr && shown && std::string(row->key) == "version") {
-                        t.text(host_.version(), right, top + 18, kGold3D, 13.0, 2);
+                        const int32_t max_ver_w = std::max<int32_t>(96, right - left - static_cast<int32_t>(t.width(row->label, 13.5) / s.f) - 16);
+                        const std::string ver = fit_unit_text(t, host_.version(), max_ver_w, 13.0);
+                        t.text(ver, right, top + 18, kGold3D, 13.0, 2);
                     }
                     break;
             }

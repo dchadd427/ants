@@ -44,6 +44,8 @@ int16_t clamp16(int32_t v) noexcept {
 
 // ---- levels and profiles -------------------------------------------------------------------------------------------------------------------------
 
+const char* commander_revision() noexcept { return kCommanderRevision.data(); }
+
 const char* level_name(Level level) noexcept {
     switch (level) {
         case Level::Easy: return "easy";
