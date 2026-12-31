@@ -134,6 +134,7 @@ public:
     void set_map_name(const std::string& name) { hud_3d_.set_map_name(name); }
     const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
     void set_hud_3d_entrance_progress(float progress) noexcept { hud_3d_.set_entrance_progress(progress); }
+    void set_viewport_css_width(int32_t css_w) noexcept { viewport_css_w_ = css_w; }
     const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
     hud_3d::Hud3D& hud_3d() noexcept { return hud_3d_; }
     void set_replay_dock_state(const hud_3d::ReplayDockState& state) noexcept {
@@ -1084,6 +1085,7 @@ private:
     mutable CursorType current_cursor_{CursorType::Normal};
     bool modern_3d_hud_{false};
     bool hud_3d_pointer_captured_{false};
+    int32_t viewport_css_w_{0};
     hud_3d::Hud3D hud_3d_{};
     CustomTeamColors custom_team_colors_{};
     std::function<void(const hud_3d::ReplayDockCommand&)> on_replay_dock_command_{nullptr};

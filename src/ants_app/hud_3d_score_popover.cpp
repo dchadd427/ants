@@ -41,21 +41,22 @@ std::string trim_spaces(std::string s) {
 std::string fit_player_label(const IRenderer& renderer,
                              const std::string& base_name,
                              bool append_you,
-                             int32_t max_w) {
+                             int32_t max_w,
+                             FontSize font = FontSize::Px12) {
     if (max_w <= 8) return {};
     if (!append_you) {
-        return fit_name(renderer, base_name, max_w, FontSize::Px12);
+        return fit_name(renderer, base_name, max_w, font);
     }
     const std::string suffix = " (You)";
     const std::string full = base_name + suffix;
-    if (renderer.get_text_width(full, FontSize::Px12) <= max_w) {
+    if (renderer.get_text_width(full, font) <= max_w) {
         return full;
     }
-    const int32_t suffix_w = renderer.get_text_width(suffix, FontSize::Px12);
+    const int32_t suffix_w = renderer.get_text_width(suffix, font);
     if (max_w <= suffix_w + 18) {
-        return fit_name(renderer, full, max_w, FontSize::Px12);
+        return fit_name(renderer, full, max_w, font);
     }
-    return fit_name(renderer, base_name, max_w - suffix_w, FontSize::Px12) + suffix;
+    return fit_name(renderer, base_name, max_w - suffix_w, font) + suffix;
 }
 
 /// Draws a crisp circular team dot matching the top-bar score pills.
@@ -76,12 +77,42 @@ void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bo
     }
 }
 
-int32_t popover_allied_block_h(const Layout::ScoreGroup& g) noexcept {
+int32_t popover_allied_block_h(const Layout::ScoreGroup& g,
+                               int32_t allied_row_h,
+                               int32_t allied_foot_h) noexcept {
     const int32_t members = g.has_third() ? 3 : 2;
-    return 1 + members * (kPopoverAlliedRowH + 1) + kPopoverAlliedFootH + 1;
+    return 1 + members * (allied_row_h + 1) + allied_foot_h + 1;
 }
 
-int32_t popover_min_col_width(ScorePopoverColumnKind kind, bool compact, bool ultra_narrow) noexcept {
+int32_t popover_min_col_width(ScorePopoverColumnKind kind,
+                              bool compact,
+                              bool ultra_narrow,
+                              bool boost_lg,
+                              bool boost_md) noexcept {
+    if (boost_lg) {
+        switch (kind) {
+            case ScorePopoverColumnKind::Score:   return 52;
+            case ScorePopoverColumnKind::Kills:   return 30;
+            case ScorePopoverColumnKind::Deaths:  return 30;
+            case ScorePopoverColumnKind::Ants:    return 46;
+            case ScorePopoverColumnKind::Hatches: return 36;
+            case ScorePopoverColumnKind::Bombs:   return 40;
+            case ScorePopoverColumnKind::Fires:   return 36;
+        }
+        return 30;
+    }
+    if (boost_md) {
+        switch (kind) {
+            case ScorePopoverColumnKind::Score:   return 42;
+            case ScorePopoverColumnKind::Kills:   return 24;
+            case ScorePopoverColumnKind::Deaths:  return 24;
+            case ScorePopoverColumnKind::Ants:    return 36;
+            case ScorePopoverColumnKind::Hatches: return 28;
+            case ScorePopoverColumnKind::Bombs:   return 34;
+            case ScorePopoverColumnKind::Fires:   return 30;
+        }
+        return 24;
+    }
     switch (kind) {
         case ScorePopoverColumnKind::Score:   return ultra_narrow ? 30 : (compact ? 32 : 36);
         case ScorePopoverColumnKind::Kills:   return ultra_narrow ? 18 : (compact ? 20 : 22);
@@ -194,10 +225,27 @@ ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
     }
 
     const int32_t canvas_w = (layout.canvas.w > 0) ? layout.canvas.w : ScreenLayout::kClassicWidth;
-    const bool ultra_narrow = (canvas_w < 480);
-    const bool compact = (canvas_w < 760);
+    const int32_t effective_viewport_w = (params.viewport_css_w > 0) ? params.viewport_css_w : canvas_w;
+    const bool ultra_narrow = (effective_viewport_w < 520);
+    const bool compact = (effective_viewport_w < 640);
+    const double scale_down = (effective_viewport_w > 0)
+        ? (static_cast<double>(canvas_w) / static_cast<double>(effective_viewport_w))
+        : 1.0;
+    const bool boost_lg = ultra_narrow && (scale_down >= 1.85);
+    const bool boost_md = !boost_lg && ultra_narrow && (scale_down >= 1.30);
 
-    // Responsive column list: full 7-column scorecard on desktop, 5 on compact, 4 on ultra-narrow;
+    out.header_font = boost_lg ? FontSize::Px14 : (boost_md ? FontSize::Px12 : FontSize::Px10);
+    out.cell_font = boost_lg ? FontSize::Px18 : (boost_md ? FontSize::Px14 : FontSize::Px12);
+    out.header_h = boost_lg ? 26 : (boost_md ? 22 : kPopoverHeaderH);
+    out.allied_row_h = boost_lg ? 26 : (boost_md ? 22 : kPopoverAlliedRowH);
+    out.allied_foot_h = boost_lg ? 22 : (boost_md ? 18 : kPopoverAlliedFootH);
+    out.solo_row_h = boost_lg ? 28 : (boost_md ? 24 : kPopoverSoloRowH);
+    out.group_gap = boost_lg ? 6 : kPopoverGroupGap;
+
+    // Responsive column list based on real on-screen CSS/window viewport width:
+    //   - Desktop (>= 640 px, incl. default 4:3 desktop 640x480 logical / 1092x819 CSS): full 7 columns
+    //   - Compact (520..639 px): 5 columns (PTS | K | D | ANTS | H)
+    //   - Ultra-narrow / phone portrait (< 520 px, e.g. 420x844): 4 columns (PTS | K | D | ANTS)
     // 187 mode uses K as the primary public score column without duplicating PTS.
     auto push_col = [&](ScorePopoverColumnKind kind, const char* header) {
         if (static_cast<size_t>(out.column_count) >= ScorePopoverLayout::kMaxColumns) return;
@@ -394,12 +442,12 @@ ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
                 out.rows.push_back(make_seat_row(g.team_c, vg.group_index, true, true));
             }
             out.rows.push_back(make_team_row(g, vg.group_index));
-            body_h += popover_allied_block_h(g);
+            body_h += popover_allied_block_h(g, out.allied_row_h, out.allied_foot_h);
         } else {
             out.rows.push_back(make_seat_row(g.team_a, vg.group_index, false, g.active));
-            body_h += kPopoverSoloRowH;
+            body_h += out.solo_row_h;
         }
-        if (idx + 1u < visible_count) body_h += kPopoverGroupGap;
+        if (idx + 1u < visible_count) body_h += out.group_gap;
     }
 
     for (const ScorePopoverRow& r : out.rows) {
@@ -414,40 +462,45 @@ ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
     const size_t col_count = static_cast<size_t>(out.column_count);
     std::array<int32_t, ScorePopoverLayout::kMaxColumns> col_widths{};
     for (size_t c = 0u; c < col_count; ++c) {
-        col_widths[c] = std::max(popover_min_col_width(out.columns[c].kind, compact, ultra_narrow),
-                                 renderer.get_text_width(out.columns[c].header, FontSize::Px10));
+        col_widths[c] = std::max(popover_min_col_width(out.columns[c].kind, compact, ultra_narrow, boost_lg, boost_md),
+                                 renderer.get_text_width(out.columns[c].header, out.header_font));
     }
 
     int32_t max_name_w = 0;
     for (const ScorePopoverRow& r : out.rows) {
         if (!r.is_team_total) {
             const std::string full = r.is_you ? (r.label + " (You)") : r.label;
-            max_name_w = std::max(max_name_w, renderer.get_text_width(full, FontSize::Px12));
+            max_name_w = std::max(max_name_w, renderer.get_text_width(full, out.cell_font));
         }
         for (size_t c = 0u; c < col_count && c < static_cast<size_t>(r.cell_count); ++c) {
-            const FontSize fnt = (r.is_team_total || (c == 0u && !r.active)) ? FontSize::Px10 : FontSize::Px12;
+            const FontSize fnt = (r.is_team_total || (c == 0u && !r.active)) ? out.header_font : out.cell_font;
             col_widths[c] = std::max(col_widths[c], renderer.get_text_width(r.cells[c], fnt));
         }
     }
 
-    const int32_t col_gap = ultra_narrow ? 5 : (compact ? 6 : 8);
-    const int32_t name_col_gap = ultra_narrow ? 6 : (compact ? 8 : 10);
-    const int32_t min_name_w = ultra_narrow ? 64 : (compact ? 84 : 104);
+    const int32_t col_gap = boost_lg ? 12 : (boost_md ? 9 : (ultra_narrow ? 5 : (compact ? 6 : 8)));
+    const int32_t name_col_gap = boost_lg ? 14 : (boost_md ? 10 : (ultra_narrow ? 6 : (compact ? 8 : 10)));
+    const int32_t min_name_w = boost_lg ? 148 : (boost_md ? 112 : (ultra_narrow ? 64 : (compact ? 84 : 104)));
+    const int32_t primary_div_extra = boost_lg ? 7 : kPopoverPrimaryDividerExtra;
     const int32_t gaps_total = (col_count > 1u)
-        ? (static_cast<int32_t>(col_count - 1u) * col_gap + kPopoverPrimaryDividerExtra)
+        ? (static_cast<int32_t>(col_count - 1u) * col_gap + primary_div_extra)
         : 0;
     int32_t cols_total_w = gaps_total;
     for (size_t c = 0u; c < col_count; ++c) cols_total_w += col_widths[c];
 
     const int32_t needed_min_w = 6 + 20 + min_name_w + name_col_gap + cols_total_w + 7 + 6;
     const int32_t desired_w = 6 + 20 + max_name_w + name_col_gap + cols_total_w + 7 + 6;
-    const int32_t max_cap_w = ultra_narrow
-        ? std::max(220, canvas_w - 12)
-        : (compact ? std::min(372, std::max(220, canvas_w - 12))
-                   : std::min(488, std::max(260, canvas_w - 12)));
+    const int32_t max_cap_w = boost_lg
+        ? std::min(560, std::max(260, canvas_w - 12))
+        : (boost_md
+            ? std::min(440, std::max(240, canvas_w - 12))
+            : (ultra_narrow
+                ? std::min(360, std::max(220, canvas_w - 12))
+                : (compact ? std::min(372, std::max(220, canvas_w - 12))
+                           : std::min(488, std::max(260, canvas_w - 12)))));
     const int32_t card_w = std::clamp(std::max(needed_min_w, desired_w),
                                       std::min(needed_min_w, max_cap_w), max_cap_w);
-    const int32_t card_h = kPopoverHeaderH + 1 + kPopoverPadTop + body_h + kPopoverPadBottom;
+    const int32_t card_h = out.header_h + 1 + kPopoverPadTop + body_h + kPopoverPadBottom;
     const int32_t card_y = layout.top_bar.bottom() + 6;
     const int32_t card_x = std::clamp(layout.top_bar.right() - card_w, 6, std::max(6, canvas_w - 6 - card_w));
     out.card = LayoutRect{card_x, card_y, card_w, card_h};
@@ -484,13 +537,13 @@ ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
         out.columns[c].width = col_widths[c];
         rx -= col_widths[c];
         if (c > 0u) {
-            const int32_t gap = col_gap + ((c == 1u) ? kPopoverPrimaryDividerExtra : 0);
+            const int32_t gap = col_gap + ((c == 1u) ? primary_div_extra : 0);
             rx -= gap;
         }
     }
 
     out.primary_divider_x = (col_count > 1u)
-        ? (out.columns[0].right_x + (col_gap + kPopoverPrimaryDividerExtra) / 2)
+        ? (out.columns[0].right_x + (col_gap + primary_div_extra) / 2)
         : -1;
     out.name_x = bx + 20;
     const int32_t first_col_left = (col_count > 0u)
@@ -543,43 +596,43 @@ void draw_score_popover(IRenderer& renderer,
     }
 
     // Compact header strip with right-aligned live stat column labels.
-    renderer.fill_rect(card.x + 1, card.y + 2, card.w - 2, kPopoverHeaderH - 2, ColorRGBA{8, 12, 17, 156});
-    const int32_t th10 = font_cell_height(FontSize::Px10);
-    const int32_t th12 = font_cell_height(FontSize::Px12);
-    const int32_t hdr_ty = card.y + 1 + (kPopoverHeaderH - th10) / 2;
+    renderer.fill_rect(card.x + 1, card.y + 2, card.w - 2, tbl.header_h - 2, ColorRGBA{8, 12, 17, 156});
+    const int32_t th_hdr = font_cell_height(tbl.header_font);
+    const int32_t th_cell = font_cell_height(tbl.cell_font);
+    const int32_t hdr_ty = card.y + 1 + (tbl.header_h - th_hdr) / 2;
     const int32_t first_col_left = (tbl.column_count > 0u)
         ? (tbl.columns[0].right_x - tbl.columns[0].width)
         : (bx + bw - 7);
     const int32_t title_max_w = std::max(36, (first_col_left - 8) - (card.x + 8));
     std::string header_title = tbl.title;
-    if (tbl.fog_masked && renderer.get_text_width(header_title, FontSize::Px10) > title_max_w) {
+    if (tbl.fog_masked && renderer.get_text_width(header_title, tbl.header_font) > title_max_w) {
         header_title = "SCORECARD";
     }
     renderer.draw_text_squeezed(header_title, card.x + 8, hdr_ty,
-                                ColorRGBA{168, 186, 206, 232}, FontSize::Px10, title_max_w);
+                                ColorRGBA{168, 186, 206, 232}, tbl.header_font, title_max_w);
 
     for (size_t c = 0u; c < static_cast<size_t>(tbl.column_count); ++c) {
         const ScorePopoverColumn& col = tbl.columns[c];
-        const int32_t hw = std::min(col.width, renderer.get_text_width(col.header, FontSize::Px10));
+        const int32_t hw = std::min(col.width, renderer.get_text_width(col.header, tbl.header_font));
         const ColorRGBA hcol = (c == 0u)
             ? ColorRGBA{218, 198, 144, 235}
             : ColorRGBA{142, 162, 184, 215};
-        renderer.draw_text_squeezed(col.header, col.right_x - hw, hdr_ty, hcol, FontSize::Px10, col.width);
+        renderer.draw_text_squeezed(col.header, col.right_x - hw, hdr_ty, hcol, tbl.header_font, col.width);
     }
     if (tbl.primary_divider_x > card.x && tbl.primary_divider_x < card.right() - 2) {
-        renderer.fill_rect(tbl.primary_divider_x, card.y + 4, 1, kPopoverHeaderH - 6, ColorRGBA{148, 166, 186, 48});
+        renderer.fill_rect(tbl.primary_divider_x, card.y + 4, 1, tbl.header_h - 6, ColorRGBA{148, 166, 186, 48});
     }
-    renderer.fill_rect(card.x + 1, card.y + kPopoverHeaderH, card.w - 2, 1, ColorRGBA{148, 166, 186, 54});
+    renderer.fill_rect(card.x + 1, card.y + tbl.header_h, card.w - 2, 1, ColorRGBA{148, 166, 186, 54});
 
     auto draw_row_cells = [&](const ScorePopoverRow& row, int32_t row_y, int32_t row_h, bool group_local) {
-        const FontSize base_font = row.is_team_total ? FontSize::Px10 : FontSize::Px12;
-        const int32_t base_th = row.is_team_total ? th10 : th12;
+        const FontSize base_font = row.is_team_total ? tbl.header_font : tbl.cell_font;
+        const int32_t base_th = row.is_team_total ? th_hdr : th_cell;
         for (size_t c = 0u; c < static_cast<size_t>(tbl.column_count) && c < static_cast<size_t>(row.cell_count); ++c) {
             const ScorePopoverColumn& col = tbl.columns[c];
             const std::string& cell = row.cells[c];
             const bool use_small = row.is_team_total || (c == 0u && !row.active);
-            const FontSize fnt = use_small ? FontSize::Px10 : base_font;
-            const int32_t fth = use_small ? th10 : base_th;
+            const FontSize fnt = use_small ? tbl.header_font : base_font;
+            const int32_t fth = use_small ? th_hdr : base_th;
             const int32_t cw = std::min(col.width, renderer.get_text_width(cell, fnt));
             const int32_t ty = row_y + (row_h - fth) / 2;
             const ColorRGBA col_rgba = popover_cell_color(col.kind, c, row, group_local);
@@ -588,7 +641,7 @@ void draw_score_popover(IRenderer& renderer,
     };
 
     size_t row_cursor = 0u;
-    int32_t cy = card.y + kPopoverHeaderH + 1 + kPopoverPadTop;
+    int32_t cy = card.y + tbl.header_h + 1 + kPopoverPadTop;
     for (uint8_t idx = 0; idx < visible_count; ++idx) {
         const VisibleGroup& vg = visible[idx];
         const Layout::ScoreGroup& g = vg.group;
@@ -604,7 +657,7 @@ void draw_score_popover(IRenderer& renderer,
             const ColorRGBA col_a = team_colors::accent(g.team_a, custom);
             const ColorRGBA col_b = team_colors::accent(g.team_b, custom);
             const ColorRGBA col_c = g.has_third() ? team_colors::accent(g.team_c, custom) : col_b;
-            const int32_t block_h = popover_allied_block_h(g);
+            const int32_t block_h = popover_allied_block_h(g, tbl.allied_row_h, tbl.allied_foot_h);
 
             const ColorRGBA box_bg = group_hovered
                 ? ColorRGBA{26, 36, 48, 226}
@@ -616,38 +669,38 @@ void draw_score_popover(IRenderer& renderer,
 
             auto draw_allied_member = [&](const ScorePopoverRow& row, int32_t row_y, ColorRGBA accent_col) {
                 if (row.is_highlighted) {
-                    renderer.fill_rect(bx + 3, row_y, bw - 4, kPopoverAlliedRowH, ColorRGBA{240, 188, 86, 20});
+                    renderer.fill_rect(bx + 3, row_y, bw - 4, tbl.allied_row_h, ColorRGBA{240, 188, 86, 20});
                 }
-                renderer.fill_rect(bx + 1, row_y, 2, kPopoverAlliedRowH, accent_col);
-                draw_team_dot(renderer, bx + 11, row_y + kPopoverAlliedRowH / 2, row.seat, false, custom);
+                renderer.fill_rect(bx + 1, row_y, 2, tbl.allied_row_h, accent_col);
+                draw_team_dot(renderer, bx + 11, row_y + tbl.allied_row_h / 2, row.seat, false, custom);
 
-                const std::string label = fit_player_label(renderer, row.label, row.is_you, tbl.name_max_w);
+                const std::string label = fit_player_label(renderer, row.label, row.is_you, tbl.name_max_w, tbl.cell_font);
                 const ColorRGBA name_col = row.is_highlighted ? ColorRGBA{255, 234, 168, 255} : kTextPrimary;
-                const int32_t text_y = row_y + (kPopoverAlliedRowH - th12) / 2;
-                renderer.draw_text_squeezed(label, tbl.name_x, text_y, name_col, FontSize::Px12, tbl.name_max_w);
-                draw_row_cells(row, row_y, kPopoverAlliedRowH, group_local);
+                const int32_t text_y = row_y + (tbl.allied_row_h - th_cell) / 2;
+                renderer.draw_text_squeezed(label, tbl.name_x, text_y, name_col, tbl.cell_font, tbl.name_max_w);
+                draw_row_cells(row, row_y, tbl.allied_row_h, group_local);
             };
 
             int32_t row_y = cy + 1;
             draw_allied_member(tbl.rows[row_cursor++], row_y, col_a);
-            row_y += kPopoverAlliedRowH;
+            row_y += tbl.allied_row_h;
             renderer.fill_rect(bx + 4, row_y, bw - 8, 1, ColorRGBA{148, 166, 186, 28});
             row_y += 1;
             draw_allied_member(tbl.rows[row_cursor++], row_y, col_b);
-            row_y += kPopoverAlliedRowH;
+            row_y += tbl.allied_row_h;
             if (g.has_third()) {
                 renderer.fill_rect(bx + 4, row_y, bw - 8, 1, ColorRGBA{148, 166, 186, 28});
                 row_y += 1;
                 draw_allied_member(tbl.rows[row_cursor++], row_y, col_c);
-                row_y += kPopoverAlliedRowH;
+                row_y += tbl.allied_row_h;
             }
             renderer.fill_rect(bx + 1, row_y, bw - 2, 1, ColorRGBA{148, 166, 186, 46});
             const int32_t foot_y = row_y + 1;
 
             // Combined team subtotal strip (score + summed live stats).
             const ScorePopoverRow& team_row = tbl.rows[row_cursor++];
-            renderer.fill_rect(bx + 1, foot_y, bw - 2, kPopoverAlliedFootH, ColorRGBA{9, 13, 19, 212});
-            const int32_t tick_y = foot_y + (kPopoverAlliedFootH - 3) / 2;
+            renderer.fill_rect(bx + 1, foot_y, bw - 2, tbl.allied_foot_h, ColorRGBA{9, 13, 19, 212});
+            const int32_t tick_y = foot_y + (tbl.allied_foot_h - 3) / 2;
             if (g.has_third()) {
                 renderer.fill_rect(bx + 6, tick_y, 3, 3, col_a);
                 renderer.fill_rect(bx + 9, tick_y, 3, 3, col_b);
@@ -656,12 +709,12 @@ void draw_score_popover(IRenderer& renderer,
                 renderer.fill_rect(bx + 7, tick_y, 4, 3, col_a);
                 renderer.fill_rect(bx + 11, tick_y, 4, 3, col_b);
             }
-            const int32_t foot_ty = foot_y + (kPopoverAlliedFootH - th10) / 2;
+            const int32_t foot_ty = foot_y + (tbl.allied_foot_h - th_hdr) / 2;
             const ColorRGBA team_lbl_col = group_local
                 ? ColorRGBA{236, 198, 112, 238}
                 : ColorRGBA{164, 182, 202, 225};
-            renderer.draw_text(team_row.label, tbl.name_x, foot_ty, team_lbl_col, FontSize::Px10);
-            draw_row_cells(team_row, foot_y, kPopoverAlliedFootH, group_local);
+            renderer.draw_text(team_row.label, tbl.name_x, foot_ty, team_lbl_col, tbl.header_font);
+            draw_row_cells(team_row, foot_y, tbl.allied_foot_h, group_local);
 
             if (tbl.primary_divider_x > bx + 2 && tbl.primary_divider_x < bx + bw - 2) {
                 renderer.fill_rect(tbl.primary_divider_x, cy + 2, 1, block_h - 4, ColorRGBA{148, 166, 186, 26});
@@ -677,40 +730,40 @@ void draw_score_popover(IRenderer& renderer,
             const ColorRGBA col_t = team_colors::accent(t, custom);
 
             if (group_hovered) {
-                renderer.fill_rect(bx, cy, bw, kPopoverSoloRowH, ColorRGBA{26, 36, 48, 224});
+                renderer.fill_rect(bx, cy, bw, tbl.solo_row_h, ColorRGBA{26, 36, 48, 224});
             } else {
-                renderer.fill_rect(bx, cy, bw, kPopoverSoloRowH,
+                renderer.fill_rect(bx, cy, bw, tbl.solo_row_h,
                                    ColorRGBA{16, 22, 30, active ? uint8_t{172} : uint8_t{120}});
                 if (is_hi && active) {
-                    renderer.fill_rect(bx + 3, cy + 1, bw - 4, kPopoverSoloRowH - 2,
+                    renderer.fill_rect(bx + 3, cy + 1, bw - 4, tbl.solo_row_h - 2,
                                        ColorRGBA{col_t.r, col_t.g, col_t.b, 26});
                 }
             }
 
             const ColorRGBA stripe_col = active ? col_t : ColorRGBA{80, 90, 104, 130};
-            renderer.fill_rect(bx + 1, cy + 1, 2, kPopoverSoloRowH - 2, stripe_col);
-            draw_team_dot(renderer, bx + 11, cy + kPopoverSoloRowH / 2, t, !active, custom);
+            renderer.fill_rect(bx + 1, cy + 1, 2, tbl.solo_row_h - 2, stripe_col);
+            draw_team_dot(renderer, bx + 11, cy + tbl.solo_row_h / 2, t, !active, custom);
 
-            const std::string label = fit_player_label(renderer, row.label, row.is_you, tbl.name_max_w);
+            const std::string label = fit_player_label(renderer, row.label, row.is_you, tbl.name_max_w, tbl.cell_font);
             const ColorRGBA name_col = !active
                 ? ColorRGBA{128, 140, 154, 185}
                 : (is_hi ? ColorRGBA{255, 234, 168, 255} : kTextPrimary);
-            const int32_t text_y = cy + (kPopoverSoloRowH - th12) / 2;
-            renderer.draw_text_squeezed(label, tbl.name_x, text_y, name_col, FontSize::Px12, tbl.name_max_w);
-            draw_row_cells(row, cy, kPopoverSoloRowH, is_hi);
+            const int32_t text_y = cy + (tbl.solo_row_h - th_cell) / 2;
+            renderer.draw_text_squeezed(label, tbl.name_x, text_y, name_col, tbl.cell_font, tbl.name_max_w);
+            draw_row_cells(row, cy, tbl.solo_row_h, is_hi);
 
             if (tbl.primary_divider_x > bx + 2 && tbl.primary_divider_x < bx + bw - 2) {
-                renderer.fill_rect(tbl.primary_divider_x, cy + 3, 1, kPopoverSoloRowH - 6, ColorRGBA{148, 166, 186, 26});
+                renderer.fill_rect(tbl.primary_divider_x, cy + 3, 1, tbl.solo_row_h - 6, ColorRGBA{148, 166, 186, 26});
             }
             const ColorRGBA row_border = group_hovered
                 ? (is_hi ? ColorRGBA{255, 224, 128, 240} : ColorRGBA{196, 216, 238, 180})
                 : (is_hi ? with_alpha(kAmber, 128u) : ColorRGBA{140, 158, 178, active ? uint8_t{48} : uint8_t{26}});
-            renderer.draw_rect(bx, cy, bw, kPopoverSoloRowH, row_border);
-            cy += kPopoverSoloRowH;
+            renderer.draw_rect(bx, cy, bw, tbl.solo_row_h, row_border);
+            cy += tbl.solo_row_h;
         }
 
         if (idx + 1u < visible_count) {
-            cy += kPopoverGroupGap;
+            cy += tbl.group_gap;
         }
     }
 }

@@ -291,20 +291,28 @@ void run_hud_3d_scorecard_tests(const ants::assets::LevelData& treasure,
             }
         }
 
-        // Responsive geometry & strictly zero-overlap verification from 1920x1080 down to 320x480 mobile.
+        // Responsive geometry & strictly zero-overlap verification across real CSS/window viewports:
+        //   - Default 4:3 desktop (logical 640x480 inside 1092x819 CSS canvas) AND classic 640x480 show ALL 7 columns!
+        //   - 420x844 mobile portrait (logical 960x540 strip inside 420 CSS px) collapses cleanly to 4 columns with readable phone typography!
         struct ViewportCase {
-            int32_t w;
-            int32_t h;
+            int32_t logical_w;
+            int32_t logical_h;
+            int32_t css_w;
             uint8_t expected_cols_std;
             uint8_t expected_cols_187;
+            FontSize expected_cell_font;
+            FontSize expected_header_font;
         };
-        const std::array<ViewportCase, 6> viewports = {{
-            {1920, 1080, 7u, 6u},
-            {1280,  720, 7u, 6u},
-            { 960,  540, 7u, 6u},
-            { 640,  480, 5u, 4u},
-            { 360,  640, 4u, 3u},
-            { 320,  480, 4u, 3u},
+        const std::array<ViewportCase, 9> viewports = {{
+            {1920, 1080, 1920, 7u, 6u, FontSize::Px12, FontSize::Px10},
+            {1280,  720, 1280, 7u, 6u, FontSize::Px12, FontSize::Px10},
+            { 960,  540, 1440, 7u, 6u, FontSize::Px12, FontSize::Px10},
+            { 640,  480, 1092, 7u, 6u, FontSize::Px12, FontSize::Px10},  // Default 4:3 desktop (1440x900 / 1092x819 canvas)
+            { 640,  480,    0, 7u, 6u, FontSize::Px12, FontSize::Px10},  // Classic 640x480 logical desktop (fallback css_w=0)
+            { 960,  540,  560, 5u, 4u, FontSize::Px12, FontSize::Px10},  // Narrow split-screen / tablet
+            { 960,  540,  420, 4u, 3u, FontSize::Px18, FontSize::Px14},  // 420x844 mobile portrait (16:9 strip, DPR=2)
+            { 640,  480,  420, 4u, 3u, FontSize::Px14, FontSize::Px12},  // 420px mobile portrait on 4:3 canvas
+            { 320,  480,  320, 4u, 3u, FontSize::Px12, FontSize::Px10},  // Ultra-narrow native logical canvas
         }};
         std::array<std::string, 4> extreme_names = {
             "[CLAN] MaximilianTheGreatConqueror",
@@ -321,18 +329,22 @@ void run_hud_3d_scorecard_tests(const ants::assets::LevelData& treasure,
 
         for (const ViewportCase& vp : viewports) {
             hud_3d::Layout lay = hud_3d::Layout::compute(
-                ScreenLayout::full_bleed_size(vp.w, vp.h), 60, 60, true, false, false, false, false,
+                ScreenLayout::full_bleed_size(vp.logical_w, vp.logical_h), 60, 60, true, false, false, false, false,
                 &wbig.player_alliances, 0x0Fu, 0u, &wbig.player_alliance_masks, false);
-            lay.canvas = LayoutRect{0, 0, vp.w, vp.h};
+            lay.canvas = LayoutRect{0, 0, vp.logical_w, vp.logical_h};
+            rp.viewport_css_w = vp.css_w;
 
             for (bool mode187 : {false, true}) {
                 wbig.game_mode = mode187 ? ants::sim::GameMode::Kills187 : ants::sim::GameMode::HighestScore;
                 const hud_3d::ScorePopoverLayout pl = hud_3d::compute_score_popover_layout(
                     rec, lay, wbig, rp, hud3d.custom_team_colors(), hud3d.replay_dock_state());
                 ASSERT_EQ(pl.column_count, mode187 ? vp.expected_cols_187 : vp.expected_cols_std);
+                ASSERT_EQ(static_cast<int>(pl.cell_font), static_cast<int>(vp.expected_cell_font));
+                ASSERT_EQ(static_cast<int>(pl.header_font), static_cast<int>(vp.expected_header_font));
                 ASSERT_GE(pl.card.x, 6);
-                ASSERT_LE(pl.card.right(), vp.w - 6);
+                ASSERT_LE(pl.card.right(), vp.logical_w - 6);
                 ASSERT_GE(pl.card.y, lay.top_bar.bottom() + 6);
+                ASSERT_LT(pl.card.bottom(), lay.minimap_frame.y);
                 ASSERT_GT(pl.name_max_w, 35);
                 const int32_t col0_left = pl.columns[0].right_x - pl.columns[0].width;
                 ASSERT_LT(pl.name_x + pl.name_max_w, col0_left);
@@ -345,6 +357,46 @@ void run_hud_3d_scorecard_tests(const ants::assets::LevelData& treasure,
                 }
             }
         }
+
+        // Explicit rendered regression checks:
+        // (a) Default 4:3 desktop (640x480 logical, 1092px CSS canvas) renders ALL 7 headers including HATCH, BOMB, FIRE.
+        {
+            hud_3d::Layout lay43 = hud_3d::Layout::compute(
+                ScreenLayout::full_bleed_size(640, 480), 60, 60, true, false, false, false, false,
+                &w.player_alliances, 0x0Fu, 0u, &w.player_alliance_masks, false);
+            rp.team_names = &names;
+            rp.viewport_css_w = 1092;
+            rec.clear();
+            hud_3d::draw_score_popover(rec, lay43, w, rp, hud3d.custom_team_colors(), hud3d.replay_dock_state(), -1);
+            ASSERT_TRUE(rec.has_text("SCORECARD"));
+            ASSERT_TRUE(rec.has_text("PTS"));
+            ASSERT_TRUE(rec.has_text("K"));
+            ASSERT_TRUE(rec.has_text("D"));
+            ASSERT_TRUE(rec.has_text("ANTS"));
+            ASSERT_TRUE(rec.has_text("HATCH"));
+            ASSERT_TRUE(rec.has_text("BOMB"));
+            ASSERT_TRUE(rec.has_text("FIRE"));
+        }
+        // (b) 420x844 mobile portrait (960x540 logical strip, 420px CSS) renders ONLY PTS | K | D | ANTS (omits HATCH/H/BOMB/FIRE).
+        {
+            hud_3d::Layout lay_mob = hud_3d::Layout::compute(
+                ScreenLayout::full_bleed_size(960, 540), 60, 60, true, false, false, false, false,
+                &w.player_alliances, 0x0Fu, 0u, &w.player_alliance_masks, false);
+            rp.team_names = &names;
+            rp.viewport_css_w = 420;
+            rec.clear();
+            hud_3d::draw_score_popover(rec, lay_mob, w, rp, hud3d.custom_team_colors(), hud3d.replay_dock_state(), -1);
+            ASSERT_TRUE(rec.has_text("SCORECARD"));
+            ASSERT_TRUE(rec.has_text("PTS"));
+            ASSERT_TRUE(rec.has_text("K"));
+            ASSERT_TRUE(rec.has_text("D"));
+            ASSERT_TRUE(rec.has_text("ANTS"));
+            ASSERT_FALSE(rec.has_text("HATCH"));
+            ASSERT_FALSE(rec.has_text("H"));
+            ASSERT_FALSE(rec.has_text("BOMB"));
+            ASSERT_FALSE(rec.has_text("FIRE"));
+        }
+        rp.viewport_css_w = 0;
 
         // 3v1 allied grouping sums all 3 allied seats on the Team row.
         {
