@@ -21,6 +21,7 @@ bool CommanderBot::State::joint_opening(const BotView& v, Orders& out) {
     for (const AntView* hostile : enemies(v)) {
         const auto& e = *hostile;
         if (!threat_ok(v, e, kSkipHats | kSkipMound)) continue;
+        if (v.has_grid() && v.grid().in_bounds(e.tile) && v.grid().has_fire_at(e.tile)) continue;
         int own = 10000, ally = 10000;
         for (const auto& a : v.mine()) own = std::min(own, a.tile.chebyshev_dist(e.tile));
         for (const auto& a : v.others())
@@ -84,6 +85,7 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
         if (!melee && !raid_threat && !defending) continue;
         for (const auto& a : v.mine()) {
             if (!ready(a)) continue;
+            if (fire_tile_blocked(v, a, e.tile) || !approach_safe(v, a, e)) continue;
             const int d = a.tile.chebyshev_dist(e.tile);
             if (d > reach(a, defending ? 14 : 10, raid_threat)) continue;
             const int cost = d + 2 * e.hp - (raid_threat ? 40 : 0);
@@ -98,9 +100,11 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
     const bool thief_raid = hill.present && victim->type == Type::Thief && victim->tile.chebyshev_dist(hill.raid) <= 10;
     std::vector<uint32_t> responders;
     for (const auto& a : v.mine()) {
-        if (ready(a) && a.tile.chebyshev_dist(victim->tile) <= reach(a, radius, thief_raid) &&
+        if (ready(a) && !fire_tile_blocked(v, a, victim->tile) && approach_safe(v, a, *victim) &&
+            a.tile.chebyshev_dist(victim->tile) <= reach(a, radius, thief_raid) &&
             responders.size() < profile.max_ants_per_command) responders.push_back(a.id);
     }
+    if (responders.empty()) return false;
     Orders order;
     if (victim->type == Type::Thief && hill.present && victim->tile == hill.raid) {
         // A mound cannot be attacked. Cover the exits until the thief emerges.
@@ -162,10 +166,23 @@ bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
     }
     if (deposit(v, out)) return true;
     if (v.tick() >= march_again) {
+        const size_t workers_now = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+            return a.type == Type::Worker && a.hp > 0;
+        }));
+        const size_t combats_now = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+            return a.type == Type::Combat && a.hp > 0;
+        }));
+        const bool backing_off = std::any_of(enemy_base_backoff_until.begin(), enemy_base_backoff_until.end(),
+                                             [&](uint64_t until) { return v.tick() < until; });
         for (const auto& f : v.flowers()) {
             const auto* hat = v.powerup_at(f.drop);
             if (!hat || hat->standing_ant ||
                 (hat->kind != Type::Thief && hat->kind != Type::Fire && hat->kind != Type::Combat)) continue;
+            if (params.colony_hygiene && hat->kind == Type::Combat) {
+                const size_t cap = (backing_off || recent_losses.size() >= 2u) && v.tick() >= 2400u ? 1u : 2u;
+                if (combats_now >= cap) continue;
+                if (v.mine().size() >= 4u && workers_now <= 1u && combats_now >= 1u && defend_until <= v.tick()) continue;
+            }
             const AntView* worker = nullptr;
             for (const auto& a : v.mine()) {
                 if (a.type != Type::Worker || !a.takes_orders() || a.holding || a.carried_points ||
@@ -173,6 +190,7 @@ bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
                 if (!worker || a.tile.chebyshev_dist(f.drop) < worker->tile.chebyshev_dist(f.drop)) worker = &a;
             }
             if (!worker) continue;
+            if (params.colony_hygiene && hat->kind == Type::Combat && worker->tile.chebyshev_dist(f.drop) > 24) continue;
             // Phase 20: an allied Worker nearer to the hat takes it.
             if (team_on(v) && ally_claims(v, f.drop, worker->tile.chebyshev_dist(f.drop))) {
                 yield_hat(f.drop);

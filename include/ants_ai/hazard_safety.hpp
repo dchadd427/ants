@@ -19,8 +19,24 @@
 #include "ants_ai/bot_view.hpp"
 #include "ants_ai/tactics.hpp"
 #include "ants_ai/tasks.hpp"
+#include "ants_sim/movement_tables.hpp"
 
 namespace ants::ai {
+
+/// Universal combat target-eligibility filter (combat_system.cpp CanBeAttackedFrom): no ant — not even a Swimmer —
+/// can attack a submerged ant or initiate melee from unbridged water.
+inline bool ant_submerged(const BotView& v, const AntView& a) noexcept {
+    if (a.state == sim::UnitState::Swimming || a.state == sim::UnitState::DivingInWater ||
+        a.state == sim::UnitState::ExitingWater || a.state == sim::UnitState::Drowning) {
+        return true;
+    }
+    if (v.has_grid() && v.grid().in_bounds(a.tile) &&
+        v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainWater &&
+        !v.grid().get_cell(a.tile).has_completed_bridge()) {
+        return true;
+    }
+    return false;
+}
 
 using ReservedTiles = std::set<std::pair<int32_t, int32_t>>;
 

@@ -729,7 +729,13 @@ bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
             return b.type == Type::Worker && b.holding && b.hp > 2 && flights.count(b.id) &&
                 v.map()->ant_component(v.seat(), b.tile) == v.map()->ant_component(v.seat(), a.tile);
         })) continue;
-        if (a.type == Type::Bomber && ledger.owner(a.id) != breach.id() && ledger.owner(a.id) != field_work.id() &&
+        const size_t swimmers_now = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& u) {
+            return u.type == Type::Swimmer && u.hp > 0;
+        }));
+        const bool skip_island_bomber_hop = island_token_map && params.island_survival && !a.holding &&
+            (connected || swimmers_now >= 2u);
+        if (!skip_island_bomber_hop && a.type == Type::Bomber && ledger.owner(a.id) != breach.id() &&
+            ledger.owner(a.id) != field_work.id() &&
             (!minefield || flights.count(a.id) || regroup(v, a)) && vault(v, out, a)) return true;
         const auto side = v.map()->ant_component(v.seat(), a.tile);
         const bool outer = side >= 0 && side != v.map()->hill_component(v.seat());

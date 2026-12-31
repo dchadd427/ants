@@ -145,7 +145,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         !gate_closed && workers_ok && (my_bank >= 50 || loot);
     for (const auto& a : v.mine()) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
-        if (d > reach || fire_tile_blocked(v, a, thief->tile)) continue;
+        if (d > reach || fire_tile_blocked(v, a, thief->tile) || !approach_safe(v, a, *thief)) continue;
         if (free_ant(a)) {
             if (a.type == Type::Combat) {
                 if (a.hp >= 4) fighters.emplace_back(d, &a);

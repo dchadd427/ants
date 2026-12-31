@@ -241,8 +241,21 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
             }
         }
         const bool answer = &task == &team_brawl && !prop.command.ants.empty() && team_brawl.answering(prop.command.ants.front());
-        const bool split = !answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
-            v.mine().size() > 1 && prop.command.type == sim::CommandType::GroupAttack && prop.command.ants.size() == 1;
+        bool split = false;
+        if (!answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
+            v.mine().size() > 1 && prop.command.type == sim::CommandType::GroupAttack && prop.command.ants.size() == 1) {
+            // Only wait to group up when a second living ally shares the same walkable component (prevents 187
+            // starvation if a 2nd ant is stranded across water/walls while keeping same-component 2v1 packs intact).
+            const uint32_t lone_id = prop.command.ants.front();
+            const auto lit = std::find_if(v.mine().begin(), v.mine().end(), [lone_id](const AntView& a) { return a.id == lone_id; });
+            if (lit != v.mine().end()) {
+                const int32_t comp = v.map()->ant_component(v.seat(), lit->tile);
+                split = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& u) {
+                    if (u.id == lone_id || !u.hp) return false;
+                    return comp < 0 || v.map()->ant_component(v.seat(), u.tile) == comp;
+                });
+            }
+        }
         if (!filtered_walk && !split && issue(v, out, prop, &candidates)) {
             accepted = prop.chain;
             if (answer) reflex = response = true;

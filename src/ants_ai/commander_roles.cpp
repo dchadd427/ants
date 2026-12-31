@@ -202,6 +202,28 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             }
         }
     }
+    int64_t open_food = 0;
+    for (const auto& pv : v.piles()) {
+        if (!pv.lunchbox) open_food += static_cast<int64_t>(pv.remaining) * static_cast<int64_t>(pv.value);
+    }
+    const bool any_base_backoff = std::any_of(enemy_base_backoff_until.begin(), enemy_base_backoff_until.end(),
+                                              [&](uint64_t until) { return v.tick() < until; });
+    const size_t living_workers = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+        return a.type == Type::Worker && a.hp > 0;
+    }));
+    const size_t living_combat = static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+        return a.type == Type::Combat && a.hp > 0;
+    }));
+    const size_t combat_cap = [&]() -> size_t {
+        if (!params.colony_hygiene || v.piles().empty()) return v.ally() < sim::MAX_PLAYERS ? 3u : 2u;
+        // Situational Combat valuation: cap at 2 per seat on open food maps (matching a cohesive 2-Combat pair),
+        // and trim to 1 per seat while backing off a defended base / bleeding losses with abundant open food.
+        if (defend_until <= v.tick() && v.tick() >= 2400u && open_food >= 1000 &&
+            (any_base_backoff || recent_losses.size() >= 2u)) {
+            return 1u;
+        }
+        return 2u;
+    }();
     const PowerUpView* choice = nullptr;
     const AntView* worker = nullptr;
     int32_t distance = 1000000;
@@ -225,7 +247,10 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;
         if (std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type == p.kind;
-        }) >= (p.kind == Type::Swimmer ? 4 : p.kind == Type::Combat ? (v.ally() < sim::MAX_PLAYERS ? 3 : 2) : 1)) continue;
+        }) >= static_cast<ptrdiff_t>(p.kind == Type::Swimmer ? 4u : p.kind == Type::Combat ? combat_cap : 1u)) continue;
+        // Phase 26.5: never convert the colony's last pure Worker into an extra Combat Ant while open food awaits.
+        if (params.colony_hygiene && p.kind == Type::Combat && open_food >= 400 && defend_until <= v.tick() &&
+            !fire_caged && v.mine().size() >= 4u && living_workers <= 1u && living_combat >= 1u) continue;
         if (long_haul && std::any_of(members.begin(), members.end(), [&](const auto& m) {
             return m.second.retry > v.tick() && m.second.site.chebyshev_dist(p.tile) <= 2;
         })) continue;
@@ -235,15 +260,18 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             continue;
         }
         const auto& home_hill = v.map()->hill(v.seat());
+        const int32_t max_combat_dist = (defend_until > v.tick() || v.tick() < 600u) ? 26 : 24;
         for (const auto& a : v.mine()) {
             if ((long_haul || crossing.active()) && (v.has_pending_path(a.id) || v.tick() < members[a.id].retry)) continue;
             const bool type_ok = a.type == Type::Worker || (urgent_fire_hat && a.type != Type::Fire);
             if (!urgent_fire_hat && (assignment(a.id) != Role::Economy || members[a.id].role != Role::Economy || members[a.id].action != Action::Harvest)) continue;
-            if (!type_ok || !a.idle() || a.holding || a.tile.chebyshev_dist(p.tile) >= distance) continue;
+            const int32_t d_hat = a.tile.chebyshev_dist(p.tile);
+            if (!type_ok || !a.idle() || a.holding || d_hat >= distance) continue;
+            if (params.colony_hygiene && p.kind == Type::Combat && open_food >= 400 && d_hat > max_combat_dist) continue;
             if (params.peel_defense && !urgent_fire_hat && v.tick() < home_invasion_until &&
-                home_hill.present && a.tile.chebyshev_dist(home_hill.entrance) <= 14 && a.tile.chebyshev_dist(p.tile) > 4) continue;
+                home_hill.present && a.tile.chebyshev_dist(home_hill.entrance) <= 14 && d_hat > 4) continue;
             if (trapped_in_fire_cage(v, a) && EngineWalks(v).click(a, p.tile) == EngineWalks::Walk::None) continue;
-            distance = a.tile.chebyshev_dist(p.tile);
+            distance = d_hat;
             worker = &a;
             choice = &p;
         }

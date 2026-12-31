@@ -9,6 +9,8 @@
 
 namespace ants::ai {
 
+class MudHump;
+
 enum class ColonyGoal : uint8_t { Economy, Defend, Raid, Breach, Island, Endgame };
 enum class SquadPhase : uint8_t { Assemble, Move, Engage, Withdraw };
 enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
@@ -255,6 +257,7 @@ public:
     /// The tile the active playbook burns or bombs ({-1, -1}: none).
     sim::TileCoord playbook_site() const;
     const CommanderParams& params() const noexcept { return params_; }
+    const MudHump& mud_hump() const noexcept;
 
 private:
     struct State;

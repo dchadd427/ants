@@ -18,7 +18,9 @@
 #include "ants_ai/island_ferry.hpp"
 #include "ants_ai/island_link.hpp"
 #include "ants_ai/miner_flight_task.hpp"
+#include "ants_ai/mud_hump.hpp"
 #include "ants_ai/island_swarm.hpp"
+#include "ants_ai/plug_task.hpp"
 #include "ants_ai/refusal_memory.hpp"
 #include "ants_ai/rng.hpp"
 
@@ -85,6 +87,9 @@ struct CommanderBot::State {
             uint32_t combo_target{};       // Phase 26.3: victim being combo-chased across knockback/stun
             uint64_t combo_until{};        // expiry tick for holding combo_target off economy()
             uint64_t attacking_since{};    // first look tick this ant was seen in UnitState::Attacking (0 = not attacking)
+            uint64_t cage_hold_since{};    // Phase 26.5: bounded d<=1 fire-cager surround hold start tick
+            bool winning_engagement{};     // Phase 26.5: update_defense() winning 1v1 / finishing exemption
+            Type last_type{Type::Worker};  // Phase 26.5b: ant type on last look (detect Bomber/Combat deaths)
         } memory;
     };
     struct Budget {
@@ -121,7 +126,11 @@ struct CommanderBot::State {
     static bool on_mound(const sim::Grid& grid, Tile t);
     struct Strike { uint32_t enemy{}; uint64_t until{}; };
     std::map<uint32_t, Strike> struck;
+    std::map<uint32_t, Strike> rescue_crises;  // Phase 26.5: persists across victim retaliate/retreat for 2v1 rescue
     std::map<uint32_t, Tile> previous_tiles;
+    std::map<uint32_t, Tile> previous_enemy_tiles;
+    struct FlightTrack { Tile land{-1, -1}; uint64_t seen{}; };
+    std::map<uint32_t, FlightTrack> enemy_flights;
     std::deque<uint64_t> releases;
     uint64_t total{}, contested_until{}, next_queue{20}, next_rally{120};
     bool reflex{}, response{}, brawling{}, battle_started{};
@@ -149,7 +158,10 @@ struct CommanderBot::State {
     std::vector<uint32_t> focus;
     RefusalMemory refusals;
     BombDetour live_detour;
+    MudHump mud_hump;
     bool bypass_detour_check{};
+    bool allow_cage_fire{};
+    std::vector<uint32_t> last_issued_ants;
     static constexpr TaskId reserved = 2;
     HarvestTask harvest;
     AntLedger ledger;
@@ -172,6 +184,10 @@ struct CommanderBot::State {
     StripTask strip{25, tactics};
     static constexpr TaskId kExploreId = 29;
     ExploreTask explore{kExploreId};
+    static constexpr TaskId kPlugsId = 30;
+    PlugTask plugs{kPlugsId, tactics};
+    uint64_t next_unplug_scan{};
+    bool step_unplug_powerup(const BotView& v, Orders& out);
     uint64_t deny_after{};
     bool contested{}, connected{}, escort_opening{}, can_escort{};
     bool maintain_wall{}, repairing{};
@@ -528,20 +544,31 @@ struct CommanderBot::State {
     uint64_t home_invasion_until{};                              // Phase 26.3: suppress economy stealing home rush defenders
     uint64_t shore_dodge_after{};                                // brief anti-spam throttle on shoreline dodges
     uint64_t cage_attack_after{};                                // brief anti-spam throttle on cage-alert focus-fire
+    std::deque<uint64_t> recent_losses;                          // Phase 26.5b: own deaths in last 1800t (90s)
+    uint64_t last_hatch_tick{};                                  // Phase 26.5b: last issued Hatch tick (anti-spiral)
+    std::array<std::deque<uint64_t>, sim::MAX_PLAYERS> enemy_base_losses;     // deaths near enemy seat's hill
+    std::array<uint64_t, sim::MAX_PLAYERS> enemy_base_backoff_until{};        // situational food-pivot backoff
     bool hat_camped(const BotView& v, Tile t) const;
+    bool base_backoff_active(const BotView& v, uint8_t enemy_team, Tile target_tile, size_t attacking_count) const;
     bool trapped_in_fire_cage(const BotView& v, const AntView& a) const;
     bool has_walkable_neighbor(const BotView& v, Tile t) const;
+    // Aligned to decision_interval=4: Worker clip 480ms (~10t) -> T_obs+4 (+4 follow_up + latency >= 9-11t);
+    // Combat clip 620ms (~12.4t) -> T_obs+8 (+4 follow_up + latency >= 13-15t > 620ms, zero silent drops).
+    static uint64_t prequeue_min_ticks(Type t) noexcept { return t == Type::Combat ? 8u : 4u; }
     bool fire_tile_blocked(const BotView& v, const AntView& a, Tile t) const {
         return a.type != Type::Fire && v.has_grid() && v.grid().in_bounds(t) && v.grid().has_fire_at(t);
     }
+    bool approach_safe(const BotView& v, const AntView& a, const AntView& foe) const;
+    Tile predicted_knock_land(const BotView& v, const AntView& e) const;
     bool chasing_other(const BotView& v, const AntView& a, uint32_t enemy_id) const {
         if (!params.smart_clicks || a.state != sim::UnitState::Walking) return false;
         const auto it = members.find(a.id);
         if (it == members.end()) return false;
         const uint32_t ct = it->second.memory.chase_target;
         if (ct == 0 || ct == enemy_id || v.tick() >= it->second.memory.chase_started + 35u) return false;
-        return std::any_of(v.others().begin(), v.others().end(), [ct](const AntView& e) {
-            return e.id == ct && e.hp > 0 && e.state != sim::UnitState::Dead && e.state != sim::UnitState::Drowning;
+        return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+            return e.id == ct && e.team != v.seat() && e.team != v.ally() && e.hp > 0 &&
+                   e.state != sim::UnitState::Dead && e.state != sim::UnitState::Drowning;
         });
     }
     bool can_reach_home(const BotView& v, const AntView& a) const;
@@ -549,6 +576,7 @@ struct CommanderBot::State {
     void update_fire_cage(const BotView& v);
     bool step_cage_breach(const BotView& v, Orders& out);
     bool step_leash_chases(const BotView& v, Orders& out);
+    bool step_rescue_ally(const BotView& v, Orders& out);
     bool step_rush_peel(const BotView& v, Orders& out);
     bool rescue_ally(const BotView& v, Orders& out);
     bool self_drown_exposed(const BotView& v, const AntView& a, Tile pos, int32_t enemy_radius = 4) const;
