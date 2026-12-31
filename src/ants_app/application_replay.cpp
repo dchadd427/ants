@@ -57,6 +57,86 @@ public:
     sim::CommandResult submit(const sim::Command&) override { return sim::CommandResult{}; }     // (status Ignored: nothing to do, no ant to answer)
 };
 
+// Shared Play of the Game time-remapping constants (20 turns = 1.0 s).
+// Kill turns fire at RemoveAnt (after ~34-46 turns of melee swing + knockback flight + death clip),
+// while Thief raid turns fire at the start of the 70-turn infiltrate/emerge clip (atcr501).
+constexpr uint32_t kPotgPreRollTurns = 58u;               // 2.90 s approach before first beat
+constexpr uint32_t kPotgOutroTurns = 42u;                 // 2.10 s hold after final kill/blast beat
+constexpr uint32_t kPotgHeistOutroTurns = 88u;            // 4.40 s for pure Thief heist (full 70t dive + emerge)
+constexpr uint32_t kPotgMaxClipTurns = 128u * MatchReport::kTurnsPerSecond;
+constexpr double kPotgBeatPreTurns = 30.0;                // 1.50 s before beat (see swing, hit, flight, and death)
+constexpr double kPotgBeatPostTurns = 38.0;               // 1.90 s after beat (see full death / thief dive-emerge)
+constexpr double kPotgRampTurns = 8.0;                    // 0.40 s smooth cubic Hermite ease
+constexpr double kPotgDramaticPreTurns = 20.0;            // 1.00 s before dramatic beat locked at 0.50x
+constexpr double kPotgDramaticPostHold = 16.0;            // 0.80 s (1.60 s wall) dramatic 0.50x hold after beat
+constexpr double kPotgStandardPostHold = 22.0;            // 1.10 s (1.47 s wall) standard 0.75x hold after beat
+
+double potg_smoothstep(double x) noexcept {
+    const double u = std::clamp(x, 0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);
+}
+
+// Keep a featured-seat Thief raid readable through the full 70-turn infiltrate/emerge animation
+// and initial loot carry without ever snapping back to 6x-12x while the Thief is still underground.
+float potg_thief_raid_speed_cap(const MatchReport::Play& play,
+                                const sim::WorldState& world,
+                                double turn,
+                                float base_speed,
+                                bool& still_raiding) noexcept {
+    still_raiding = false;
+    if (play.raids == 0u || world.ants.empty()) return base_speed;
+    const uint8_t hero_seat = play.seat & 3u;
+    constexpr double kRaidHoldEndTurns = 94.0;
+    constexpr double kRaidCoreTurns = 84.0;
+    constexpr double kRaidActiveRadiusPx = 8.0 * 32.0;
+    constexpr double kLootHoldRadiusPx = 2.0 * 32.0;
+    constexpr double kLootEaseRadiusPx = 3.5 * 32.0;
+
+    auto eval_against_beat = [&](double beat_turn, double bx, double by, double& cap_out) {
+        const double dt_ev = turn - beat_turn;
+        if (dt_ev < 0.0 || dt_ev > kRaidHoldEndTurns) return;
+        for (const sim::AntSnapshot& ant : world.ants) {
+            if (ant.player_id != hero_seat || ant.hp == 0u || ant.state == sim::UnitState::Dead || ant.frozen) {
+                continue;
+            }
+            const double dist = std::hypot(static_cast<double>(ant.px) - bx, static_cast<double>(ant.py) - by);
+            const bool infiltrating =
+                ant.action == sim::AntUnit::kActionRaid || ant.state == sim::UnitState::Infiltrating;
+            if (infiltrating && dist <= kRaidActiveRadiusPx) {
+                cap_out = std::min(cap_out, 1.0);
+                still_raiding = true;
+                return;
+            }
+            const bool carrying_loot =
+                ant.type == sim::AntType::Thief && (ant.is_holding || ant.carried_points > 0);
+            if (carrying_loot && dist <= kLootEaseRadiusPx) {
+                const double dist_u = potg_smoothstep((dist - kLootHoldRadiusPx) / (kLootEaseRadiusPx - kLootHoldRadiusPx));
+                const double time_u = potg_smoothstep((dt_ev - kRaidCoreTurns) / (kRaidHoldEndTurns - kRaidCoreTurns));
+                const double release_u = std::max(dist_u, time_u);
+                const double cap = 1.0 + (static_cast<double>(base_speed) - 1.0) * release_u;
+                cap_out = std::min(cap_out, cap);
+                if (release_u < 0.99) still_raiding = true;
+            }
+        }
+    };
+
+    double best_cap = static_cast<double>(base_speed);
+    if (play.focus.empty()) {
+        eval_against_beat(static_cast<double>(play.peak_turn),
+                          32.0 * static_cast<double>(play.tile_x) + 16.0,
+                          32.0 * static_cast<double>(play.tile_y) + 16.0,
+                          best_cap);
+    } else {
+        for (const auto& ev : play.focus) {
+            eval_against_beat(static_cast<double>(ev.turn),
+                              32.0 * static_cast<double>(ev.x) + 16.0,
+                              32.0 * static_cast<double>(ev.y) + 16.0,
+                              best_cap);
+        }
+    }
+    return static_cast<float>(best_cap);
+}
+
 /// The centre of each seat's hill, by seat: where a base alarm is
 std::vector<AutoCamera::Point> hills_of(const sim::WorldState& world) {
     std::vector<AutoCamera::Point> out(sim::MAX_PLAYERS);
@@ -725,6 +805,7 @@ void Application::run_replay(float dt) {
         return;
     }
     float speed = replay_speed_;
+    bool potg_raid_active = false;
     if (potg_active_) {
         const double turn = static_cast<double>(turn_of(sim_)) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
         const AutoCamera::Point drama_center = potg_cam_focus_valid_
@@ -732,6 +813,7 @@ void Application::run_replay(float dt) {
             : potg_focus(watched_report_.play, turn);
         const bool live_drama = potg_world_has_drama(sim_.get_world_state(), drama_center);
         speed = potg_speed(turn, watched_report_.play, live_drama);
+        speed = potg_thief_raid_speed_cap(watched_report_.play, sim_.get_world_state(), turn, speed, potg_raid_active);
         potg_overlay_.loading = false;
         potg_overlay_.playback_speed = speed;
         potg_overlay_.slow_motion = speed < 0.90f;
@@ -758,7 +840,9 @@ void Application::run_replay(float dt) {
         const uint32_t span = (potg_clip_.end > potg_clip_.start) ? (potg_clip_.end - potg_clip_.start) : 1u;
         const uint32_t done = (cur > potg_clip_.start) ? (cur - potg_clip_.start) : 0u;
         potg_overlay_.progress = std::clamp(static_cast<float>(done) / static_cast<float>(span), 0.0f, 1.0f);
-        if (cur >= potg_clip_.end || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
+        constexpr uint32_t kPotgRaidOutroGraceTurns = 48u;
+        const bool hold_for_thief_emerge = potg_raid_active && cur < potg_clip_.end + kPotgRaidOutroGraceTurns;
+        if ((cur >= potg_clip_.end && !hold_for_thief_emerge) || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
             finish_potg_to_scorecard();
             return;
         }
@@ -1028,17 +1112,14 @@ bool Application::should_auto_play_potg(const MatchReport& report) const noexcep
 }
 
 Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint32_t total) noexcept {
-    constexpr uint32_t second = MatchReport::kTurnsPerSecond;
-    // Start 2.5s before the opening beat so brisk pre-roll shows ants approaching/setting up
-    // before easing into cinematic slow-mo on the decisive hits of the first beat.
-    constexpr uint32_t pre_roll_turns = 50u;
-    // Hold 18 turns (~1.20s wall at 0.75x, ~1.35s on dramatic 0.5x->1.0x release) after the final beat.
-    constexpr uint32_t outro_turns = 18u;
-    // Accommodate full 120s multi-beat RTS montages plus pre-roll and outro without premature clipping.
-    constexpr uint32_t max_clip_turns = 125u * second;
-    const uint32_t raw_start = play.turn > pre_roll_turns ? (play.turn - pre_roll_turns) : 0u;
+    // Start ~2.9s before the opening beat so brisk pre-roll shows ants approaching/setting up
+    // before easing into cinematic slow-mo 1.5s before the first decisive beat.
+    // Hold ~2.1s after the final beat (or ~4.4s on pure Thief heists) so death animations and
+    // Thief dive-and-emerge loot carries play out completely before returning to the scorecard.
+    const uint32_t outro_turns = (play.raids > 0u && play.kills == 0u) ? kPotgHeistOutroTurns : kPotgOutroTurns;
+    const uint32_t raw_start = play.turn > kPotgPreRollTurns ? (play.turn - kPotgPreRollTurns) : 0u;
     const uint32_t start = std::min(raw_start, total);
-    const uint32_t limit = start + std::min(total - start, max_clip_turns);
+    const uint32_t limit = start + std::min(total - start, kPotgMaxClipTurns);
     const uint32_t last = std::min(limit, std::max({play.turn, play.peak_turn, play.end_turn}));
     return {start, last + std::min(limit - last, outro_turns)};
 }
@@ -1066,23 +1147,56 @@ bool Application::potg_world_has_drama(const sim::WorldState& world, AutoCamera:
 }
 
 float Application::potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama) noexcept {
-    // Dynamic cinema time-remapping with impact slow-motion:
+    // Dynamic cinema time-remapping with generous pre-hit slow-mo and post-beat aftermath hold:
+    //   - Enter slow-mo 1.50s (30 turns, ramp starting at -38 turns) before every beat so the decisive
+    //     melee swing/hit, knockback flight, and death all play out clearly in slow motion.
+    //   - Hold slow-mo after every beat (~1.47-1.60s wall at 0.75x/0.50x) and release smoothly to 1.0x
+    //     across +38 turns (+42 turns on outro) before accelerating so deaths and Thief steals finish
+    //     cleanly before fast-forward kicks in.
     //   - Fast-forward dynamically across travel/quiet gaps (3.0x on short gaps up to 6.0x-12.0x across
-    //     longer 15-30s bridges) so even 60-120s winning montages play in ~7-12 wall-clock seconds.
-    //   - Drop smoothly (cubic Hermite ease) to crisp 0.75x slight slow-mo on standard kill/steal beats,
-    //     and dramatic 0.50x slow-mo on explosive physics beats (bomb blasts, knockback/drowning flights,
-    //     hill KOs, wipes, or climax peaks).
+    //     longer bridges) to keep multi-beat montages crisp.
     constexpr double kStandardBeatSpeed = 0.75;
     constexpr double kDramaticBeatSpeed = 0.50;
     constexpr double kPreRollSpeed = 2.5;
     constexpr double kMinFastSpeed = 3.0;
     constexpr double kMaxFastSpeed = 12.0;
-    constexpr double kBeatPreTurns = 18.0;    // 0.9s before beat (decisive final hits)
-    constexpr double kBeatPostTurns = 6.0;    // 0.3s after beat (blast / knockback flight)
-    constexpr double kRampTurns = 8.0;        // 0.4s smooth cubic Hermite ease
-    constexpr double kTargetWallSec = 9.8;
-    constexpr double kPreRollWallSec = 0.75;
-    constexpr double kOutroTurns = 18.0;
+    constexpr double kTargetWallSec = 13.5;
+    constexpr double kPreRollWallSec = 0.70;
+    constexpr double kOutroTurns = static_cast<double>(kPotgOutroTurns);
+
+    auto beat_core = [](double rel, bool dramatic, double end_turns) noexcept -> double {
+        if (dramatic) {
+            if (rel < -kPotgDramaticPreTurns) {
+                const double span = std::max(1.0, kPotgBeatPreTurns - kPotgDramaticPreTurns);
+                const double ease = potg_smoothstep((rel + kPotgBeatPreTurns) / span);
+                return kStandardBeatSpeed + (kDramaticBeatSpeed - kStandardBeatSpeed) * ease;
+            }
+            if (rel <= kPotgDramaticPostHold) return kDramaticBeatSpeed;
+            const double span = std::max(1.0, end_turns - kPotgDramaticPostHold);
+            const double ease = potg_smoothstep((rel - kPotgDramaticPostHold) / span);
+            return kDramaticBeatSpeed + (1.0 - kDramaticBeatSpeed) * ease;
+        }
+        if (rel <= kPotgStandardPostHold) return kStandardBeatSpeed;
+        const double span = std::max(1.0, end_turns - kPotgStandardPostHold);
+        const double ease = potg_smoothstep((rel - kPotgStandardPostHold) / span);
+        return kStandardBeatSpeed + (1.0 - kStandardBeatSpeed) * ease;
+    };
+
+    auto beat_basin = [&](double beat_turn, bool dramatic, double cruise) noexcept -> double {
+        const double rel = turn - beat_turn;
+        if (rel <= -(kPotgBeatPreTurns + kPotgRampTurns) || rel >= (kPotgBeatPostTurns + kPotgRampTurns)) {
+            return cruise;
+        }
+        if (rel < -kPotgBeatPreTurns) {
+            const double ease = potg_smoothstep(((-kPotgBeatPreTurns) - rel) / kPotgRampTurns);
+            return kStandardBeatSpeed + (cruise - kStandardBeatSpeed) * ease;
+        }
+        if (rel <= kPotgBeatPostTurns) {
+            return beat_core(rel, dramatic, kPotgBeatPostTurns);
+        }
+        const double ease = potg_smoothstep((rel - kPotgBeatPostTurns) / kPotgRampTurns);
+        return 1.0 + (cruise - 1.0) * ease;
+    };
 
     const auto& events = play.focus;
     const double first_beat = events.empty()
@@ -1093,73 +1207,43 @@ float Application::potg_speed(double turn, const MatchReport::Play& play, bool l
         : static_cast<double>(events.back().turn);
     const bool last_dramatic = !events.empty() && events.back().dramatic;
 
-    // Cinematic outro after the final beat (~1.20s at 0.75x, or 0.50x dramatic hold easing cleanly to 1.0x in ~1.35s).
-    if (turn >= last_beat) {
-        if (last_dramatic || live_physics_drama) {
-            const double after = turn - last_beat;
-            if (after <= 6.0) return static_cast<float>(kDramaticBeatSpeed);
-            const double u = std::clamp((after - 6.0) / 8.0, 0.0, 1.0);
-            const double ease = u * u * (3.0 - 2.0 * u);
-            return static_cast<float>(kDramaticBeatSpeed + (1.0 - kDramaticBeatSpeed) * ease);
-        }
-        return static_cast<float>(kStandardBeatSpeed);
-    }
-
-    // Distance to nearest beat window [beat - kBeatPreTurns, beat + kBeatPostTurns] and its slow-mo target.
-    double dist = 0.0;
-    bool near_dramatic = false;
-    if (events.empty()) {
-        dist = std::max(0.0, (first_beat - kBeatPreTurns) - turn);
-    } else {
-        const auto next = std::lower_bound(events.begin(), events.end(), turn,
-            [](const auto& event, double t) { return static_cast<double>(event.turn) < t; });
-        const double pre_d = (next != events.end())
-            ? std::max(0.0, (static_cast<double>(next->turn) - kBeatPreTurns) - turn)
-            : 1.0e9;
-        const double post_d = (next != events.begin())
-            ? std::max(0.0, turn - (static_cast<double>((next - 1)->turn) + kBeatPostTurns))
-            : 1.0e9;
-        if (pre_d <= post_d) {
-            dist = pre_d;
-            near_dramatic = (next != events.end() && next->dramatic);
-        } else {
-            dist = post_d;
-            near_dramatic = (next != events.begin() && (next - 1)->dramatic);
-        }
-        // If overlapping two beats where either is dramatic, keep dramatic 0.5x cleanly without a dip.
-        if (dist <= 0.0) {
-            if (next != events.end() && pre_d <= 0.0 && next->dramatic) near_dramatic = true;
-            if (next != events.begin() && post_d <= 0.0 && (next - 1)->dramatic) near_dramatic = true;
-        }
-    }
-
-    const double beat_speed = (near_dramatic || live_physics_drama) ? kDramaticBeatSpeed : kStandardBeatSpeed;
-    if (dist <= 0.0) {
-        return static_cast<float>(beat_speed);
-    }
-
-    // Live mid-air knockback / bomb / drowning physics near camera smoothly pulls even gap speed down to 0.5x.
+    // Live mid-air knockback / bomb / drowning physics near camera smoothly pulls playback to 0.5x.
     if (live_physics_drama) {
         return static_cast<float>(kDramaticBeatSpeed);
     }
 
-    // Measure merged beat wall-clock time vs non-beat gap turns so total wall time stays tight (~7-12s).
+    // Cinematic outro after the final beat: holds slow-mo long enough to watch the full death/steal
+    // and eases smoothly to 1.0x without ever jumping if an earlier dramatic beat overlaps.
+    if (turn >= last_beat) {
+        double outro_spd = beat_core(turn - last_beat, last_dramatic, kOutroTurns);
+        for (const auto& ev : events) {
+            const double rel = turn - static_cast<double>(ev.turn);
+            if (rel >= 0.0 && rel <= kOutroTurns) {
+                outro_spd = std::min(outro_spd, beat_core(rel, ev.dramatic, kOutroTurns));
+            }
+        }
+        return static_cast<float>(outro_spd);
+    }
+
+    // Measure merged beat wall-clock time vs non-beat gap turns so travel gaps fast-forward crisply.
     const double tps = static_cast<double>(MatchReport::kTurnsPerSecond);
-    double beat_wall_sec = (kBeatPreTurns + kBeatPostTurns) / (tps * kStandardBeatSpeed);
+    constexpr double kStdAvgBeatSpeed = 0.79;
+    constexpr double kDramAvgBeatSpeed = 0.65;
+    double beat_wall_sec = (kPotgBeatPreTurns + kPotgBeatPostTurns) / (tps * kStdAvgBeatSpeed);
     double gap_turns = 0.0;
     if (events.size() > 1u) {
         beat_wall_sec = 0.0;
-        double cur_start = static_cast<double>(events.front().turn) - kBeatPreTurns;
-        double cur_end = static_cast<double>(events.front().turn) + kBeatPostTurns;
+        double cur_start = static_cast<double>(events.front().turn) - kPotgBeatPreTurns;
+        double cur_end = static_cast<double>(events.front().turn) + kPotgBeatPostTurns;
         bool cur_dramatic = events.front().dramatic;
         for (size_t i = 1u; i < events.size(); ++i) {
-            const double s = static_cast<double>(events[i].turn) - kBeatPreTurns;
-            const double e = static_cast<double>(events[i].turn) + kBeatPostTurns;
+            const double s = static_cast<double>(events[i].turn) - kPotgBeatPreTurns;
+            const double e = static_cast<double>(events[i].turn) + kPotgBeatPostTurns;
             if (s <= cur_end) {
                 cur_end = std::max(cur_end, e);
                 cur_dramatic = cur_dramatic || events[i].dramatic;
             } else {
-                const double seg_spd = cur_dramatic ? kDramaticBeatSpeed : kStandardBeatSpeed;
+                const double seg_spd = cur_dramatic ? kDramAvgBeatSpeed : kStdAvgBeatSpeed;
                 beat_wall_sec += (cur_end - cur_start) / (tps * seg_spd);
                 gap_turns += (s - cur_end);
                 cur_start = s;
@@ -1167,19 +1251,27 @@ float Application::potg_speed(double turn, const MatchReport::Play& play, bool l
                 cur_dramatic = events[i].dramatic;
             }
         }
-        const double tail_spd = cur_dramatic ? kDramaticBeatSpeed : kStandardBeatSpeed;
+        const double tail_spd = cur_dramatic ? kDramAvgBeatSpeed : kStdAvgBeatSpeed;
         beat_wall_sec += (cur_end - cur_start) / (tps * tail_spd);
     }
 
-    const double outro_extra_sec = (kOutroTurns - kBeatPostTurns) / (tps * kStandardBeatSpeed);
+    const double outro_extra_sec = std::max(0.0, (kOutroTurns - kPotgBeatPostTurns) / tps);
     const double fixed_wall_sec = kPreRollWallSec + beat_wall_sec + outro_extra_sec;
-    const double gap_wall_budget = std::clamp(kTargetWallSec - fixed_wall_sec, 1.8, 5.0);
+    const double gap_wall_budget = std::clamp(kTargetWallSec - fixed_wall_sec, 1.6, 4.8);
     const double raw_fast = gap_turns > 0.0 ? ((gap_turns / tps) / gap_wall_budget) : kMinFastSpeed;
     const double fast_speed = std::clamp(raw_fast, kMinFastSpeed, kMaxFastSpeed);
-    const double cruise_speed = (turn < first_beat - kBeatPreTurns) ? kPreRollSpeed : fast_speed;
-    const double u = std::clamp(dist / kRampTurns, 0.0, 1.0);
-    const double ease = u * u * (3.0 - 2.0 * u);
-    return static_cast<float>(beat_speed + (cruise_speed - beat_speed) * ease);
+    const double cruise_speed = (turn < first_beat - kPotgBeatPreTurns) ? kPreRollSpeed : fast_speed;
+
+    // Take the minimum across every beat basin for guaranteed C0 continuity on any beat spacing.
+    double spd = cruise_speed;
+    if (events.empty()) {
+        spd = std::min(spd, beat_basin(first_beat, false, cruise_speed));
+    } else {
+        for (const auto& ev : events) {
+            spd = std::min(spd, beat_basin(static_cast<double>(ev.turn), ev.dramatic, cruise_speed));
+        }
+    }
+    return static_cast<float>(spd);
 }
 
 // Interpolate smoothly along the winning seat's chronological local beats across multi-beat RTS chains,
@@ -1239,15 +1331,16 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
     const AutoCamera::Point anchor = potg_focus(play, turn);
     if (world.ants.empty()) return anchor;
 
-    // Near an exact beat impact [-10, +6] turns, keep the beat tile anchored strongly in frame
-    // even if a bomber already walked away or the hero ant traded out.
+    // Across the full slow-mo beat window [-30, +38] turns, keep the beat tile anchored strongly
+    // in frame so incoming melee hits, knockback flights, deaths, and Thief raids never drift off-center
+    // even if a bomber walked away or the hero ant traded out.
     bool in_beat_impact = false;
     AutoCamera::Point beat_pt = anchor;
     double best_beat_dist = 1.0e9;
     for (const auto& ev : play.focus) {
         const double dt_ev = turn - static_cast<double>(ev.turn);
         const double abs_dt = std::abs(dt_ev);
-        if (dt_ev >= -10.0 && dt_ev <= 6.0 && abs_dt < best_beat_dist) {
+        if (dt_ev >= -kPotgBeatPreTurns && dt_ev <= kPotgBeatPostTurns && abs_dt < best_beat_dist) {
             best_beat_dist = abs_dt;
             beat_pt = {32.0 * static_cast<double>(ev.x) + 16.0,
                        32.0 * static_cast<double>(ev.y) + 16.0};
@@ -1255,6 +1348,7 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
         }
     }
 
+    const AutoCamera::Point theater_center = in_beat_impact ? beat_pt : anchor;
     constexpr double kTheaterRadiusPx = 14.0 * 32.0;
     const uint8_t hero_seat = play.seat & 3u;
 
@@ -1262,7 +1356,7 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
     double sum_y = 0.0;
     double sum_w = 0.0;
     double best_hero_w = 0.0;
-    AutoCamera::Point best_hero_pt = anchor;
+    AutoCamera::Point best_hero_pt = theater_center;
 
     for (const sim::AntSnapshot& ant : world.ants) {
         if (ant.player_id != hero_seat || ant.hp == 0u || ant.state == sim::UnitState::Dead || ant.frozen) {
@@ -1270,7 +1364,7 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
         }
         const double ax = static_cast<double>(ant.px);
         const double ay = static_cast<double>(ant.py);
-        const double dist = std::hypot(ax - anchor.x, ay - anchor.y);
+        const double dist = std::hypot(ax - theater_center.x, ay - theater_center.y);
         if (dist > kTheaterRadiusPx) continue;
 
         double activity = 1.0;
@@ -1315,19 +1409,22 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
 
     if (sum_w <= 0.0) return in_beat_impact ? beat_pt : anchor;
 
-    // Frame nearby enemies actively fighting or taking damage within 4 tiles of the hero ant
-    // so both combatants remain centered inside the 2.2x close-up.
+    // Frame nearby enemies actively fighting, flying from a 4-tile punch/blast, drowning, or dying
+    // within 6 tiles of the hero ant so both combatants remain centered inside the 2.2x close-up.
     double combat_x = sum_x;
     double combat_y = sum_y;
     double combat_w = sum_w;
-    constexpr double kEngagementRadiusPx = 4.0 * 32.0;
+    constexpr double kEngagementRadiusPx = 6.0 * 32.0;
     for (const sim::AntSnapshot& ant : world.ants) {
         if (ant.player_id == hero_seat || ant.frozen) continue;
         const bool in_fight = ant.engaged ||
+            ant.is_drowning ||
+            ant.state == sim::UnitState::Knockback ||
             ant.action == sim::AntUnit::kActionAttack ||
             ant.action == sim::AntUnit::kActionHit ||
             ant.action == sim::AntUnit::kActionBlast ||
             ant.action == sim::AntUnit::kActionBlown ||
+            ant.action == sim::AntUnit::kActionDrown ||
             ant.action == sim::AntUnit::kActionDeath;
         if (!in_fight) continue;
         const double ex = static_cast<double>(ant.px);
@@ -1357,8 +1454,10 @@ AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, Auto
     const double dt_s = std::clamp(static_cast<double>(dt), 0.0, 0.1);
     if (dt_s <= 0.0) return current;
     const double spd = std::clamp(static_cast<double>(playback_speed), 0.5, 12.0);
-    // Stabilize sped-up segments (> 1.5x): widen the spatial deadzone and reduce exponential
-    // stiffness and velocity cap so fast-forward ant motion never multiplies camera jitter.
+    // Stabilize sped-up segments (> 1.5x): widen the spatial deadzone and keep gentle damping
+    // for small offsets so fast-forward ant oscillation never shakes the camera, while smoothly
+    // scaling catch-up stiffness and max pan velocity on genuine cross-map travel (large excess)
+    // so the hero/beat never slips out of the 2.2x close-up frame during 6x-12x bridges.
     const double ff_u = std::clamp((spd - 1.5) / 4.5, 0.0, 1.0);
     const double deadzone = 36.0 + 44.0 * ff_u;  // 1.125 tiles at <= 1.5x -> 2.50 tiles at >= 6x
 
@@ -1369,9 +1468,18 @@ AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, Auto
 
     // Move only on the excess outside the deadzone for C0-continuous velocity with zero boundary pop.
     const double excess = dist - deadzone;
-    const double stiffness = 3.2 - 1.5 * ff_u;       // 3.2 s^-1 at <= 1.5x -> 1.7 s^-1 at >= 6x
+    const double travel_ease = potg_smoothstep((excess - 36.0) / 124.0);
+
+    const double base_stiffness = 3.2 - 1.5 * ff_u;       // 3.2 s^-1 at <= 1.5x -> 1.7 s^-1 at >= 6x (jitter rejection)
+    const double travel_stiffness = 4.5 + 3.5 * ff_u;     // up to 8.0 s^-1 at >= 6x on large cross-map pans
+    const double stiffness = base_stiffness + (travel_stiffness - base_stiffness) * travel_ease;
+
+    const double base_max_speed = 240.0 - 60.0 * ff_u;    // 240 px/s at <= 1.5x -> 180 px/s at >= 6x (small excess)
+    const double speed_scale = std::clamp(spd / 1.5, 1.0, 8.0);
+    const double travel_max_speed = 260.0 + 140.0 * speed_scale;  // 400 px/s at <= 1.5x -> 1007 px/s at 8x -> 1380 px/s at 12x
+    const double max_speed = base_max_speed + (travel_max_speed - base_max_speed) * travel_ease;
+
     const double alpha = 1.0 - std::exp(-dt_s * stiffness);
-    const double max_speed = 240.0 - 60.0 * ff_u;    // 240 px/s at <= 1.5x -> 180 px/s at >= 6x
     const double step = std::min(excess * alpha, max_speed * dt_s);
     const double frac = step / dist;
     return {current.x + dx * frac, current.y + dy * frac};
