@@ -777,6 +777,7 @@ class Store(StoreBase):
             self.db.execute("DELETE FROM nick_hold WHERE key = ? AND account = ?", (key, account))
             self.db.execute("INSERT INTO nicknames (account, nick, folded, key, nick_at, tag) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account) DO UPDATE SET nick = excluded.nick, folded = excluded.folded, "
                             "key = excluded.key, nick_at = excluded.nick_at, tag = excluded.tag", (account, nick, folded, key, int(nick_at), tag))
+            self.db.execute("DELETE FROM login_claim WHERE account = ? OR key = ?", (account, key))
         return None
 
     def login_claim(self, account, key, until):

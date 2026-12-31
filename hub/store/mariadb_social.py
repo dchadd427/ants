@@ -264,6 +264,7 @@ class MariaDbSocialMixin:
                             "VALUES (%s, %s, %s, %s, %s, %s)",
                             (account, nick, folded, key, int(nick_at), tag),
                         )
+                    cur.execute("DELETE FROM `login_claim` WHERE `account` = %s OR `key` = %s", (account, key))
                 except Exception as exc:
                     if not is_integrity_error(exc):
                         raise

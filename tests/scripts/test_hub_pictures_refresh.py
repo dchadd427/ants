@@ -174,6 +174,65 @@ class TheRolesCheckRefreshes(RefreshTest):
         self.fake.cdn_mode = "ok"
         self.until(lambda: self.png() == PNG1, "the picture")
 
+    def test_a_linked_local_owner_account_is_asked_directly_when_roles_are_on(self):
+        local_id = "90000000000000000042"
+        roles = self.rig.hub.chat.roles
+        pics = self.pictures()
+        asked = []
+
+        def check():
+            roles.owner = ACCOUNT
+            roles.resolve_discord = lambda acc: None
+            roles.set_discord_link(local_id, ACCOUNT)
+            orig_ask = pics.ask
+            pics.ask = asked.append
+            try:
+                pics.want(local_id)
+                roles.set_discord_link(local_id, OTHER)
+                pics.want(local_id)
+            finally:
+                pics.ask = orig_ask
+
+        self.rig.call(check)
+        self.assertEqual(asked, [local_id])
+
+    def test_relogin_without_oauth_restores_picture_even_when_roles_cache_is_fresh(self):
+        self.recheck = 60
+        self.restart(**FAST)
+        self.fake.avatar = AVATAR
+        v = self.login()
+        self.until(lambda: self.png() == PNG1, "the first picture")
+        self.member(AVATAR)
+        self.fake.profiles[ACCOUNT] = AVATAR
+        c1 = self.connect(v)
+        self.checks(1)
+        c1.close()
+        self.assertEqual(v.call("POST", "/hub/logout").status, 200)
+        self.until(lambda: self.kept() == [], "the copy gone on logout")
+
+        # Simulate signing back in with Email/Password (session added without Discord OAuth avatar).
+        token = "a" * 32
+        from hub import login as loginmod
+        self.rig.call(
+            self.rig.store.add_session,
+            loginmod.digest(token),
+            ACCOUNT,
+            "maple.leaf",
+            3600,
+            5,
+            100,
+            "web",
+        )
+        c2 = hc.Client(
+            self.rig.port,
+            headers={"Sec-Fetch-Site": "same-origin", "Cookie": "%s=%s" % (loginmod.COOKIE, token)},
+        )
+        self.assertTrue(c2.ok)
+        self.sockets.append(c2)
+        c2.recv_json()
+        self.until(lambda: self.png() == PNG1, "picture restored promptly despite fresh roles cache", seconds=5.0)
+        self.assertEqual(self.fake.user_ids, [ACCOUNT])
+
 
 class TheBackOff(RefreshTest):
     def test_a_picture_that_is_not_one_is_not_asked_for_again_at_every_check_and_a_new_code_is(self):
