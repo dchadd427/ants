@@ -100,24 +100,56 @@ function element(tag, cls = '', text) {
   const listeners = {};
   const attrs = {};
   const classes = new Set(cls.split(' '));
-  return {
-    tag, children, dataset: {}, open: false,
+  const node = {
+    tag, children, dataset: {}, open: false, parentNode: null,
     classList: { add: name => classes.add(name), contains: name => classes.has(name),
       toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
-    append: (...nodes) => children.push(...nodes),
-    appendChild: node => children.push(node),
-    prepend: node => children.unshift(node),
-    replaceChildren: (...nodes) => children.splice(0, children.length, ...nodes),
+    append: (...nodes) => {
+      for (const n of nodes) {
+        if (n && typeof n === 'object') n.parentNode = node;
+        children.push(n);
+      }
+    },
+    appendChild: child => {
+      if (child && typeof child === 'object') child.parentNode = node;
+      children.push(child);
+      return child;
+    },
+    prepend: child => {
+      if (child && typeof child === 'object') child.parentNode = node;
+      children.unshift(child);
+    },
+    replaceChild: (nextNode, oldNode) => {
+      const idx = children.indexOf(oldNode);
+      if (idx >= 0) {
+        if (nextNode && typeof nextNode === 'object') nextNode.parentNode = node;
+        if (oldNode && typeof oldNode === 'object') oldNode.parentNode = null;
+        children[idx] = nextNode;
+      }
+      return oldNode;
+    },
+    replaceChildren: (...nodes) => {
+      for (const c of children) if (c && typeof c === 'object') c.parentNode = null;
+      children.splice(0, children.length);
+      for (const n of nodes) {
+        if (n && typeof n === 'object') n.parentNode = node;
+        children.push(n);
+      }
+    },
     get textContent() {
-      return String(text ?? '') + children.map(node => typeof node === 'string' ? node : node.textContent).join('');
+      return String(text ?? '') + children.map(c => typeof c === 'string' ? c : c.textContent).join('');
     },
     setAttribute: (name, value) => { attrs[name] = value; },
     getAttribute: name => attrs[name],
     addEventListener(type, callback) { (listeners[type] ||= []).push(callback); },
+    async dispatch(type) {
+      for (const fn of listeners[type] || []) await fn({ target: node });
+    },
     async click() {
       if (!this.disabled) for (const fn of listeners.click || []) await fn({ target: this });
     },
   };
+  return node;
 }
 
 function findNodes(root, test) {
@@ -149,18 +181,28 @@ function board({ players = [], bots = [], brackets, items = [], user = '', fetch
   dialog.querySelectorAll = () => filters;
   dialog.append(refresh, ...filters, actions, body);
   const ids = { slayers: dialog, slayerResults: body, slayerActions: actions, btnRefreshSlayers: refresh };
-  const state = { wsAuthenticated: Boolean(user), activeView: 'hub' };
+  const state = { wsAuthenticated: Boolean(user), activeView: 'hub', settings: { serverUrl: 'https://play.example.invalid' } };
+  const failedAvatars = new Set();
   const ctx = {
     state, el: element, $: id => ids[id],
     document: { createElementNS(ns, tag) { assert.equal(ns, 'http://www.w3.org/2000/svg'); return element(tag); } },
     formatMapLabel: file => file === treasure ? 'Treasure' : 'Islands',
     getActivePlayDisplayName: () => user,
     isKnownSignedIn: () => Boolean(user),
-    platform: { fetchMatchHistory(options) {
-      requests.push({ ...options });
-      if (fetch) return fetch(options);
-      return Promise.resolve(options.action ? { ok: true, data: { players, bots, brackets } } : { ok: true, items });
-    } },
+    resolveRenderableAvatarUrl: (pic, base) => {
+      if (!pic || !/^[A-Za-z0-9._-]{1,64}$/.test(String(pic))) return '';
+      const url = `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`;
+      return failedAvatars.has(url) ? '' : url;
+    },
+    markAvatarUrlFailed: url => failedAvatars.add(url),
+    platform: {
+      normalizeServerUrl: u => String(u || '').replace(/\/+$/, ''),
+      fetchMatchHistory(options) {
+        requests.push({ ...options });
+        if (fetch) return fetch(options);
+        return Promise.resolve(options.action ? { ok: true, data: { players, bots, brackets } } : { ok: true, items });
+      },
+    },
     showToast: () => events.push('toast'),
     handleDiscordLogin: async () => {
       events.push('login');
@@ -980,4 +1022,32 @@ test('Challenge surfaces keep the Cedar/Gold Lobbies strip, in-room toggle, Matc
   for (const theme of ['sunlit-sandstone', 'meadow-morning', 'picnic-linen', 'glacier-daylight', 'honeycomb-ivory', 'lavender-mist']) {
     assert.ok(css.includes('[data-theme="' + theme + '"]'));
   }
+  assert.match(css, /\.slayer-avatar\s*\{[^}]*border-radius:\s*50%[^}]*object-fit:\s*cover/);
+});
+
+test('Top Bot Slayers renders Discord avatars when pic is present and falls back to emblem on error', async () => {
+  const picToken = '0123456789abcdef0123456789abcdef';
+  const players = [
+    { ...player('[ANT] Maple', 1350, 9, 3, 2), pic: picToken },
+    { ...player('NoPic', 1200, 1, 1, 0) },
+    { ...player('BadPic', 1180, 0, 2, 0), pic: 'javascript:alert(1)' },
+  ];
+  const { show, body } = board({ players, user: '[ANT] Maple' });
+  await show();
+  const rows = byClass(body, 'slayer-row');
+  assert.equal(rows.length, 3);
+  const avatarImg = first(rows[0], 'slayer-avatar');
+  assert.ok(avatarImg, 'Expected slayer-avatar img for player with valid pic');
+  assert.equal(avatarImg.tag, 'img');
+  assert.equal(avatarImg.src, `https://play.example.invalid/hub/pic/${picToken}.png`);
+  assert.equal(first(rows[0], 'slayer-emblem'), undefined);
+  assert.equal(first(rows[1], 'slayer-avatar'), undefined);
+  assert.equal(first(rows[1], 'slayer-emblem').textContent, 'N');
+  assert.equal(first(rows[2], 'slayer-avatar'), undefined);
+  assert.equal(first(rows[2], 'slayer-emblem').textContent, 'B');
+
+  // Image error falls back cleanly to initial emblem without breaking the row
+  await avatarImg.dispatch('error');
+  assert.equal(first(rows[0], 'slayer-avatar'), undefined);
+  assert.equal(first(rows[0], 'slayer-emblem').textContent, 'M');
 });

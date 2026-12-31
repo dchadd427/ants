@@ -180,8 +180,8 @@ class Challenges(unittest.TestCase):
         self.assertEqual(challenge.leaderboard(self.store), dict(players=[], bots=[]))
 
     def test_get_leaderboard(self):
-        async def run_db(fn, store):
-            return fn(store)
+        async def run_db(fn, *args):
+            return fn(*args)
         hub = SimpleNamespace(store=self.store, run_db=run_db)
         challenge.record(self.store, duel())
         challenge.record(self.store, duel("two", False))
@@ -192,6 +192,34 @@ class Challenges(unittest.TestCase):
                                             wins=1, losses=1, win_rate=50)])
         with self.assertRaises(http.HttpError):
             asyncio.run(challenge.serve(hub, SimpleNamespace(method="POST")))
+
+    def test_leaderboard_includes_public_pic_without_exposing_account_or_ref(self):
+        async def run_db(fn, *args):
+            return fn(*args)
+        challenge.remember_name(self.store, "second-account", "Bob", 100)
+        self.assertTrue(challenge.record(self.store, duel("pic-win", True)))
+        bob_duel = dict(duel("bob-win", True), seats=[dict(bot="Hard", winner=False), dict(name="Bob", bot="", winner=True)])
+        self.assertTrue(challenge.record(self.store, bob_duel))
+        ref_map = {"private-account": "aaaa1111bbbb2222", "second-account": "cccc3333dddd4444"}
+        pic_token = "0123456789abcdef0123456789abcdef"
+        pictures = SimpleNamespace(
+            seen=1,
+            cache={"aaaa1111bbbb2222": pic_token, "cccc3333dddd4444": "fedcba9876543210fedcba9876543210"},
+            marks={"cccc3333dddd4444": "off"},
+        )
+        chat = SimpleNamespace(pictures=pictures, ref=lambda acct: ref_map[acct])
+        hub = SimpleNamespace(store=self.store, run_db=run_db, chat=chat)
+        response = asyncio.run(challenge.serve(hub, SimpleNamespace(method="GET")))
+        raw = response.decode("utf-8")
+        for secret in ("private-account", "second-account", "aaaa1111bbbb2222", "cccc3333dddd4444", "fedcba9876543210"):
+            self.assertNotIn(secret, raw)
+        body = json.loads(raw.split("\r\n\r\n")[1])
+        by_name = {p["name"]: p for p in body["players"]}
+        self.assertEqual(by_name["Alice"].get("pic"), pic_token)
+        self.assertNotIn("pic", by_name["Bob"])
+        bracket_by_name = {p["name"]: p for p in body["brackets"]["1v1|TREASURE.LVL"]}
+        self.assertEqual(bracket_by_name["Alice"].get("pic"), pic_token)
+        self.assertNotIn("pic", bracket_by_name["Bob"])
 
     def test_history_pagination(self):
         pages = [(200, dict(history=[duel("two")], count=2)), (200, dict(history=[duel()], count=2))]
