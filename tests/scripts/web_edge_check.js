@@ -696,6 +696,10 @@ try {
                     this.pointerType = init.pointerType || 'mouse';
                     this.isPrimary = init.isPrimary !== undefined ? !!init.isPrimary : true;
                     if (!init.isTrusted) { this.movementX = 0; this.movementY = 0; }
+                    if (Array.isArray(init.coalesced)) {
+                        const list = init.coalesced;
+                        this.getCoalescedEvents = () => list;
+                    }
                 }
                 FrozenPointer2.prototype = Object.create(FrozenMouse2.prototype);
                 FrozenPointer2.prototype.constructor = FrozenPointer2;
@@ -1130,15 +1134,107 @@ try {
                     dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 2500, movementY: 0, timeStamp: 6000 }));
                     expect('sdl3 #739: impossible >1800px OS warp spike is rejected after idle', sdl3CanvasLog.length, 0);
 
-                    // Deliberate large move after idle (e.g. edge push) is accepted
+                    // Single-packet post-idle Windows/Chromium wakeup warp spike (non-origin, <1800px) is rejected so cursor never slams into canvas edge
                     sdl3CanvasLog.length = 0;
-                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 500, movementY: 0, timeStamp: 6500 }));
-                    expect('sdl3 #739: deliberate large swipe after idle reaches right edge', [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY], [1, 959, 270]);
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: -650, movementY: 0, timeStamp: 6200,
+                        coalesced: [{ clientX: 200, clientY: 150, movementX: -650, movementY: 0, timeStamp: 6200 }],
+                    }));
+                    expect('sdl3 #739: post-idle single-packet wakeup warp spike is rejected without slamming to left edge', sdl3CanvasLog.length, 0);
+
+                    // 1440p/4K viewport cap: post-idle 500px single-packet wakeup warp is still caught on a 2560x1440 display
+                    currentRect2 = { left: 0, top: 0, width: 2560, height: 1440 };
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: 500, movementY: 0, timeStamp: 6350,
+                        coalesced: [{ clientX: 200, clientY: 150, movementX: 500, movementY: 0, timeStamp: 6350 }],
+                    }));
+                    expect('sdl3 #739: 1440p/4K single-packet post-idle 500px wakeup warp is rejected under 420px cap', sdl3CanvasLog.length, 0);
+                    currentRect2 = rect2;
+
+                    // Frame-stall catch-up / fast swipe after calm motion with coalesced small samples never freezes the mouse
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 2, movementY: 0, timeStamp: 6400 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 2, movementY: 0, timeStamp: 6408 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: 2, movementY: 0, timeStamp: 6416 }));
+                    // Cursor is now at x=502, lockCalmCount=3. A 32ms hitch coalesces 10 genuine +40px packets (+400px total)
+                    sdl3CanvasLog.length = 0;
+                    const hitchSamples = [];
+                    for (let k = 0; k < 10; k++) hitchSamples.push({ clientX: 200, clientY: 150, movementX: 40, movementY: 0, timeStamp: 6418 + k * 3 });
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: 400, movementY: 0, timeStamp: 6448,
+                        coalesced: hitchSamples,
+                    }));
+                    expect('sdl3 #739: coalesced frame-stall catch-up after calm stream is accepted without mouse freeze',
+                        [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY],
+                        [1, 902, 270]);
+
+                    // Single warp spike embedded inside a coalesced batch is surgically stripped while keeping real samples,
+                    // AND a split opposite-sign return spike 8ms later is still caught by pairedOpposite!
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: -746, movementY: 0, timeStamp: 6460,
+                        coalesced: [
+                            { clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6456 },
+                            { clientX: 200, clientY: 150, movementX: -720, movementY: 0, timeStamp: 6458 },
+                            { clientX: 200, clientY: 150, movementX: -16, movementY: 0, timeStamp: 6460 },
+                        ],
+                    }));
+                    expect('sdl3 #739: embedded coalesced spike is stripped while preserving real packets',
+                        [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY],
+                        [1, 876, 270]);
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: 720, movementY: 0, timeStamp: 6468,
+                    }));
+                    expect('sdl3 #739: split opposite-sign return spike 8ms after embedded spike is rejected', sdl3CanvasLog.length, 0);
+
+                    // Buggy browser duplicating outer movementX across coalesced sub-events falls back to 1x outer delta (never multiplies sensitivity)
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: -20, movementY: 0, timeStamp: 6476,
+                        coalesced: [
+                            { clientX: 200, clientY: 150, movementX: -20, movementY: 0, timeStamp: 6472 },
+                            { clientX: 200, clientY: 150, movementX: -20, movementY: 0, timeStamp: 6474 },
+                            { clientX: 200, clientY: 150, movementX: -20, movementY: 0, timeStamp: 6476 },
+                        ],
+                    }));
+                    expect('sdl3 #739: duplicated coalesced movementX falls back to 1x outer delta without multiplying sensitivity',
+                        [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY],
+                        [1, 856, 270]);
+
+                    // Non-coalescing browser sustained same-direction rapid swipe breaks out of spike drop on next event (never freezes mouse)
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6600 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6608 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6616 }));
+                    // Cursor at x=826, lockCalmCount=3. Two consecutive same-direction -360px moves without getCoalescedEvents:
+                    sdl3CanvasLog.length = 0;
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -360, movementY: 0, timeStamp: 6624 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -360, movementY: 0, timeStamp: 6636 }));
+                    expect('sdl3 #739: sustained same-direction rapid swipe without coalescing never freezes mouse',
+                        [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY],
+                        [1, 466, 270]);
+
+                    // Deliberate large coalesced swipe after long idle reaches right edge in one frame
+                    sdl3CanvasLog.length = 0;
+                    const swipeSamples = [];
+                    for (let k = 0; k < 10; k++) swipeSamples.push({ clientX: 200, clientY: 150, movementX: 50, movementY: 0, timeStamp: 8480 + k * 2 });
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', {
+                        bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0,
+                        clientX: 200, clientY: 150, movementX: 500, movementY: 0, timeStamp: 8500,
+                        coalesced: swipeSamples,
+                    }));
+                    expect('sdl3 #739: deliberate coalesced large swipe after idle reaches right edge', [sdl3CanvasLog.length, sdl3CanvasLog[0].targetX, sdl3CanvasLog[0].targetY], [1, 959, 270]);
 
                     // 8e. Live getCanvasRect picks up layout shifts immediately without waiting for resize
                     currentRect2 = { left: 140, top: 75, width: 960, height: 540 };
                     sdl3CanvasLog.length = 0;
-                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 6600 }));
+                    dispatch2([win2, doc2, stage2, box2, canvas2], new FrozenPointer2('pointermove', { bubbles: true, isTrusted: true, pointerType: 'mouse', pointerId: 1, button: -1, buttons: 0, clientX: 200, clientY: 150, movementX: -10, movementY: 0, timeStamp: 8600 }));
                     expect('sdl3 #739: live getCanvasRect reflects shifted canvas origin immediately', [sdl3State.mouse_x, sdl3State.mouse_y, sdl3CanvasLog[0].targetX], [1089, 345, 949]);
                     currentRect2 = rect2;
                     // 8f. Touch pointerdown while locked (#759) exits pointer lock cleanly and passes touch event through untouched
@@ -1147,7 +1243,7 @@ try {
                     const touchDown = sdl3CanvasLog.find((e) => e.pointerType === 'touch');
                     expect('sdl3 #759: touch pointerdown exits pointer lock and reaches SDL3 untouched', [doc2.pointerLockElement, !!win2.antsFinger, touchDown && touchDown.pointerType, touchDown && touchDown.pointerId], [null, true, 'touch', 7]);
                     doc2.pointerLockElement = null;
-                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 6700 });
+                    dispatch2([win2, doc2], { type: 'pointerlockchange', bubbles: false, timeStamp: 8700 });
                 }
             }
         }

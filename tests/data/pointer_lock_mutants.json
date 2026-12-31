@@ -67,8 +67,57 @@
     {
       "id": "sdl3_locked_spike_not_filtered",
       "file": "web/player_viewport.js",
-      "old": "if (isLockedMoveSpike(e, dx, dy, rect, now)) return;",
+      "old": "    } else if (isLockedMoveSpike(e, outer.dx, outer.dy, rect, now, 1)) {",
+      "new": "    } else if (false) {",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_coalesced_ignored",
+      "file": "web/player_viewport.js",
+      "old": "    var samples = coalescedLockedSamples(e, outer.dx, outer.dy);",
+      "new": "    var samples = null;",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_coalesced_duplicate_multiplies",
+      "file": "web/player_viewport.js",
+      "old": "    if (Math.abs(sumX - outerDx) > tol || Math.abs(sumY - outerDy) > tol) return null;",
       "new": "",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_coalesced_spike_not_stripped",
+      "file": "web/player_viewport.js",
+      "old": "            if (isLockedMoveSpike(s.ev, s.dx, s.dy, rect, subNow, samples.length)) {",
+      "new": "            if (false) {",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_idle_wake_spike_unfiltered",
+      "file": "web/player_viewport.js",
+      "old": "    var isIdleWakeSpike = dt >= 100 && mag >= spikeLimit;",
+      "new": "    var isIdleWakeSpike = false;",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_spike_limit_uncapped_on_hidpi",
+      "file": "web/player_viewport.js",
+      "old": "    var spikeLimit = Math.min(Math.max(Math.min(w, h) * 0.45, 320), 420);",
+      "new": "    var spikeLimit = Math.max(Math.min(w, h) * 0.45, 320);",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_paired_opposite_spike_missed",
+      "file": "web/player_viewport.js",
+      "old": "    if (pairedOpposite) return true;",
+      "new": "    if (false) return true;",
+      "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
+    },
+    {
+      "id": "sdl3_locked_same_dir_swipe_freezes",
+      "file": "web/player_viewport.js",
+      "old": "    if ((isCalmOutlier || isIdleWakeSpike) && !sameDirContinue) return true;",
+      "new": "    if (isCalmOutlier || isIdleWakeSpike) return true;",
       "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
     },
     {
