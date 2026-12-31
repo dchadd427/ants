@@ -5,6 +5,8 @@
 #include "commander_state.hpp"
 
 #include <algorithm>
+
+#include "ants_ai/reach_guard.hpp"
 #include "commander_util.hpp"
 
 namespace ants::ai {
@@ -170,29 +172,44 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     // Only mobilize non-VIP specialists/carriers on open maps (never pull ISLANDS Swimmers off hauling/banking).
     const bool emergency_peel = params.peel_defense && !sealed && !connected && !island_token_map &&
         !gate_closed && workers_ok && (my_bank >= 50 || loot);
-    // Stage 1C-R2: an ant already on this Thief (striking it, at the post, or on a committed walk at it or to the post)
-    // counts toward the guard and its Worker call but is not clicked again; one committed elsewhere is not counted.
-    // Stage 1C-R3: a striker beside the Thief is on it only if the Thief is its chase (or no other foe is beside it),
-    // and an ant whose click here was refused is no candidate for the strength or the Worker call.
-    std::vector<uint32_t> settled;
-    int32_t engaged = 0;
+    // Stage 1C-R4: a striker needs no new order. Check the victim before crediting its strength.
+    int32_t settled_power = 0;
+    std::vector<uint32_t> settled, probe_ids;
+    std::vector<const AntView*> candidates;
     const auto kind = mound ? sim::CommandType::GroupMove : sim::CommandType::GroupAttack;
+    const Tile goal = mound ? post : thief->tile;
     for (const auto& a : v.mine()) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
         if (d > reach || fire_tile_blocked(v, a, thief->tile) || !approach_safe(v, a, *thief)) continue;
         const auto& wm = members[a.id].memory;
         const bool held = walk_held(v, a, thief, post);
         if (held && (mound ? wm.walk_goal != post : wm.walk_victim != thief->id)) continue;
-        const bool free = free_ant(a) && !refusals.is_blocked(a.id, kind, mound ? post : thief->tile, v.tick());
-        const bool striking = a.state == sim::UnitState::Attacking && d <= 1 &&
-            (wm.chase_target == thief->id || wm.combo_target == thief->id || !any_enemy(v, [&](const AntView& o) {
-                return o.id != thief->id && a.tile.chebyshev_dist(o.tile) <= 1;
-            }));
-        if (held || (mound ? a.tile.chebyshev_dist(post) <= 1 : striking)) {
-            settled.push_back(a.id);
-            if (!free) engaged += power(a);   // (a busy striker is no squad candidate, but it fights this Thief)
+        if (!mound && a.state == sim::UnitState::Attacking) {
+            const bool chasing = wm.chase_target == thief->id || (wm.combo_target == thief->id && v.tick() < wm.combo_until);
+            const auto other_adjacent = [&](const AntView& o) { return o.id != thief->id && a.tile.chebyshev_dist(o.tile) <= 1; };
+            if (d <= 1 && (chasing || !any_enemy(v, other_adjacent))) settled_power += power(a);
+            continue;
         }
-        if (free) {
+        if (refusals.is_blocked(a.id, kind, goal, v.tick())) continue;
+        if (held || (mound && a.tile.chebyshev_dist(post) <= 1)) settled.push_back(a.id);
+        candidates.push_back(&a);
+        probe_ids.push_back(a.id);
+    }
+    // One probe covers the Thief or the exit post, including held walks and emergency carriers.
+    // A cut-off Combat Ant must never suppress the Worker call at `quick`.
+    if (probe_ids.empty()) return false;
+    Orders probe;
+    if (mound) probe.move(probe_ids, goal, Priority::Urgent);
+    else probe.attack(probe_ids, goal);
+    for (const auto& g : ReachGuard::filter(v, v.seat(), probe)) {
+        const auto refused = [&](const AntView* a) { return std::find(g.ants.begin(), g.ants.end(), a->id) != g.ants.end(); };
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), refused), candidates.end());
+    }
+    const auto is_settled = [&](uint32_t id) { return std::find(settled.begin(), settled.end(), id) != settled.end(); };
+    for (const auto* candidate : candidates) {
+        const auto& a = *candidate;
+        const int32_t d = a.tile.chebyshev_dist(thief->tile);
+        if (free_ant(a)) {
             if (a.type == Type::Combat) {
                 if (a.hp >= 4) fighters.emplace_back(d, &a);
             } else if (a.type == Type::Worker && a.hp >= 3 &&
@@ -203,7 +220,9 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
                        (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
                 specialists.emplace_back(d, &a);
             }
-        } else if (emergency_peel && thief_d_raid <= 4 && (a.holding || a.carried_points) &&
+        } else if (is_settled(a.id)) {
+            settled_power += power(a);   // Already committed. A carrier here cannot also join the emergency squad.
+        } else if (emergency_peel && thief_d_raid <= 4 && (a.holding || a.carried_points) && !leash_bars(v, a, *thief) &&
                    a.hp >= 4 && a.takes_orders() && !pilot(a.id) && a.id != reset_ant &&
                    !v.has_pending_path(a.id) && a.tile.chebyshev_dist(home.raid) <= 5 &&
                    !members[a.id].recovering && members[a.id].action != Action::Heal && !sole_fire_vip(v, a)) {
@@ -237,21 +256,22 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         }
     }
     if (squad.empty()) return false;
-    // Workers never walk into an escort that outweighs them — except desperation doorstep peel at <=3 tiles from our raid tile.
-    int32_t ours = engaged;
-    for (const auto* a : squad) ours += power(*a);
-    const bool doorstep_desperation = emergency_peel && thief_d_raid <= 3;
-    const int32_t foes = enemy_strength(v, thief->tile, 2) - ally_strength(v, thief->tile, 2);
-    if (!doorstep_desperation && ours < foes) return false;
-    // Stage 1C: only the squad members not already on this Thief are clicked (walk_held replaces the all-guards check).
+    // Count each settled guard once. Only the rest of the selected squad can supply the new click's power.
     std::vector<uint32_t> ids;
-    int32_t sent = 0;
+    int32_t proposed_power = 0;
     for (const auto* a : squad) {
-        if (std::find(settled.begin(), settled.end(), a->id) != settled.end()) continue;
-        ids.push_back(a->id);
-        sent += power(*a);
+        if (is_settled(a->id)) {
+            settled_power += power(*a);
+        } else {
+            ids.push_back(a->id);
+            proposed_power += power(*a);
+        }
     }
     if (ids.empty()) return false;
+    const bool doorstep_desperation = emergency_peel && thief_d_raid <= 3;
+    const int32_t foes = enemy_strength(v, thief->tile, 2) - ally_strength(v, thief->tile, 2);
+    const int32_t required_power = doorstep_desperation ? 0 : std::max(1, foes - settled_power);
+    if (proposed_power < required_power) return false;
     if (mound) {
         Orders order;
         order.move(ids, post, Priority::Urgent);
@@ -260,8 +280,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     } else {
         pending_attack_anchor = home.raid;
         pending_attack_leash = 12;
-        // Stage 1C-R3: the attackers resolve_click() keeps must still hold the strength (desperation excepted).
-        if (!chase(v, out, ids, *thief, true, doorstep_desperation ? 0 : std::max(1, foes - (ours - sent)))) return false;
+        if (!chase(v, out, ids, *thief, true, required_power)) return false;
     }
     size_t admitted_workers = 0;
     for (size_t i = 0; i < squad.size(); ++i) {

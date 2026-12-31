@@ -5,7 +5,7 @@
 //   AI68.1 multi-Thief pursuit on mud: no walk-reset burst; interrupts (doorstep, finish, landing, self-defense) win
 //   AI68.2 a 280-tick raid: settled HillGuards are not re-posted, at most 2 post clicks per ant, no other producer
 //          moves a posted guard, and the guards end within 1 tile of the post (live lease survives idle cleanup)
-//   AI68.3 a leash recall (move only) is honored by guard_hill and the lone Defend, except for a real doorstep Thief
+//   AI68.3 a confirmed leash recall is honored by guard_hill and the lone Defend, except for a real doorstep Thief
 //   AI68.4 only the Assemble rally skips ants within 1 tile of the rally tile; Withdraw still sends the pack
 //   AI68.5 follow_up audit (switch / continuation / ambiguous) over world (a) and duel seeds 6811..6830: no switch
 //          is a follow-up, continuations and knockback landing stages keep their victim
@@ -15,6 +15,8 @@
 //   AI68.8 (1C-R3) a posted HillGuard is no ready rush defender: the peel calls the Worker backup, never the guard
 //   AI68.9 (1C-R3) a chaser of a lone looting Thief keeps its walk (no doorstep self-interrupt) and closes in
 //   AI68.10 (1C-R3) two Thieves take turns at the doorstep: the switch to the arriving one is immediate, no ping-pong
+//   AI68.11 (1C-R4) a cut-off Combat Ant and three Workers against a 24-power rush: no harvester or unreachable ant is
+//           credited, so the peel sends all three Workers (30 >= 24), never two (20) on the cut-off ant's strength
 
 #include <algorithm>
 #include <array>
@@ -32,6 +34,7 @@
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/bot_trace.hpp"
 #include "ants_ai/commander_bot.hpp"
+#include "ants_ai/reach_guard.hpp"
 #include "ants_sim/movement_tables.hpp"
 #include "b41_helpers.hpp"
 
@@ -442,15 +445,29 @@ void run_commander_p1c_tests() {
             s.bots = {BotSpec{0, "standard", Level::Hard, Style::Random}, BotSpec{1, "standard", Level::Hard, Style::Random}};
             MemoryBotTraceSink trace;
             s.trace = &trace;
+            // Only sections 1 and 2 of leash_chases increment chase_leashes. Read it after the look:
+            // a shore dodge can move four tiles, and a real recall can fall back to that same shore tile.
+            std::array<const CommanderBot*, 2> bots{};
+            s.factory = [&](const BotSpec& b) {
+                auto bot = std::make_unique<CommanderBot>(b.level);
+                bots.at(b.seat) = bot.get();
+                return bot;
+            };
+            struct Look { uint64_t leashes{}; bool defend{}; };
+            std::vector<std::array<Look, 2>> looks(static_cast<size_t>(s.max_ticks) + 1u);
             Frames frames;
-            s.on_tick = [&](const sim::SimulationEngine& e) { frames[e.current_tick()] = e.get_ant_snapshots(); };
+            s.on_tick = [&](const sim::SimulationEngine& e) {
+                frames[e.current_tick()] = e.get_ant_snapshots();
+                auto& row = looks.at(static_cast<size_t>(e.current_tick()));
+                for (size_t i = 0; i < bots.size(); ++i)
+                    row[i] = {bots[i]->stats().chase_leashes, bots[i]->goal() == ColonyGoal::Defend};
+            };
             sim::SimulationEngine world;
             start_match(world, "TREASURE", seed, 2);
             const MapInfo map(world);
             const ArenaResult r = play_match(s);
             ASSERT_TRUE(r.error.empty());
-            std::map<std::pair<uint32_t, uint32_t>, uint64_t> recalled;   // (seat, ant) -> the tick a leash recall move pulled it
-            std::map<std::pair<uint32_t, uint32_t>, bool> attacked;       // (seat, ant) -> its last admitted order was an attack
+            std::map<std::pair<uint32_t, uint32_t>, uint64_t> recalled;   // (seat, ant) -> last confirmed recall tick
             for (const std::string& line : trace.lines()) {
                 if (line.find("\"type\":\"decision\"") == std::string::npos || line.find("\"outcome\":\"admitted\"") == std::string::npos) continue;
                 const auto seat = static_cast<uint32_t>(std::stoul(field(line, "seat")));
@@ -458,23 +475,24 @@ void run_commander_p1c_tests() {
                 const std::string step = field(line, "step");
                 const std::string cmd = field(line, "cmd");
                 const auto ants = ids_of(field(line, "admitted"));
-                // A leash recall pulls a chase (a lone ant's last order an attack, or a group pull). The other leash_chases
-                // moves (the lone Fire VIP pull-back, shore dodge) and the submerged-target stop set no leash: no recall.
-                const bool recall = step == "leash_chases" && cmd == "move" && (ants.size() > 1u || attacked[{seat, ants.front()}]);
-                for (const uint32_t a : ants) attacked[{seat, a}] = cmd == "attack";
-                if (recall) {
+                const auto t = static_cast<size_t>(tick);
+                const auto& look = looks.at(t).at(seat);
+                if (step == "leash_chases" && look.leashes > looks.at(t - 1u).at(seat).leashes) {
                     for (const uint32_t a : ants) recalled[{seat, a}] = tick;
-                    ++recalls;
+                    if (cmd == "move") ++recalls;   // Audit real stops too, but still require a recall move.
                     continue;
                 }
                 if (cmd != "attack") continue;
                 const bool guard = step == "guard_hill";
-                const bool lone = step == "combat" && ants.size() == 1u;
                 guards += guard;
                 const TileCoord at{std::stoi(field(line, "x")), std::stoi(field(line, "y"))};
                 const auto* foe = seen_at(frames, tick, 0, at, static_cast<uint8_t>(seat));
                 if (foe == nullptr) foe = seen_at(frames, tick - 1, 0, at, static_cast<uint8_t>(seat));
-                const int32_t d = at.chebyshev_dist(map.hill(static_cast<uint8_t>(seat)).raid);
+                const auto& home = map.hill(static_cast<uint8_t>(seat));
+                const int32_t d = at.chebyshev_dist(home.raid);
+                // A squad pursuit can issue to one ant. Lone Defend requires a solo proposal and a home threat.
+                const bool lone = step == "combat" && look.defend && ants.size() == 1u &&
+                                  ids_of(field(line, "proposed")).size() == 1u && (d <= 8 || at.chebyshev_dist(home.entrance) <= 10);
                 const bool doorstep = foe != nullptr && foe->type == sim::AntType::Thief &&
                                       (d <= 3 || ((foe->is_holding || foe->carried_points) && d <= 12));
                 for (const uint32_t a : ants) {
@@ -715,28 +733,33 @@ void run_commander_p1c_tests() {
 
     TEST_CASE("AI68.8 Two Combat Ants And A Free Worker Against A Three-Worker Rush While A Thief Sits On Our Mound: The Posted HillGuard Is No Ready Defender, So rush_peel Calls The Worker Up Beside The Free Combat Ant (Never The Guard)") {
         // (Stage 1C-R3, P1 #4: counted with the guard, 40 power against 24 + 15 was "handled" and the peel returned
-        // before the guard was excluded; without it, 20 is not, and the Worker brings the stand to 30 against 24.)
+        // before the guard was excluded; without it, 20 is not, and the Worker brings the stand to 30 against 24.
+        // Stage 1C-R4: give the guard time to take the post before spawning the rush and the two free defenders.)
         sim::SimulationEngine sim;
         empty_field(sim, 6808);
         const HillInfo home = MapInfo(sim).hill(0);
-        sim.set_player_score(0, 400);
+        sim.set_player_score(0, 100);   // A bank to defend, below the cost of hatching another Worker.
         add_pile(sim, 40, 40, 200, 10);
-        const uint32_t guard = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 3, home.raid.y});
-        const uint32_t free_c = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 10, home.raid.y + 9});
-        const uint32_t worker = sim.spawn_unit(0, sim::AntType::Worker, TileCoord{home.raid.x + 5, home.raid.y + 6});
+        const uint32_t guard = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 4, home.raid.y - 1});
         const uint32_t thief = sim.spawn_unit(1, sim::AntType::Thief, home.raid);
+        Match m(sim, 6808);
+        ASSERT_TRUE(m.ok());
+        const auto keep_thief = [&] {
+            if (sim.get_unit(thief).hp > 0 && TileCoord{sim.get_unit(thief).pos.x, sim.get_unit(thief).pos.y} != home.raid)
+                sim.apply_command(order_of(CommandType::GroupMove, thief, home.raid));
+        };
+        m.run(24, keep_thief);
         // the rush holds 6 to 7 tiles out (local enemy strength 24: the Thief on the mound stays out of its 4 tiles)
+        const uint32_t free_c = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 10, home.raid.y + 9});
+        const uint32_t worker = sim.spawn_unit(0, sim::AntType::Worker, TileCoord{home.raid.x + 2, home.raid.y + 9});
         std::vector<std::pair<uint32_t, TileCoord>> rush;
         for (int32_t i = 0; i < 3; ++i) {
             const TileCoord at{home.raid.x + 6 + i % 2, home.raid.y + 4 + i};
             rush.emplace_back(sim.spawn_unit(1, sim::AntType::Worker, at), at);
-            sim.set_unit_hp_for_scenario(rush.back().first, 8);
+            ASSERT_TRUE(sim.set_unit_hp_for_scenario(rush.back().first, 8));
         }
-        Match m(sim, 6808);
-        ASSERT_TRUE(m.ok());
         m.run(120, [&] {
-            if (sim.get_unit(thief).hp > 0 && TileCoord{sim.get_unit(thief).pos.x, sim.get_unit(thief).pos.y} != home.raid)
-                sim.apply_command(order_of(CommandType::GroupMove, thief, home.raid));
+            keep_thief();
             for (const auto& r : rush)
                 if (sim.get_unit(r.first).hp > 0 && TileCoord{sim.get_unit(r.first).pos.x, sim.get_unit(r.first).pos.y} != r.second &&
                     sim.current_tick() % 8 == 1)
@@ -744,18 +767,33 @@ void run_commander_p1c_tests() {
         });
         m.dump();
         uint64_t posted = 0;
+        TileCoord post{-1, -1};
         size_t worker_peels = 0;
         for (const Decision& d : m.admitted()) {
-            if (!posted && d.step == "guard_hill" && d.cmd == "move" && holds(d.admitted, guard)) posted = d.tick;
-            if (d.step != "rush_peel") continue;
-            if (posted) ASSERT_FALSE(holds(d.admitted, guard));
-            worker_peels += holds(d.admitted, worker) ? 1u : 0u;
+            if (!posted && d.step == "guard_hill" && d.cmd == "move" && holds(d.admitted, guard)) {
+                posted = d.tick;
+                post = TileCoord{d.x, d.y};
+            }
+            if (!posted || d.step != "rush_peel") continue;
+            ASSERT_FALSE(holds(d.admitted, guard));
+            // Check the post and the live Thief during the first 40-tick lease.
+            if (d.tick >= posted + 40u || d.cmd != "attack" || !holds(d.admitted, worker)) continue;
+            const auto* g = seen_at(m.frames, d.tick, guard);
+            const auto* t = seen_at(m.frames, d.tick, thief);
+            ASSERT_TRUE((g && g->hp && TileCoord{g->tile_x, g->tile_y}.chebyshev_dist(post) <= 1));
+            ASSERT_TRUE((t && t->hp && TileCoord{t->tile_x, t->tile_y}.chebyshev_dist(home.raid) <= 2));
+            ASSERT_TRUE(holds(d.admitted, free_c));
+            ASSERT_TRUE(std::any_of(m.sent().begin(), m.sent().end(), [&](const auto& s) {
+                const auto& c = s.second;
+                return s.first >= d.tick && s.first <= d.tick + 30u && c.type == CommandType::GroupAttack &&
+                       c.tile_x == d.x && c.tile_y == d.y && holds(c.ants, worker) && holds(c.ants, free_c);
+            }));
+            ++worker_peels;
         }
         if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.8 posted=%llu worker_peels=%zu rush_peels=%llu\n", (unsigned long long)posted, worker_peels,
                                                  (unsigned long long)m.bot().stats().rush_peels);
         ASSERT_TRUE(posted > 0u);
         ASSERT_TRUE(worker_peels >= 1u);   // the Worker backup the guard was standing in for
-        (void)free_c;
     } TEST_END();
 
     TEST_CASE("AI68.9 A Lone Thief Fleeing Our Hill With Loot: The Defender Already Chasing It Keeps Its Walk (No Doorstep Self-Interrupt Every Look, No Walk-Reset Burst) And Closes In") {
@@ -843,5 +881,102 @@ void run_commander_p1c_tests() {
         if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.10 door switches=%zu ping_pong=%zu\n", door.switches, door.ping_pong);
         ASSERT_TRUE(door.switches >= 1u);
         ASSERT_EQ(door.ping_pong, 0u);
+    } TEST_END();
+
+    TEST_CASE("AI68.11 A Cut-Off Combat Ant And Three Free Workers Against 24 Power: rush_peel Sends All Three Workers And Rejects A Capped Pair As Undersized") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6811);
+        const HillInfo home = MapInfo(sim).hill(0);
+        add_pile(sim, 40, 40, 200, 10);
+        // Three invaders at 7 to 9 tiles trigger a mass rush, outside the six-tile all-in radius.
+        const TileCoord lead{home.entrance.x + 7, home.entrance.y + 4};
+        const TileCoord box{lead.x + 7, lead.y};
+        for (int32_t dy = -1; dy <= 1; ++dy)
+            for (int32_t dx = -1; dx <= 1; ++dx)
+                if (dx || dy) sim.set_terrain(box.x + dx, box.y + dy, sim::TERRAIN_OBSTACLE);
+        const uint32_t boxed = sim.spawn_unit(0, sim::AntType::Combat, box);
+        std::vector<uint32_t> workers;
+        for (int32_t i = 0; i < 3; ++i) {
+            workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, TileCoord{lead.x - 4, lead.y + 6 + i}));
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{lead.x + i, lead.y + i});
+            ASSERT_TRUE(sim.set_unit_hp_for_scenario(foe, 8));
+        }
+        Match m(sim, 6811);
+        ASSERT_TRUE(m.ok());
+        m.tick();   // First look, before any order leaves the controller or any ant takes a hit.
+        const MapInfo map(sim);
+        const BotView view = BotView::build(sim, 0, &map);
+        ASSERT_TRUE(view.ally() >= sim::MAX_PLAYERS);
+        ASSERT_EQ(view.mine().size(), 4u);
+        ASSERT_EQ(view.others().size(), 3u);
+        int32_t foes = 0;
+        for (const auto& e : view.others()) {
+            ASSERT_TRUE(e.type == sim::AntType::Worker && e.hp == 8 && e.tile.chebyshev_dist(lead) <= 4);
+            ASSERT_TRUE(e.tile.chebyshev_dist(home.entrance) > 6 && e.tile.chebyshev_dist(home.entrance) <= 10);
+            foes += e.hp;
+        }
+        ASSERT_EQ(foes, 24);
+        const auto power_of = [&](const std::vector<uint32_t>& ids) {
+            int32_t total = 0;
+            for (const auto& a : view.mine())
+                if (holds(ids, a.id)) total += static_cast<int32_t>(a.hp) * (a.type == sim::AntType::Combat ? 2 : 1);
+            return total;
+        };
+        for (const auto& a : view.mine()) {
+            ASSERT_TRUE(a.hp == 10 && a.idle() && !a.holding && !view.has_pending_path(a.id));
+            ASSERT_EQ(a.type, a.id == boxed ? sim::AntType::Combat : sim::AntType::Worker);
+        }
+        // Reproduce R3's early stop at 40 >= 24 + 15 and verify the real filter leaves exactly 20.
+        ASSERT_EQ(power_of({boxed, workers[0], workers[1], workers[2]}), 50);
+        Orders old_pack;
+        old_pack.attack({boxed, workers[0], workers[1]}, lead);
+        ASSERT_EQ(old_pack.intents().size(), 1u);
+        ASSERT_EQ(power_of(old_pack.intents().front().command.ants), 40);
+        const auto cut = ReachGuard::filter(view, view.seat(), old_pack);
+        ASSERT_EQ(cut.size(), 1u);
+        ASSERT_EQ(cut.front().ants, std::vector<uint32_t>{boxed});
+        ASSERT_EQ(old_pack.intents().size(), 1u);
+        ASSERT_EQ(power_of(old_pack.intents().front().command.ants), 20);
+
+        // On the same look, a two-ant cap leaves a reachable Worker unsent. Its 10 power must not
+        // reduce the requirement from 24 to 14, even when the early reachability check works.
+        auto profile = profile_for(Level::Hard);
+        profile.max_ants_per_command = 2u;
+        MemoryBotTraceSink trace;
+        auto capped = hard_commander();
+        capped->start(BotContext{0, profile, 6811u, &map, &trace});
+        Orders orders;
+        capped->think(view, orders);
+        bool undersized = false;
+        for (const auto& line : trace.lines()) {
+            if (field(line, "step") != "rush_peel" || field(line, "cmd") != "attack") continue;
+            const auto proposed = ids_of(field(line, "proposed"));
+            ASSERT_EQ(proposed.size(), 2u);
+            ASSERT_FALSE(holds(proposed, boxed));
+            ASSERT_EQ(power_of(proposed), 20);
+            ASSERT_EQ(field(line, "outcome"), "rejected");
+            ASSERT_EQ(field(line, "reason"), "undersized");
+            undersized = true;
+        }
+        ASSERT_TRUE(undersized);
+
+        // With the normal Hard profile the same first stand must actually send all three Workers.
+        const auto decisions = m.admitted();
+        ASSERT_EQ(decisions.size(), 1u);
+        const auto& peel = decisions.front();
+        ASSERT_EQ(peel.step, "rush_peel");
+        ASSERT_EQ(peel.cmd, "attack");
+        ASSERT_TRUE((TileCoord{peel.x, peel.y} == lead));
+        ASSERT_FALSE(holds(peel.proposed, boxed));
+        ASSERT_EQ(peel.admitted.size(), workers.size());
+        for (const uint32_t w : workers) ASSERT_TRUE(holds(peel.admitted, w));
+        ASSERT_EQ(power_of(peel.admitted), 30);
+        for (int32_t i = 0; i < 20 && m.sent().empty(); ++i) m.tick();
+        m.dump();
+        ASSERT_FALSE(m.sent().empty());
+        const auto& sent = m.sent().front().second;
+        ASSERT_EQ(sent.type, CommandType::GroupAttack);
+        ASSERT_TRUE((TileCoord{sent.tile_x, sent.tile_y} == lead));
+        ASSERT_EQ(sent.ants, peel.admitted);
     } TEST_END();
 }
