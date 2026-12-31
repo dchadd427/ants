@@ -28,7 +28,7 @@ EM_JS(int, ants_page_is_a_frame, (), {
 extern "C" {
 EM_JS(void, ants_go_to_front_page, (), {
     if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm();
-    window.location.assign('/');
+    setTimeout(function () { window.location.assign('/'); }, 60);
 });
 // The match of a lobby room is over and the page holds this player's seat for the rematch (web/front/rematch.js, window.antsLeaveToRoom): it takes the tab back to the room and says so. 0: it does not (no such
 // room, no results strip yet, a seat that is not kept, a storage that refuses), and the game goes to the front page.
@@ -711,7 +711,7 @@ void Application::quit() {
     // The results screen of a lobby room's match is the exception: its "Back to the room" (and, on the original's page, Leave Game) goes back to the room (the seat is kept for the rematch: the page hands it to the
     // front page, as the strip's own button does); its "Back to Ants & Uncles" is back_to_hub.
     if (!ants_page_is_a_frame()) {
-        if (ants_leave_to_room()) return;
+        if (!match_running() && ants_leave_to_room()) return;
         leave_network_match();
         ants_go_to_front_page();
         return;

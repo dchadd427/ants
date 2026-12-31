@@ -506,3 +506,30 @@ test('open slot keeps the list action and a capacity-independent tile CTA', () =
   slot.events.keydown({ key: 'Enter', preventDefault() {} });
   assert.deepEqual(hosted, [7, 7]);
 });
+
+test('#781: 1-player solo live match card keeps name and score on one line and uses singular "1 player in match"', () => {
+  const { buildLiveMatchCard: build } = setup();
+  const soloMatch = {
+    ...match,
+    players: ['Green ([bLiNd] dAwGy)'],
+    sides: [0],
+    scores: [0],
+    individual_scores: [0],
+    kills: [0],
+    deaths: [0],
+    hatches: [0],
+    ants: [6],
+  };
+  const card = build(soloMatch);
+  assert.equal(card.children[2].className, 'card-roster live-ffa-grid live-solo-grid');
+  const pods = find(card, 'live-solo-pod');
+  assert.equal(pods.length, 1);
+  assert.equal(find(pods[0], 'seat-chip-sub').length, 0, 'solo pod must not split score onto a second sub-line');
+  assert.equal(find(pods[0], 'seat-name').length, 1);
+  assert.equal(find(pods[0], 'seat-score').length, 1);
+  assert.equal(find(pods[0], 'seat-score')[0].textContent, '0');
+  assert.deepEqual(texts(card, 'card-foot-note'), ['1 player in match']);
+
+  const duoCard = build({ ...match, players: match.players.slice(0, 2), sides: [0, 1] });
+  assert.deepEqual(texts(duoCard, 'card-foot-note'), ['2 players in match']);
+});

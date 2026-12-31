@@ -1793,3 +1793,79 @@ test('#781 Electron scorecard hold lifecycle: opens kind:game keyOnly client on 
   assert.equal(created[3].left, true);
   assert.equal(created[3].dropped, false);
 });
+
+test('#781: reconcileStartingBridgeLobbies prevents solo room start-transition flicker across /lobbies vs /live polls', () => {
+  const state = {
+    hub: { startingBridge: new Map() },
+  };
+  const ctx = vm.createContext({
+    state,
+    STARTING_BRIDGE_GRACE_MS: 3500,
+    STARTING_BRIDGE_REPOLL_MS: 750,
+    VANISH_VERIFY_GRACE_MS: 1200,
+    VANISH_VERIFY_REPOLL_MS: 1250,
+    parseRoomSlotSafe: (c) => {
+      const m = /^room-(\d+)$/i.exec(String(c || ''));
+      return m ? Number(m[1]) : 0;
+    },
+  });
+  vm.runInContext(
+    [
+      extractFunctionSource(APP_SRC, 'startingBridgeKeyOf'),
+      extractFunctionSource(APP_SRC, 'reconcileStartingBridgeLobbies'),
+    ].join('\n'),
+    ctx
+  );
+
+  const startingSolo = { code: 'room-1', slot: 1, host: 'dAwGy', map: 'TREASURE.LVL', people: 1, bots: 0, free: 0, size: 1, starting: true };
+  // Poll 1: /lobbies reports starting:true, /live is empty -> caches starting room
+  const p1 = ctx.reconcileStartingBridgeLobbies([startingSolo], [], 1000, true);
+  assert.equal(p1.lobbies.length, 1);
+  assert.equal(p1.bridged, false);
+
+  // Stale cached /lobbies row (starting:false) shortly after starting does NOT downgrade a freshly cached starting entry
+  ctx.reconcileStartingBridgeLobbies([{ ...startingSolo, starting: false }], [], 1300, true);
+
+  // Poll 2 (1.2s later): /lobbies dropped room on begin_match while /live still returns cached [] -> bridged seamlessly!
+  const p2 = ctx.reconcileStartingBridgeLobbies([], [], 2200, true);
+  assert.equal(p2.lobbies.length, 1);
+  assert.equal(p2.lobbies[0].code, 'room-1');
+  assert.equal(p2.lobbies[0].starting, true);
+  assert.equal(p2.bridged, true);
+  assert.equal(p2.repollMs, 750);
+
+  // Poll 3 (2.0s later): /live now returns slot 1 -> bridge clears immediately so IN MATCH takes over without duplication
+  const p3 = ctx.reconcileStartingBridgeLobbies([], [{ id: 'TREASURE-20261230-150000Z', slot: 1, map: 'TREASURE.LVL' }], 3000, true);
+  assert.equal(p3.lobbies.length, 0);
+  assert.equal(p3.bridged, false);
+  assert.equal(state.hub.startingBridge.size, 0);
+
+  // Fast solo start where observer never even saw starting:true before begin_match() + stale 1s /live cache:
+  const openSolo = { code: 'room-2', slot: 2, host: 'dAwGy', map: 'TREASURE.LVL', people: 1, bots: 0, free: 3, size: 4, starting: false };
+  ctx.reconcileStartingBridgeLobbies([openSolo], [], 5000, true);
+  const pFast = ctx.reconcileStartingBridgeLobbies([], [], 6500, true);
+  assert.equal(pFast.lobbies.length, 1);
+  assert.equal(pFast.lobbies[0].slot, 2);
+  assert.equal(pFast.lobbies[0].starting, false, 'waiting-room vanish hold must not flash a false STARTING badge');
+  assert.equal(pFast.bridged, true);
+  assert.equal(pFast.repollMs, 1250);
+  // Once /live cache refreshes at +1.25s, slot 2 flips cleanly to IN MATCH
+  const pLive = ctx.reconcileStartingBridgeLobbies([], [{ id: 'TREASURE-20261230-150010Z', slot: 2, map: 'TREASURE.LVL' }], 7750, true);
+  assert.equal(pLive.lobbies.length, 0);
+  assert.equal(state.hub.startingBridge.size, 0);
+
+  // Genuine room close (not starting): clears on the single verify repoll (+1250ms >= VANISH_VERIFY_GRACE_MS)
+  ctx.reconcileStartingBridgeLobbies([openSolo], [], 9000, true);
+  ctx.reconcileStartingBridgeLobbies([], [], 10000, true);
+  const pGone = ctx.reconcileStartingBridgeLobbies([], [], 11250, true);
+  assert.equal(pGone.lobbies.length, 0);
+  assert.equal(pGone.bridged, false);
+  assert.equal(state.hub.startingBridge.size, 0);
+
+  // Aborted start: if /live never arrives, starting bridge expires cleanly after STARTING_BRIDGE_GRACE_MS (3500ms)
+  ctx.reconcileStartingBridgeLobbies([startingSolo], [], 15000, true);
+  const p4 = ctx.reconcileStartingBridgeLobbies([], [], 18600, true);
+  assert.equal(p4.lobbies.length, 0);
+  assert.equal(p4.bridged, false);
+  assert.equal(state.hub.startingBridge.size, 0);
+});

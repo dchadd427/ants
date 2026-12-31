@@ -567,6 +567,8 @@
       serverAppVersion: null,
       pool: platform.computeLobbyPool(0, POOL_BASE_SIZE, POOL_STEP_SIZE),
       layout: computeSlotLayoutSafe([], []),
+      startingBridge: new Map(),
+      startingBridgeTimer: null,
       error: '',
     },
     lobby: {
@@ -2771,6 +2773,153 @@
   const HUB_MIN_WAKE_GAP_MS = 1000;
   const HUB_STARTUP_JOIN_SUPPRESS_MS = 60000;
   const LOBBY_LEAVE_GRACE_MS = 15000;
+  const STARTING_BRIDGE_GRACE_MS = 3500;
+  const STARTING_BRIDGE_REPOLL_MS = 750;
+  const VANISH_VERIFY_GRACE_MS = 1200;
+  const VANISH_VERIFY_REPOLL_MS = 1250;
+
+  function startingBridgeKeyOf(item) {
+    if (!item || typeof item !== 'object') return '';
+    const slot = Number.isInteger(item.slot) && item.slot >= 1 ? item.slot : parseRoomSlotSafe(item.code);
+    const shard = typeof item.shard === 'string' ? item.shard : '';
+    if (slot >= 1) return `slot:${shard}:${slot}`;
+    const code = typeof item.code === 'string' ? item.code.trim().toLowerCase() : '';
+    return code ? `code:${shard}:${code}` : '';
+  }
+
+  function clearStartingBridgeForRoom(roomCode, slotNum) {
+    const bridge = state.hub && state.hub.startingBridge;
+    if (!bridge || typeof bridge.delete !== 'function') return;
+    const key = startingBridgeKeyOf({ slot: slotNum, code: roomCode });
+    if (key) bridge.delete(key);
+  }
+
+  function primeStartingBridgeFromRoom(roomSnapshot, roomCode, slotNum, isPublic) {
+    const bridge = state.hub && state.hub.startingBridge;
+    if (!bridge || typeof bridge.set !== 'function') return;
+    const slot = Number.isInteger(slotNum) && slotNum >= 1 ? slotNum : parseRoomSlotSafe(roomCode);
+    const key = startingBridgeKeyOf({ slot, code: roomCode });
+    if (!key) return;
+    const players = [];
+    if (isPublic && roomSnapshot && Array.isArray(roomSnapshot.slots)) {
+      const NET = window.AntsLobbyNet;
+      for (let s = 0; s < 4; s++) {
+        const sl = roomSnapshot.slots[s];
+        if (sl && NET && (sl.state === NET.SLOT.Client || sl.state === NET.SLOT.Host)) {
+          players.push({ seat: s, name: sl.name || `Player ${s + 1}`, bot: false, host: s === roomSnapshot.leader });
+        }
+      }
+    }
+    const hostName = players.find((p) => p.host)?.name || (players[0] && players[0].name) || getActivePlayerName();
+    const synthetic = isPublic
+      ? {
+          code: roomCode,
+          slot,
+          host: hostName,
+          map: (roomSnapshot && roomSnapshot.map) || state.lobby.selectedMapName || '',
+          mode: (roomSnapshot && roomSnapshot.mode === 1) ? '187' : (state.lobby.gameMode === '187' ? '187' : 'highest-score'),
+          fog: Boolean(roomSnapshot ? roomSnapshot.fog : state.lobby.fog),
+          people: Math.max(1, players.length),
+          bots: 0,
+          free: 0,
+          size: Math.max(1, players.length),
+          starting: true,
+          players,
+        }
+      : {
+          private: true,
+          slot,
+          host: hostName,
+          map: (roomSnapshot && roomSnapshot.map) || state.lobby.selectedMapName || '',
+          mode: (roomSnapshot && roomSnapshot.mode === 1) ? '187' : (state.lobby.gameMode === '187' ? '187' : 'highest-score'),
+          fog: Boolean(roomSnapshot ? roomSnapshot.fog : state.lobby.fog),
+          people: Math.max(1, players.length),
+          bots: 0,
+          free: 0,
+          size: Math.max(1, players.length),
+          starting: true,
+        };
+    bridge.set(key, { room: synthetic, kind: 'starting', seenAt: Date.now(), missingSince: 0 });
+  }
+
+  function reconcileStartingBridgeLobbies(rawLobbies, rawLive, nowMs, online = true) {
+    const lobbies = Array.isArray(rawLobbies) ? rawLobbies.slice() : [];
+    const live = Array.isArray(rawLive) ? rawLive : [];
+    const existingBridge = state.hub && state.hub.startingBridge;
+    const bridge = (existingBridge && typeof existingBridge.get === 'function' && typeof existingBridge.entries === 'function')
+      ? existingBridge
+      : new Map();
+    if (!online) {
+      bridge.clear();
+      return { lobbies, bridged: false, repollMs: 0, bridge };
+    }
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const liveKeys = new Set();
+    for (const m of live) {
+      const k = startingBridgeKeyOf(m);
+      if (k) liveKeys.add(k);
+    }
+    const lobbyKeys = new Set();
+    for (const r of lobbies) {
+      const k = startingBridgeKeyOf(r);
+      if (!k) continue;
+      lobbyKeys.add(k);
+      if (liveKeys.has(k)) {
+        bridge.delete(k);
+      } else if (r && r.starting === true) {
+        bridge.set(k, { room: { ...r, starting: true }, kind: 'starting', seenAt: now, missingSince: 0 });
+      } else if (r && r.post_match !== true) {
+        // Track active waiting rooms so a fast solo start that crosses Waiting -> Running between
+        // independent /lobbies (2s) and /live (1s) caches never blinks empty for one poll.
+        // Preserve a freshly primed 'starting' entry if /lobbies serves a briefly stale cached row.
+        const existing = bridge.get(k);
+        if (!(existing && existing.kind === 'starting' && now - existing.seenAt < STARTING_BRIDGE_GRACE_MS)) {
+          bridge.set(k, { room: { ...r }, kind: 'waiting', seenAt: now, missingSince: 0 });
+        }
+      } else {
+        bridge.delete(k);
+      }
+    }
+    let bridged = false;
+    let repollMs = 0;
+    for (const [k, entry] of bridge.entries()) {
+      if (liveKeys.has(k)) {
+        bridge.delete(k);
+        continue;
+      }
+      if (lobbyKeys.has(k)) continue;
+      if (!entry || !entry.room) {
+        bridge.delete(k);
+        continue;
+      }
+      if (entry.kind === 'starting') {
+        if (now - entry.seenAt >= STARTING_BRIDGE_GRACE_MS) {
+          bridge.delete(k);
+          continue;
+        }
+        lobbies.push(entry.room);
+        bridged = true;
+        repollMs = repollMs ? Math.min(repollMs, STARTING_BRIDGE_REPOLL_MS) : STARTING_BRIDGE_REPOLL_MS;
+      } else {
+        // Fast-start cross-endpoint skew guard: keep waiting card for one verify pass (> 1s /live cache)
+        // before dropping it as genuinely closed, without flashing a false STARTING badge on closed rooms.
+        const missingSince = entry.missingSince || now;
+        if (!entry.missingSince) {
+          entry.missingSince = missingSince;
+          lobbies.push(entry.room);
+          bridged = true;
+          repollMs = repollMs ? Math.min(repollMs, VANISH_VERIFY_REPOLL_MS) : VANISH_VERIFY_REPOLL_MS;
+        } else if (now - missingSince < VANISH_VERIFY_GRACE_MS) {
+          lobbies.push(entry.room);
+          bridged = true;
+          repollMs = repollMs ? Math.min(repollMs, VANISH_VERIFY_REPOLL_MS) : VANISH_VERIFY_REPOLL_MS;
+        } else {
+          bridge.delete(k);
+        }
+      }
+    }
+    return { lobbies, bridged, repollMs, bridge };
+  }
 
   function hubReconnectRandomUnit() {
     if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
@@ -2807,8 +2956,17 @@
   async function pollHubStateOnce() {
     try {
       const result = await platform.fetchHubState();
-      const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
+      const rawLobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
       const live = Array.isArray(result.live) ? result.live : [];
+      const nowMs = Date.now();
+      const bridgedRes = reconcileStartingBridgeLobbies(rawLobbies, live, nowMs, Boolean(result.online));
+      const lobbies = bridgedRes.lobbies;
+      const layout = computeSlotLayoutSafe(lobbies, live);
+      const pool = {
+        totalSlots: layout.totalSlots,
+        takenCount: layout.takenCount,
+        emptySlots: layout.emptySlots,
+      };
       const serverProtocol =
         (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerProtocol === 'function')
           ? window.AntsProtocolGuard.extractServerProtocol(result)
@@ -2817,6 +2975,15 @@
         (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerAppVersion === 'function')
           ? window.AntsProtocolGuard.extractServerAppVersion(result)
           : (typeof result.serverAppVersion === 'string' && result.serverAppVersion ? result.serverAppVersion : null);
+      const prevBridgeTimer = state.hub && state.hub.startingBridgeTimer ? state.hub.startingBridgeTimer : null;
+      if (prevBridgeTimer) clearTimeout(prevBridgeTimer);
+      let nextBridgeTimer = null;
+      if (bridgedRes.bridged && result.online) {
+        nextBridgeTimer = setTimeout(() => {
+          if (state.hub) state.hub.startingBridgeTimer = null;
+          pollHubState();
+        }, bridgedRes.repollMs || STARTING_BRIDGE_REPOLL_MS);
+      }
       state.hub = {
         online: Boolean(result.online),
         serverUrl: result.serverUrl || state.settings.serverUrl,
@@ -2826,7 +2993,11 @@
         stats: result.stats || null,
         serverProtocol,
         serverAppVersion,
-        fetchedAt: Number.isFinite(result.fetchedAt) ? result.fetchedAt : Date.now(),
+        pool,
+        layout,
+        startingBridge: bridgedRes.bridge,
+        startingBridgeTimer: nextBridgeTimer,
+        fetchedAt: Number.isFinite(result.fetchedAt) ? result.fetchedAt : nowMs,
         error: result.error || '',
       };
     } catch (_err) {
@@ -3644,14 +3815,15 @@
         if (individual !== null) detail += ' (Team: ' + sideScore(group.indices) + ')';
       }
 
-      const cls = pod ? 'seat-chip live-ffa-pod' : 'matchup-member';
+      const soloRow = pod && players.length === 1;
+      const cls = soloRow ? 'seat-chip live-solo-pod' : (pod ? 'seat-chip live-ffa-pod' : 'matchup-member');
       const row = el('div', cls + (inactive(i) ? ' eliminated-seat' : '') + (player.bot ? ' bot-seat' : ''));
       const bot = player.botDifficulty ? ' (BOT · ' + player.botDifficulty + ')' : ' (BOT)';
       row.title = player.name + (player.bot ? bot : '') + ' — ' + detail;
       const top = pod ? row.appendChild(el('div', 'seat-chip-top')) : row;
       appendSeatIdentity(top, player, color);
       if (pod && allied) top.appendChild(el('span', 'seat-team-tag', 'T' + (group.teamIdx + 1)));
-      const bottom = pod ? row.appendChild(el('div', 'seat-chip-sub')) : row;
+      const bottom = (pod && !soloRow) ? row.appendChild(el('div', 'seat-chip-sub')) : row;
       bottom.appendChild(el('span', 'seat-score sc-' + color, value));
       return row;
     }
@@ -3669,7 +3841,7 @@
         for (const i of group.indices) rows.appendChild(member(i, group, false));
       });
     } else {
-      const grid = card.appendChild(el('div', 'card-roster live-ffa-grid'));
+      const grid = card.appendChild(el('div', players.length === 1 ? 'card-roster live-ffa-grid live-solo-grid' : 'card-roster live-ffa-grid'));
       players.forEach((_, i) => grid.appendChild(member(i, playerGroups[i], true)));
     }
 
@@ -3683,7 +3855,8 @@
         : `Last Colony \u00b7 ${activeCount} active`;
       footer.appendChild(el('span', 'score-status-187', statusText));
     } else {
-      footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
+      const countInMatch = players.length || 2;
+      footer.appendChild(el('span', 'card-foot-note', `${countInMatch} ${countInMatch === 1 ? 'player' : 'players'} in match`));
     }
 
     const specBtn = el('button', spectate.spectatable ? 'btn-sm btn-spectate' : 'btn-sm btn-spectate is-delayed');
@@ -4069,7 +4242,12 @@
     if (client) {
       try {
         if (mode === 'drop') client.drop();
-        else client.leave();
+        else {
+          if (typeof clearStartingBridgeForRoom === 'function') {
+            clearStartingBridgeForRoom(client.code || state.lobby.roomCode, state.lobby.slotNumber);
+          }
+          client.leave();
+        }
       } catch (_err) {}
     }
     state.lobby.connected = false;
@@ -4769,6 +4947,9 @@
       }
 
       // Quiet disconnect so ants_server holds the reserved seat for our key.
+      if (typeof primeStartingBridgeFromRoom === 'function') {
+        primeStartingBridgeFromRoom(serverRoomSnapshot, roomCode, launchSlot, launchPub);
+      }
       closeColorPopover();
       closeMapPickerModal();
       disconnectLobbyClient('drop');

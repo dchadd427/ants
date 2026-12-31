@@ -1594,12 +1594,31 @@ button.ping-bars:focus-visible {
   display: flex; flex-direction: column; justify-content: center; align-items: stretch;
   gap: 2px; padding: 2px 6px; background: var(--live-pod-bg); border-color: var(--live-pod-border);
 }
+.live-card .live-ffa-grid.live-solo-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.seat-chip.live-solo-pod {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 8px; background: var(--live-pod-bg); border-color: var(--live-pod-border);
+}
+.seat-chip.live-solo-pod .seat-chip-top {
+  flex: 1 1 auto; min-width: 0;
+}
+.seat-chip.live-solo-pod .seat-name {
+  max-width: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.seat-chip.live-solo-pod .seat-score {
+  margin-left: auto; flex-shrink: 0; white-space: nowrap;
+}
 .seat-chip-sub { padding-left: 10px; line-height: 13px; font-size: 10px; }
 .seat-team-tag { margin-left: auto; color: var(--team-left-accent); }
 .view-list .live-card .live-matchup,
 .view-list .live-card .live-ffa-grid { flex: 1 1 340px; }
 .view-list .live-card .live-ffa-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); align-items: stretch;
+}
+.view-list .live-card .live-ffa-grid.live-solo-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 .live-card { container-type: inline-size; }
 @container (max-width: 360px) {
