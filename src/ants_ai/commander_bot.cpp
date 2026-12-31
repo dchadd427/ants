@@ -398,7 +398,6 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
         return false;
     }
     const auto& c = intent.command;
-    last_issued_ants = c.ants;
     if (intent.chain) {
         if (!batch || intent.step || c.ants.size() != 1) {
             if (trace) trace_decision(v, intent, proposed, "chain", detoured);
@@ -426,6 +425,9 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
     } else {
         out.edit().push_back(intent);
     }
+    // Issue #794 Stage 1C: only an admitted click (filters, detour, chain and budget all passed) names its ants.
+    last_issued_ants = c.ants;
+    last_issued_tile = Tile{c.tile_x, c.tile_y};
     if (detoured) {
         last_issue_detoured = true;
         ++stats.bomb_detour_emits;
@@ -534,6 +536,14 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     if (fate != Fate::Sent) return;
     for (const sim::Command& u : unwrapped) {
         s.refusals.sent(u, tick);
+        // Issue #794 Stage 1C: an order elsewhere (or a Stop / special) ends a committed chase walk.
+        const State::Tile at{u.tile_x, u.tile_y};
+        for (const auto id : u.ants) {
+            const auto it = s.members.find(id);
+            if (it != s.members.end() && it->second.memory.walk_commit != 0 &&
+                (u.type == sim::CommandType::Stop || u.type == sim::CommandType::GroupSpecial || at != it->second.memory.walk_goal))
+                it->second.memory.walk_commit = 0;
+        }
         if (s.params.chase_leash || s.params.peel_defense) {
             if (u.type == sim::CommandType::GroupAttack) {
                 for (const auto id : u.ants) {

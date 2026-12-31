@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
         run_fairness_hazard_tests();
         run_mud_hump_tests();
         run_observer_tests();
+        run_commander_p1c_tests();
         run_guard_tests();
     }
     if (ai_test::g_test_count == 0) {

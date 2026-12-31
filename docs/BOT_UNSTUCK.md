@@ -47,6 +47,20 @@ What it changed (`tools/bot_arena`, seeds 1 to 96, together with the two countin
 
 The playtest replay that motivated it (Treasure, a Hard CommanderBot's two Combat Ants clicked every 8 ticks at fleeing Thieves on mud) shows the three loops at ticks 3247-3275, 10395-10419 and 10511-10543 as bursts. Tests: AI67.1 to AI67.4 in `tests/test_ai/test_ai_observer.cpp`.
 
+## One walk-commit policy for the CommanderBot (Issue #794, Stage 1C)
+
+The resets came from `pursue()` (combat), `punish_rush()`, `guard_hill()`, `hunt()` and `step_rush_peel()` sending the same Combat Ants at a target of their own every 8 to 12 ticks, each with its own "already walking at it" check that only knew its own target. Stage 1C replaced those copies with one policy in `src/ants_ai/commander_policy.cpp`:
+
+- **`walk_held`**: a walk one producer committed (`commit_walks`, after an admitted click) is kept against every producer for 24 ticks while the ant advances and 40 ticks while it does not (then it is retried); an identical click is held up to 80 ticks while the walk advances. Never held: a doorstep raid (a Thief within 3 tiles of our raid tile, or leaving with loot), a lethal finish (2 tiles, or 4 at a foe of 4 HP or less), a foe in knockback or flinch, survival/heal/retreat/shore/fire-cage escapes and MudHump chains. An ant still stuck on its first mud tile is held even then: a re-click there only restarts the hump. Kills187 keeps its whole-squad focus pacing.
+- **Group filtering**: `issue()` records `last_issued_ants` only after every check passes, groups drop each committed or settled member separately (in order), and Guard, chase, peel and retry bookkeeping covers the admitted ants only.
+- **Leash and shun** (`leash_bars`): `guard_hill` and the lone Defend in `combat()` honour `shun_until` and `leash_until` except for a doorstep raid.
+- **Rally**: the Assemble move skips fighters already within 1 tile of the rally tile and members on a committed walk.
+- **HillGuard post** (`guard_posted`): Combat Ants sent to the mound-exit post hold `Action::Guard` for 40 ticks, renewed only while the Thief stays on the mound; `combat()` and `pursue()` leave them alone.
+- **`follow_up`** (`same_victim`): set only when every clicked ant's committed chase or combo target is that same victim.
+- **Bombers** (`bomber_reserved`): `step_rush_peel()` and `step_rescue_ally()` leave Bombers out unless the Bomber is struck, or the raid is on the doorstep with no free Combat Ant or Worker.
+
+Measured, Hard CommanderBot against Hard StandardBot on TREASURE, seeds 1 to 100, both arrangements, latency 3 (200 matches): walk resets 23,478 to 12,213, bursts 1,503 to 368, 40-tick stalls 6,630 to 5,506, score 492,925 to 496,665, food banked 505,575 to 510,465; wins 98 to 83 and kills 596 to 490. The fight cost comes from the stricter `follow_up` rule: with the old `follow_up` the same build won 99 (an ablation, not shipped). Tests: AI68.1 to AI68.7 in `tests/test_ai/test_ai_commander_p1c.cpp`.
+
 ## Measured
 
 `bot_arena`, seeds 1 to 8, four bots of one kind on the four seats (Hard, Medium, Hard, Medium), ten maps (the six of the original, POPcOrN, HELLRAISER, Bombz Away and the map with plugged gaps; 320 seat-matches). "Before" is `--tune unstick=0`.

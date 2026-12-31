@@ -1092,12 +1092,6 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
             return t.chebyshev_dist(p.anchor) <= 3;
         });
     };
-    const auto east = east_tiles(home);
-    const bool gate_sealed = std::all_of(east.begin(), east.end(), [&](Tile t) {
-        return v.grid().in_bounds(t) && v.grid().has_fire_at(t);
-    });
-    (void)gate_sealed;
-
     // Count active hostile threats invading home: in 1v1 >=3 within 12 or >=2 within 7; in 2v2 require
     // genuine doorstep presence (<=8 / <=5) so two enemy colonies passing midfield never yank our harvesters.
     const bool is_team = v.ally() < sim::MAX_PLAYERS;
@@ -1223,7 +1217,7 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         if (m.recovering && !dribble) continue;
         if (m.action == Action::Heal && !dribble) continue;
         if (v.tick() < m.memory.retreat_until && !dribble) continue;
-        if (fire_tile_blocked(v, a, threat->tile)) continue;
+        if (fire_tile_blocked(v, a, threat->tile) || bomber_reserved(v, a, *threat)) continue;   // Stage 1C: no Bomber poach
         const bool struck_now = struck.count(a.id) != 0;
         if ((a.holding || a.carried_points) && !struck_now &&
             ((!fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4) ||
@@ -1252,7 +1246,6 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
     if (stand_and_focus) {
         std::vector<uint32_t> pack;
         int32_t committed = ally_engaged;
-        bool any_needs_order = false;
         bool any_idle_chain = false;
         for (const auto& [k, ant] : defenders) {
             (void)k;
@@ -1271,25 +1264,24 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
                 if (!reach_adj) continue;
             }
             const auto& m = members[ant->id];
-            const bool already_on_threat = ant->state == sim::UnitState::Walking &&
-                m.memory.chase_target == threat->id && v.tick() < m.memory.chase_started + 60;
-            if (!already_on_threat) any_needs_order = true;
+            committed += power(*ant);   // Stage 1C: a committed walk (walk_held) counts but keeps its order
+            if (ant->tile.chebyshev_dist(threat->tile) > 2 && walk_held(v, *ant, threat)) continue;
             if (all_in_rush && ant->idle() && !v.has_pending_path(ant->id) && m.memory.combo_target == threat->id &&
                 v.tick() < m.memory.combo_until) {
                 any_idle_chain = true;
             }
             pack.push_back(ant->id);
-            committed += power(*ant);
             // Leave extra harvesters on food once we have decisive focus-fire superiority (except during massive 4+ rushes).
             if (peel_threats.size() < 4u && committed >= foe_power + 15) break;
         }
         const bool throttle_ok = any_idle_chain ? (v.tick() >= rush_peel_chain_after) : (v.tick() >= rush_peel_after);
-        if (pack.empty() || !any_needs_order || !throttle_ok) return false;
+        if (pack.empty() || !throttle_ok) return false;
         pending_attack_anchor = home.entrance;
         pending_attack_leash = 14;
         Orders strike;
-        strike.attack(pack, threat->tile, Priority::Urgent, true);
+        strike.attack(pack, threat->tile, Priority::Urgent, same_victim(v, pack, *threat));
         if (!issue(v, out, strike.intents().front())) return false;
+        commit_walks(v, threat->id);
         home_invasion_until = all_in_rush ? (v.tick() + 20u) : 0;
         rush_peel_after = v.tick() + (all_in_rush ? 24u : 60u);
         rush_peel_chain_after = v.tick() + 10u;
@@ -1405,7 +1397,7 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
             const auto owner = assignment(a.id);
             if (owner == Role::Vault || owner == Role::Expedition || owner == Role::Ferry || owner == Role::Link) continue;
             if (foe.state == sim::UnitState::Knockback && df < 3) continue;
-            if (fire_tile_blocked(v, a, foe.tile)) continue;
+            if (fire_tile_blocked(v, a, foe.tile) || bomber_reserved(v, a, foe)) continue;   // Stage 1C: no Bomber poach
             if (params.chase_leash && ((m.memory.shun_enemy == foe.id && v.tick() < m.memory.shun_until) ||
                                        near_enemy_hill_danger(v, a, &foe))) continue;
             const bool carrying = a.holding || a.carried_points > 0;
@@ -1462,7 +1454,7 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
         pending_attack_anchor = victim.tile;
         pending_attack_leash = 10;
         Orders rescue;
-        rescue.attack(pack, foe.tile, Priority::Urgent, true);
+        rescue.attack(pack, foe.tile, Priority::Urgent, same_victim(v, pack, foe));
         if (!issue(v, out, rescue.intents().front())) continue;
         rescue_after = v.tick() + 8u;
         bool has_combat = false;

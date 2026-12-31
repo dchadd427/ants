@@ -25,6 +25,7 @@ add_library(ants_ai STATIC
     commander_base_bomb.cpp
     commander_torch.cpp
     commander_thief_guard.cpp
+    commander_policy.cpp
     commander_combat_food.cpp
     commander_midfield.cpp
     commander_ring.cpp
