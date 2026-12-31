@@ -1051,3 +1051,119 @@ test('Top Bot Slayers renders Discord avatars when pic is present and falls back
   assert.equal(first(rows[0], 'slayer-avatar'), undefined);
   assert.equal(first(rows[0], 'slayer-emblem').textContent, 'M');
 });
+
+test('#789 Recent Rated Matches filters by outcome, game mode, format, and map with pagination reset, server params, and empty state', async () => {
+  const mkForfeit = (id, format = '1v1', map = treasure, mode = '187') => ({
+    ...match(id, format, map, false),
+    mode,
+    result: 'cut',
+    quitter: 0,
+    turns: 640,
+    seconds: 32,
+    seats: [
+      { seat: 0, name: 'Ace', bot: '', left: true, score: 2, winner: false },
+      { seat: 1, name: 'Bot (Hard)', bot: 'Hard', left: false, score: 5, winner: true },
+    ],
+  });
+  const allItems = [
+    { ...match('h-1v1-score', '1v1', treasure, true), mode: 'highest-score', result: 'decided' },
+    { ...match('b-1v1-score', '1v1', treasure, false), mode: 'highest-score', result: 'decided' },
+    { ...match('h-1v1-187', '1v1', islands, true), mode: '187', result: 'decided' },
+    { ...match('b-2v2-187', '2v2', islands, false), mode: '187', result: 'decided' },
+    { ...match('b-1v2-score', '1v2', treasure, false), mode: 'highest-score', result: 'decided' },
+    mkForfeit('f-1v1-187', '1v1', treasure, '187'),
+    { ...match('h-2v2-score', '2v2', treasure, true), mode: 'highest-score', result: 'decided' },
+    { ...match('b-1v1-isl', '1v1', islands, false), mode: 'highest-score', result: 'decided' },
+  ];
+
+  const b = board({
+    bots: [bot('1v1', treasure, 3, 2), bot('2v2', islands, 1, 0, '187')],
+    fetch: opts => {
+      if (opts.action) return { ok: true, data: { players: [player('Ace')], bots: [bot('1v1', treasure, 3, 2), bot('2v2', islands, 1, 0, '187')] } };
+      let rows = allItems.slice();
+      if (opts.mode) rows = rows.filter(m => m.mode === opts.mode);
+      if (opts.result) rows = rows.filter(m => m.result === opts.result);
+      if (opts.format === '1v1') rows = rows.filter(m => m.format === '1v1');
+      if (opts.format === 'team') rows = rows.filter(m => m.format === '1v2' || m.format === '2v2');
+      return { ok: true, items: rows.slice(opts.offset, opts.offset + opts.limit), count: rows.length };
+    },
+  });
+
+  const outcomeBtn = val => findNodes(b.body, n => n.getAttribute('data-match-outcome') === val)[0];
+  const modeBtn = val => findNodes(b.body, n => n.getAttribute('data-match-mode') === val)[0];
+  const filterSelect = kind => findNodes(b.body, n => n.getAttribute('data-match-filter') === kind)[0];
+  const matchCount = () => byClass(b.body, 'slayer-match').length;
+
+  await b.show();
+  assert.equal(matchCount(), 6);
+  assert.equal(pageInfo(b), 'Showing 1\u20136 of 8 \u00b7 Page 1 of 2');
+  assert.equal(action(b.body, 'reset-match-filters'), undefined, 'Reset button hidden when no match filter active');
+
+  // Move to page 2, then filter to Bot Wins -> resets to page 1 with accurate 5-match total (no extra fetch needed!)
+  await nextPage(b);
+  assert.equal(pageInfo(b), 'Showing 7\u20138 of 8 \u00b7 Page 2 of 2');
+  const reqBeforeOutcome = b.requests.length;
+  await outcomeBtn('bot').click();
+  assert.equal(b.requests.length, reqBeforeOutcome, 'Bot Wins filters already-loaded full buffer without refetch');
+  assert.equal(matchCount(), 5);
+  assert.equal(pageInfo(b), 'Showing 1\u20135 of 5 \u00b7 Page 1 of 1');
+  assert.ok(byClass(b.body, 'slayer-match').every(r => first(r, 'slayer-outcome').textContent === 'Bot Win'));
+  assert.ok(action(b.body, 'reset-match-filters'), 'Reset button shown when filter active');
+
+  // Switch to Human Wins -> 3 matches
+  await outcomeBtn('human').click();
+  assert.equal(matchCount(), 3);
+  assert.ok(byClass(b.body, 'slayer-match').every(r => first(r, 'slayer-outcome').textContent === 'Human Win'));
+
+  // Combine with 187 game mode -> sends server-side mode=187 query and shows only 1 matching Human Win 187 match
+  await modeBtn('187').click();
+  assert.equal(b.requests.at(-1).mode, '187');
+  assert.equal(matchCount(), 1);
+  assert.equal(first(b.body, 'slayer-mode-187').textContent, '187');
+
+  // Switch Outcome to Forfeits while mode=187 -> sends server-side result=cut + mode=187 -> 1 forfeit match
+  await outcomeBtn('forfeit').click();
+  assert.equal(b.requests.at(-1).result, 'cut');
+  assert.equal(b.requests.at(-1).mode, '187');
+  assert.equal(matchCount(), 1);
+  assert.equal(first(b.body, 'slayer-forfeit').textContent, 'Forfeit');
+
+  // Combine with Map dropdown = Islands -> 0 matches -> shows explicit empty state (never silent fallback!) + Reset button
+  const mapSel = filterSelect('map');
+  mapSel.value = islands;
+  await mapSel.dispatch('change');
+  assert.equal(matchCount(), 0);
+  assert.match(first(b.body, 'slayer-history').textContent, /No rated matches match these filters/);
+  assert.equal(first(b.body, 'slayer-fallback'), undefined);
+
+  // Clicking Reset Filters restores full unfiltered list on Page 1
+  await action(b.body, 'reset-match-filters').click();
+  assert.equal(matchCount(), 6);
+  assert.equal(pageInfo(b), 'Showing 1\u20136 of 8 \u00b7 Page 1 of 2');
+  assert.equal(action(b.body, 'reset-match-filters'), undefined);
+
+  // Format dropdown sends format=team for 1v2/2v2 and narrows client-side to 1v2 only
+  const fmtSel = filterSelect('format');
+  fmtSel.value = '1v2';
+  await fmtSel.dispatch('change');
+  assert.equal(b.requests.at(-1).format, 'team');
+  assert.equal(matchCount(), 1);
+  assert.equal(first(b.body, 'slayer-match').textContent.includes('1v2'), true);
+
+  // Top-bar bracket selection re-syncs format/map dropdowns cleanly
+  await b.format('2v2');
+  assert.equal(filterSelect('format').value, '2v2');
+  assert.equal(matchCount(), 2);
+});
+
+test('#789 Bot Wins filter auto-fetches older batches when first batch has fewer than 6 matching matches', async () => {
+  const raw = Array.from({ length: 14 }, (_, i) =>
+    ({ ...match('m' + i, '1v1', treasure, i < 10), result: 'decided' }));
+  const b = historyBoard(({ offset }) => ({ ok: true, items: raw.slice(offset, offset + 6), count: raw.length }));
+  await b.show();
+  const outcomeBtn = val => findNodes(b.body, n => n.getAttribute('data-match-outcome') === val)[0];
+  await outcomeBtn('bot').click();
+  assert.deepEqual(b.requests.slice(1).map(r => r.offset), [0, 6, 12], 'auto-fetches subsequent batches to populate Bot Wins');
+  assert.equal(byClass(b.body, 'slayer-match').length, 4);
+  assert.equal(pageInfo(b), 'Showing 1\u20134 of 4 \u00b7 Page 1 of 1');
+});

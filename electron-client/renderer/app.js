@@ -5158,6 +5158,11 @@
     const recentIds = new Set();
     let format = 'all';
     let map = 'all';
+    let matchOutcome = 'all';
+    let matchMode = 'all';
+    let matchFormat = null;
+    let matchMap = null;
+    let recentQueryKey = '';
     let data;
     let recent;
     let recentOffset;
@@ -5165,27 +5170,69 @@
     let recentHasMore;
     let matchPage;
     let loadingMore;
+    let loadingRecent;
     let loadMoreError;
     let request = 0;
+    let recentTicket = 0;
 
     const signedIn = () => Boolean((typeof state !== 'undefined' && state?.wsAuthenticated) ||
       (typeof isKnownSignedIn === 'function' && isKnownSignedIn()));
     const matches = item => (format === 'all' || item.format === format) && (map === 'all' || item.map === map);
+    const effectiveMatchFormat = () => (matchFormat === null ? format : matchFormat);
+    const effectiveMatchMap = () => (matchMap === null ? map : matchMap);
+    const hasCustomMatchFilter = () => matchOutcome !== 'all' || matchMode !== 'all' || matchFormat !== null || matchMap !== null;
+
+    function matchesRecent(item) {
+      const effFormat = effectiveMatchFormat();
+      const effMap = effectiveMatchMap();
+      if (effFormat !== 'all' && item.format !== effFormat) return false;
+      if (effMap !== 'all' && item.map !== effMap) return false;
+      const itemMode = item.mode === '187' ? '187' : 'highest-score';
+      if (matchMode !== 'all' && itemMode !== matchMode) return false;
+      if (matchOutcome === 'bot' && item.human_won !== false) return false;
+      if (matchOutcome === 'human' && item.human_won !== true) return false;
+      if (matchOutcome === 'forfeit' && !(item.result === 'cut' && item.human_won === false)) return false;
+      return true;
+    }
+
+    function recentQueryParams(offset) {
+      const opts = { who: 'challenge', limit: MATCH_BATCH_SIZE, offset };
+      if (matchMode === '187' || matchMode === 'highest-score') opts.mode = matchMode;
+      if (matchOutcome === 'forfeit') opts.result = 'cut';
+      if (matchFormat === '1v1') opts.format = '1v1';
+      else if (matchFormat === '1v2' || matchFormat === '2v2') opts.format = 'team';
+      return opts;
+    }
+
+    function currentRecentQueryKey() {
+      const p = recentQueryParams(0);
+      return [p.mode || '', p.result || '', p.format || ''].join('|');
+    }
 
     function select(nextFormat, nextMap) {
-      if (loadingMore) {
-        ++request;
+      if (loadingMore || loadingRecent) {
+        ++recentTicket;
         loadingMore = false;
+        loadingRecent = false;
       }
       format = nextFormat;
       map = nextMap;
+      matchFormat = null;
+      matchMap = null;
       matchPage = 0;
       loadMoreError = false;
       for (const button of filters) {
         const { slayerFormat, slayerMap } = button.dataset;
         button?.setAttribute?.('aria-pressed', String(slayerFormat ? slayerFormat === format : slayerMap === map));
       }
-      if (data) render();
+      if (data) {
+        if (recent !== null && currentRecentQueryKey() !== recentQueryKey) {
+          render();
+          reloadRecent();
+        } else {
+          render();
+        }
+      }
     }
 
     for (const button of filters) {
@@ -5275,12 +5322,136 @@
       renderRecent();
     }
 
+    function resetMatchFilters() {
+      return applyMatchFilters({ outcome: 'all', mode: 'all', format: null, map: null });
+    }
+
+    function applyMatchFilters(patch) {
+      if (!patch || typeof patch !== 'object') return;
+      if (patch.outcome !== undefined) matchOutcome = patch.outcome;
+      if (patch.mode !== undefined) matchMode = patch.mode;
+      if (patch.format !== undefined) matchFormat = patch.format;
+      if (patch.map !== undefined) matchMap = patch.map;
+      matchPage = 0;
+      loadMoreError = false;
+      const nextKey = currentRecentQueryKey();
+      if (nextKey !== recentQueryKey) {
+        return reloadRecent();
+      }
+      renderRecent();
+      if (recent && hasCustomMatchFilter() && recent.filter(matchesRecent).length < MATCH_PAGE_SIZE && recentHasMore) {
+        return fillFilteredRecent();
+      }
+    }
+
+    function buildMatchFilterBar() {
+      const bar = el('div', 'slayer-match-filters');
+      bar?.setAttribute?.('role', 'region');
+      bar?.setAttribute?.('aria-label', 'Filter recent rated matches');
+
+      const outcomeGroup = el('div', 'challenge-segments slayer-match-seg');
+      outcomeGroup?.setAttribute?.('role', 'group');
+      outcomeGroup?.setAttribute?.('aria-label', 'Outcome');
+      for (const [value, label] of [
+        ['all', 'All Outcomes'],
+        ['bot', 'Bot Wins'],
+        ['human', 'Human Wins'],
+        ['forfeit', 'Forfeits'],
+      ]) {
+        const btn = el('button', '', label);
+        btn.type = 'button';
+        btn?.setAttribute?.('data-match-outcome', value);
+        btn?.setAttribute?.('aria-pressed', String(matchOutcome === value));
+        btn.disabled = Boolean(loadingRecent);
+        btn?.addEventListener?.('click', () => applyMatchFilters({ outcome: value }));
+        outcomeGroup.appendChild(btn);
+      }
+      bar.appendChild(outcomeGroup);
+
+      const modeGroup = el('div', 'challenge-segments slayer-match-seg');
+      modeGroup?.setAttribute?.('role', 'group');
+      modeGroup?.setAttribute?.('aria-label', 'Game Type');
+      for (const [value, label] of [
+        ['all', 'All Modes'],
+        ['highest-score', 'Highest Score'],
+        ['187', '187'],
+      ]) {
+        const btn = el('button', '', label);
+        btn.type = 'button';
+        btn?.setAttribute?.('data-match-mode', value);
+        btn?.setAttribute?.('aria-pressed', String(matchMode === value));
+        btn.disabled = Boolean(loadingRecent);
+        btn?.addEventListener?.('click', () => applyMatchFilters({ mode: value }));
+        modeGroup.appendChild(btn);
+      }
+      bar.appendChild(modeGroup);
+
+      const selects = el('div', 'slayer-match-selects');
+      const effFormat = effectiveMatchFormat();
+      const fmtSelect = el('select', 'slayer-filter-select');
+      fmtSelect?.setAttribute?.('data-match-filter', 'format');
+      fmtSelect?.setAttribute?.('aria-label', 'Filter matches by format');
+      fmtSelect.disabled = Boolean(loadingRecent);
+      for (const [value, label] of [
+        ['all', 'All Formats'],
+        ['1v1', '1v1'],
+        ['2v2', '2v2 Co-op'],
+        ['1v2', '1v2'],
+      ]) {
+        const opt = el('option', '', label);
+        opt.value = value;
+        if (value === effFormat) opt.selected = true;
+        fmtSelect.appendChild(opt);
+      }
+      fmtSelect.value = effFormat;
+      fmtSelect?.addEventListener?.('change', () => applyMatchFilters({ format: fmtSelect.value }));
+      selects.appendChild(fmtSelect);
+
+      const effMap = effectiveMatchMap();
+      const mapOptions = ['TREASURE.LVL', 'ISLANDS.LVL'];
+      for (const b of data?.bots || []) {
+        if (b?.map && !mapOptions.includes(b.map)) mapOptions.push(b.map);
+      }
+      for (const item of recent || []) {
+        if (item?.map && !mapOptions.includes(item.map)) mapOptions.push(item.map);
+      }
+      if (effMap !== 'all' && !mapOptions.includes(effMap)) mapOptions.push(effMap);
+      const mapSelect = el('select', 'slayer-filter-select');
+      mapSelect?.setAttribute?.('data-match-filter', 'map');
+      mapSelect?.setAttribute?.('aria-label', 'Filter matches by map');
+      mapSelect.disabled = Boolean(loadingRecent);
+      const allMapOpt = el('option', '', 'All Maps');
+      allMapOpt.value = 'all';
+      if (effMap === 'all') allMapOpt.selected = true;
+      mapSelect.appendChild(allMapOpt);
+      for (const m of mapOptions) {
+        const opt = el('option', '', formatMapLabel(m));
+        opt.value = m;
+        if (m === effMap) opt.selected = true;
+        mapSelect.appendChild(opt);
+      }
+      mapSelect.value = effMap;
+      mapSelect?.addEventListener?.('change', () => applyMatchFilters({ map: mapSelect.value }));
+      selects.appendChild(mapSelect);
+
+      if (hasCustomMatchFilter()) {
+        const resetBtn = slayerButton('Reset Filters', 'reset-match-filters', resetMatchFilters, 'btn-ghost slayer-filter-reset');
+        resetBtn.disabled = Boolean(loadingRecent);
+        selects.appendChild(resetBtn);
+      }
+      bar.appendChild(selects);
+      return bar;
+    }
+
     function renderRecent() {
       const scrollTop = body.scrollTop;
-      const filtered = recent?.filter(matches) || [];
-      const list = filtered.length ? filtered : recent || [];
-      const overall = format === 'all' && map === 'all';
-      const total = !recentHasMore ? list.length : overall ? recentServerCount : null;
+      const custom = hasCustomMatchFilter();
+      const effFormat = effectiveMatchFormat();
+      const effMap = effectiveMatchMap();
+      const filtered = recent?.filter(matchesRecent) || [];
+      const list = (filtered.length || custom) ? filtered : recent || [];
+      const exactServerScope = matchOutcome === 'all' && effMap === 'all' && effFormat === 'all';
+      const total = !recentHasMore ? list.length : exactServerScope ? recentServerCount : null;
       const heading = slayerHeading('Recent Rated Matches');
       if (total) heading.appendChild(el('span', 'slayer-chip', total + (total === 1 ? ' match' : ' matches')));
       const viewAll = slayerButton('View all in Match History', 'view-all-history', () => {
@@ -5291,14 +5462,28 @@
       viewAll.disabled = typeof setActiveView !== 'function';
       heading.appendChild(viewAll);
       history.replaceChildren(heading);
+      if (loadingRecent) {
+        history.appendChild(buildMatchFilterBar());
+        history.appendChild(el('p', 'slayer-loading slayer-recent-loading', 'Loading matching rated matches\u2026'));
+        body.scrollTop = scrollTop;
+        return;
+      }
       if (!recent) {
         history.appendChild(slayerNotice('Recent matches unavailable', 'Refresh to check for replays.',
           slayerButton('Retry', 'retry', load, 'btn-gold-outline')));
-      } else if (!recent.length && !recentHasMore) {
+      } else if (!recent.length && !recentHasMore && !custom) {
         history.appendChild(slayerNotice('No recent matches', 'Play the first rated match and watch it here.',
           signedIn() ? slayerButton('Challenge the Bots', 'challenge', challenge) : slayerButton('Sign in', 'signin', signIn)));
       } else {
-        if (recent.length && !filtered.length) {
+        history.appendChild(buildMatchFilterBar());
+        if (custom && !filtered.length) {
+          history.appendChild(slayerNotice('No rated matches match these filters.',
+            'Try adjusting the outcome, game mode, format, or map filter.',
+            slayerButton('Reset Filters', 'reset-match-filters', resetMatchFilters, 'btn-gold-outline')));
+          body.scrollTop = scrollTop;
+          return;
+        }
+        if (!custom && recent.length && !filtered.length) {
           history.appendChild(el('p', 'slayer-fallback', 'No recent matches in this bracket. Showing all formats and maps.'));
         }
         const start = matchPage * MATCH_PAGE_SIZE;
@@ -5329,8 +5514,8 @@
         renderRecent();
       }, 'btn-gold-outline');
       const next = slayerButton('Next', 'next-page', nextPage, 'btn-gold-outline');
-      prev.disabled = matchPage === 0 || loadingMore;
-      next.disabled = loadingMore || (!hasNextLocal && !recentHasMore);
+      prev.disabled = matchPage === 0 || loadingMore || loadingRecent;
+      next.disabled = loadingMore || loadingRecent || (!hasNextLocal && !recentHasMore);
       controls.append(prev, next);
       pager.append(el('span', 'slayer-pager-info', pageStatus(start, end, total)), controls);
       return pager;
@@ -5338,7 +5523,7 @@
 
     async function fetchRecentPage(offset) {
       try {
-        const res = await platform.fetchMatchHistory({ who: 'challenge', limit: MATCH_BATCH_SIZE, offset });
+        const res = await platform.fetchMatchHistory(recentQueryParams(offset));
         if (res?.ok && Array.isArray(res.items)) return res;
       } catch (_) {
         // Older hubs can serve standings without match history.
@@ -5372,13 +5557,67 @@
       recentHasMore = !duplicateBatch && recentServerCount !== null && recentOffset < recentServerCount;
     }
 
-    async function nextPage() {
-      if (loadingMore) return;
+    async function fillFilteredRecent() {
+      if (loadingMore || loadingRecent || !recent) return;
       const ticket = request;
+      const rTicket = ++recentTicket;
+      loadMoreError = false;
+      let filtered = recent.filter(matchesRecent);
+      for (let attempt = 0; attempt < 3 && filtered.length < MATCH_PAGE_SIZE && recentHasMore; attempt++) {
+        if (!loadingMore) {
+          loadingMore = true;
+          renderRecent();
+        }
+        const res = await fetchRecentPage(recentOffset);
+        if (ticket !== request || rTicket !== recentTicket || dialog.open === false) return;
+        if (!res) {
+          loadMoreError = true;
+          break;
+        }
+        appendRecentPage(res);
+        filtered = recent.filter(matchesRecent);
+      }
+      loadingMore = false;
+      renderRecent();
+    }
+
+    async function reloadRecent() {
+      const ticket = request;
+      const rTicket = ++recentTicket;
+      const nextKey = currentRecentQueryKey();
+      loadingMore = false;
+      loadingRecent = true;
+      loadMoreError = false;
+      renderRecent();
+      const page = await fetchRecentPage(0);
+      if (ticket !== request || rTicket !== recentTicket || dialog.open === false) return;
+      recentQueryKey = nextKey;
+      recentIds.clear();
+      recentOffset = 0;
+      recentServerCount = null;
+      recentHasMore = false;
+      matchPage = 0;
+      if (page) {
+        recent = [];
+        appendRecentPage(page);
+      } else {
+        recent = null;
+      }
+      loadingRecent = false;
+      renderRecent();
+      if (recent && hasCustomMatchFilter() && recent.filter(matchesRecent).length < MATCH_PAGE_SIZE && recentHasMore) {
+        return fillFilteredRecent();
+      }
+    }
+
+    async function nextPage() {
+      if (loadingMore || loadingRecent) return;
+      const ticket = request;
+      const rTicket = ++recentTicket;
       const targetPage = matchPage + 1;
       const needed = (targetPage + 1) * MATCH_PAGE_SIZE;
       loadMoreError = false;
-      let filtered = recent.filter(matches);
+      let filtered = recent.filter(matchesRecent);
       // A sparse bracket may need several batches. Bound the work per click.
       for (let attempt = 0; attempt < 3 && filtered.length < needed && recentHasMore; attempt++) {
         if (!loadingMore) {
@@ -5386,16 +5625,16 @@
           renderRecent();
         }
         const res = await fetchRecentPage(recentOffset);
-        if (ticket !== request || dialog.open === false) return;
+        if (ticket !== request || rTicket !== recentTicket || dialog.open === false) return;
         if (!res) {
           loadMoreError = true;
           break;
         }
         appendRecentPage(res);
-        filtered = recent.filter(matches);
+        filtered = recent.filter(matchesRecent);
       }
       loadingMore = false;
-      const activeList = filtered.length ? filtered : recent;
+      const activeList = (filtered.length || hasCustomMatchFilter()) ? filtered : recent;
       if (targetPage * MATCH_PAGE_SIZE < activeList.length) matchPage = targetPage;
       else if (matchPage * MATCH_PAGE_SIZE >= activeList.length) matchPage = 0;
       renderRecent();
@@ -5403,14 +5642,17 @@
 
     async function load() {
       const ticket = ++request;
+      ++recentTicket;
       data = null;
       recent = null;
       recentIds.clear();
       recentOffset = 0;
       recentServerCount = null;
       recentHasMore = false;
+      recentQueryKey = currentRecentQueryKey();
       matchPage = 0;
       loadingMore = false;
+      loadingRecent = false;
       loadMoreError = false;
       if (refresh) refresh.disabled = true;
       actions?.replaceChildren?.();
@@ -5442,6 +5684,11 @@
 
     return () => {
       data = null;
+      matchOutcome = 'all';
+      matchMode = 'all';
+      matchFormat = null;
+      matchMap = null;
+      recentQueryKey = '';
       select('all', 'all');
       if (!dialog.open) dialog.showModal?.();
       return load();
