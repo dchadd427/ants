@@ -1198,15 +1198,15 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(previous > Application::potg_focus(play, 440).x + 60.0);
     } TEST_END();
 
-    TEST_CASE("POTG uses a fixed 2.2x close-up and centers the clear view even with a viewport inset") {
+    TEST_CASE("POTG uses a fixed 1.65x broadcast zoom and centers the clear view even with a viewport inset") {
         ViewportCamera view;
         view.set_view({0, 20, 960, 520});
         view.zoom = zoom::series(-2);
         const auto banner_bottom = ui_3d::compute_potg_overlay_layout(960, 540).banner.bottom();
         const auto shot = Application::potg_camera(view, {960, 960}, banner_bottom, 60, 60);
         ASSERT_EQ(shot.zoom, Application::kPotgZoom);
-        ASSERT_NEAR(shot.zoom, 2.2f, 1e-4f);
-        ASSERT_TRUE(shot.visible_w() > 400);  // wider framing than old 2.8x (343 px) keeps clusters in frame
+        ASSERT_NEAR(shot.zoom, 1.65f, 1e-4f);
+        ASSERT_TRUE(shot.visible_w() > 550);  // wider 1.65x framing (~582 px) keeps full combat/raid theater in frame
         ASSERT_EQ(shot.viewport_h, view.viewport_h);
         ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
         ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(view.viewport_h + banner_bottom - view.view_y) / 2) <= 1);
@@ -1221,25 +1221,47 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(corner.view_y + (16.0 - corner.y) * corner.zoom > banner_bottom);
     } TEST_END();
 
-    TEST_CASE("POTG time-remapping eases brisk pre-roll to crisp 0.75x slow-mo on standard beats and 0.50x on dramatic physics beats") {
+    TEST_CASE("POTG time-remapping eases brisk pre-roll early before hits, holds post-beat slow-mo cleanly, and hits 0.50x on dramatic physics beats") {
         MatchReport::Play play;
         play.turn = play.peak_turn = play.end_turn = 100;
-        // Pre-roll > 26 turns before beat cruises at 2.5x, eases monotonically through [74, 82] to crisp 0.75x
-        ASSERT_NEAR(Application::potg_speed(60, play), 2.5f, 1e-4f);
-        ASSERT_NEAR(Application::potg_speed(74, play), 2.5f, 1e-4f);
-        ASSERT_NEAR(Application::potg_speed(78, play), 1.625f, 1e-4f);
-        ASSERT_TRUE(Application::potg_speed(78.5, play) < Application::potg_speed(78.0, play));
-        // Crisp 0.75x across the final ~2 hits [82, 100] and through natural outro [100, 118]
-        for (int i = 82; i <= 118; ++i) ASSERT_NEAR(Application::potg_speed(i, play), 0.75f, 1e-4f);
+        // Pre-roll > 38 turns before beat cruises at 2.5x, eases monotonically through [62, 70] to crisp 0.75x
+        ASSERT_NEAR(Application::potg_speed(50, play), 2.5f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(62, play), 2.5f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(66, play), 1.625f, 1e-4f);
+        ASSERT_TRUE(Application::potg_speed(66.5, play) < Application::potg_speed(66.0, play));
+        // Crisp 0.75x across the full 1.5s pre-beat window [70, 100] and post-beat hold [100, 122],
+        // then eases smoothly from 0.75x to 1.00x across [122, 142].
+        for (int i = 70; i <= 122; ++i) ASSERT_NEAR(Application::potg_speed(i, play), 0.75f, 1e-4f);
+        ASSERT_TRUE(Application::potg_speed(132, play) > 0.75f && Application::potg_speed(132, play) < 1.0f);
+        ASSERT_NEAR(Application::potg_speed(142, play), 1.0f, 1e-4f);
 
-        // Dramatic beat (bomb blast, KO, wipe, or climax peak) drops to dramatic 0.50x slow-mo and eases cleanly on outro!
+        // Dramatic beat (bomb blast, KO, wipe, or climax peak) enters 0.75x at -30t, eases to 0.50x by -20t,
+        // holds 0.50x through +16t aftermath, and eases cleanly to 1.00x on outro!
         play.focus.push_back({100u, 10, 10, 16, true});
+        ASSERT_NEAR(Application::potg_speed(70, play), 0.75f, 1e-4f);
+        ASSERT_TRUE(Application::potg_speed(75, play) > 0.50f && Application::potg_speed(75, play) < 0.75f);
+        ASSERT_NEAR(Application::potg_speed(80, play), 0.50f, 1e-4f);
         ASSERT_NEAR(Application::potg_speed(90, play), 0.50f, 1e-4f);
         ASSERT_NEAR(Application::potg_speed(100, play), 0.50f, 1e-4f);
-        ASSERT_NEAR(Application::potg_speed(106, play), 0.50f, 1e-4f);
-        ASSERT_NEAR(Application::potg_speed(114, play), 1.0f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(116, play), 0.50f, 1e-4f);
+        ASSERT_TRUE(Application::potg_speed(129, play) > 0.50f && Application::potg_speed(129, play) < 1.0f);
+        ASSERT_NEAR(Application::potg_speed(142, play), 1.0f, 1e-4f);
 
-        // Live airborne knockback / drowning physics near the zoomed focus triggers 0.50x slow-mo on the fly!
+        // Overlapping dramatic + standard beats stay C0-continuous with zero sudden jumps.
+        MatchReport::Play overlap;
+        overlap.turn = 1000;
+        overlap.peak_turn = 1002;
+        overlap.end_turn = 1002;
+        overlap.focus = {{1000u, 10, 10, 10, false}, {1002u, 11, 10, 16, true}};
+        float prev_spd = Application::potg_speed(942.0, overlap);
+        for (int step = 1; step <= 408; ++step) {
+            const double t = 942.0 + 0.25 * static_cast<double>(step);
+            const float cur_spd = Application::potg_speed(t, overlap);
+            ASSERT_TRUE(std::abs(cur_spd - prev_spd) < 0.12f);
+            prev_spd = cur_spd;
+        }
+
+        // Live airborne knockback / drowning / death animations near focus trigger 0.50x slow-mo on the fly!
         sim::WorldState world;
         sim::AntSnapshot flyer{};
         flyer.id = 7;
@@ -1251,9 +1273,64 @@ int main(int argc, char* argv[]) {
         world.ants.push_back(flyer);
         ASSERT_TRUE(Application::potg_world_has_drama(world, {336.0, 336.0}));
         ASSERT_FALSE(Application::potg_world_has_drama(world, {1200.0, 1200.0}));
+        sim::WorldState dying_world;
+        sim::AntSnapshot dying{};
+        dying.id = 8;
+        dying.player_id = 0;
+        dying.px = 350;
+        dying.py = 340;
+        dying.hp = 0;
+        dying.action = sim::AntUnit::kActionDeath;
+        dying_world.ants.push_back(dying);
+        ASSERT_TRUE(Application::potg_world_has_drama(dying_world, {336.0, 336.0}));
+
+        // Live hero Thief raid/infiltration animation triggers 0.75x slow-mo and 1.0s post-animation hold!
+        sim::WorldState raid_world;
+        sim::AntSnapshot raider{};
+        raider.id = 9;
+        raider.player_id = 1;
+        raider.type = sim::AntType::Thief;
+        raider.px = 340;
+        raider.py = 340;
+        raider.hp = 10;
+        raider.action = sim::AntUnit::kActionRaid;
+        raider.state = sim::UnitState::Infiltrating;
+        raid_world.ants.push_back(raider);
+        ASSERT_TRUE(Application::potg_world_has_hero_raid(raid_world, 1u, {336.0, 336.0}));
+        ASSERT_FALSE(Application::potg_world_has_hero_raid(raid_world, 0u, {336.0, 336.0}));
+        ASSERT_FALSE(Application::potg_world_has_hero_raid(raid_world, 1u, {1200.0, 1200.0}));
+
+        // Animation-driven trailing hold: keeps 0.75x during Thief dive-in and holds 0.75x for 1.0s (20t)
+        // after emergence before smoothly easing back up to 8.0x fast-forward!
+        double hold_until = 0.0;
+        float hold_spd = 1.0f;
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1050.0, 8.0f, false, true, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(hold_until, 1070.0, 1e-4);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1070.0, 8.0f, false, true, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(hold_until, 1090.0, 1e-4);
+        // Thief just emerged (live_raid=false): holds 0.75x for the full 20-turn (1.0s) trailing hold!
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1071.0, 8.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1090.0, 8.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        const float mid_release = Application::potg_apply_anim_hold(1094.0, 8.0f, false, false, hold_until, hold_spd);
+        ASSERT_TRUE(mid_release > 1.5f && mid_release < 7.0f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1098.0, 8.0f, false, false, hold_until, hold_spd), 8.0f, 1e-4f);
+
+        // Death animation hold: 0.50x while dying, smoothly eases 0.50x -> 0.75x and holds 1.0s after death ends!
+        hold_until = 0.0;
+        hold_spd = 1.0f;
+        ASSERT_NEAR(Application::potg_apply_anim_hold(500.0, 6.0f, true, false, hold_until, hold_spd), 0.50f, 1e-4f);
+        ASSERT_NEAR(hold_until, 520.0, 1e-4);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(500.0, 6.0f, false, false, hold_until, hold_spd), 0.50f, 1e-4f);
+        const float post_death_3 = Application::potg_apply_anim_hold(503.0, 6.0f, false, false, hold_until, hold_spd);
+        ASSERT_TRUE(post_death_3 > 0.50f && post_death_3 < 0.75f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(512.0, 6.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(520.0, 6.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(528.0, 6.0f, false, false, hold_until, hold_spd), 6.0f, 1e-4f);
+
         MatchReport::Play calm;
         calm.turn = calm.peak_turn = calm.end_turn = 100;
         ASSERT_NEAR(Application::potg_speed(90, calm, true), 0.50f, 1e-4f);
+        ASSERT_NEAR(Application::potg_speed(125, calm, true), 0.50f, 1e-4f);
     } TEST_END();
 
     TEST_CASE("MR1.17 Strict winner-only Play of the Game: prefers winning side (1v1/FFA or 2v2 allies) and skips POTG (present=false) when winning side has zero action") {
@@ -1303,7 +1380,8 @@ int main(int argc, char* argv[]) {
         const auto burst_win = report_of(trickle_vs_burst, seat_wins(0)).play;
         ASSERT_TRUE(burst_win.present && burst_win.kills == 3 && burst_win.points == 64 && burst_win.turn == 4000);
 
-        // Dynamic speed-ramping: 3 kills across 36s (18s gaps) cruises at 6x-12x between kills, drops to 0.75x/0.50x at every beat, and finishes in ~7-12s wall!
+        // Dynamic speed-ramping: 3 kills across 36s (18s gaps) cruises at 6x-12x between kills,
+        // enters slow-mo early before every beat, holds generous aftermath after every beat, and ramps cleanly.
         MatchStats long3 = empty_stats();
         add_kill(long3, kill_of(1000, 1, 0, 10, 10));
         add_kill(long3, kill_of(1360, 1, 0, 20, 12));
@@ -1313,29 +1391,41 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(Application::potg_speed(950, p36), 2.5f, 1e-4f);
         for (const auto& ev : p36.focus) {
             const float expected = ev.dramatic ? 0.50f : 0.75f;
-            ASSERT_NEAR(Application::potg_speed(ev.turn - 12, p36), expected, 1e-4f);
+            ASSERT_NEAR(Application::potg_speed(ev.turn - 20, p36), expected, 1e-4f);
             ASSERT_NEAR(Application::potg_speed(ev.turn, p36), expected, 1e-4f);
+            ASSERT_NEAR(Application::potg_speed(ev.turn + 16, p36), expected, 1e-4f);
         }
+        // Still calm (<= 1.0x) a full 1.9s (38 turns) after Beat 1 before accelerating into fast-forward!
+        ASSERT_NEAR(Application::potg_speed(1038.0, p36), 1.0f, 1e-4f);
         const float mid_gap_speed = Application::potg_speed(1180, p36);
         ASSERT_TRUE(mid_gap_speed >= 6.0f && mid_gap_speed <= 12.0f);
-        ASSERT_TRUE(Application::potg_speed(1010.5, p36) > Application::potg_speed(1010.0, p36));
+        ASSERT_TRUE(Application::potg_speed(1042.5, p36) > Application::potg_speed(1042.0, p36));
 
         const auto clip36 = Application::potg_clip(p36, 3000);
         double turn = static_cast<double>(clip36.start);
         int frames = 0;
-        while (turn < static_cast<double>(clip36.end) && frames < 15 * 60) {
+        while (turn < static_cast<double>(clip36.end) && frames < 25 * 60) {
             turn += static_cast<double>(Application::potg_speed(turn, p36)) * MatchReport::kTurnsPerSecond / 60.0;
             ++frames;
         }
         const double wall_sec = static_cast<double>(frames) / 60.0;
-        ASSERT_TRUE(wall_sec >= 7.0 && wall_sec <= 12.0);
+        ASSERT_TRUE(wall_sec >= 12.0 && wall_sec <= 20.0);
 
-        // Short 12s 2-kill gap uses brisk ~3.0x cruise speed
+        // Short 12s 2-kill gap uses brisk ~3.0x cruise speed and finishes in ~10-15 wall seconds
         MatchStats short2 = empty_stats();
         add_kill(short2, kill_of(1000, 1, 0, 10, 10));
         add_kill(short2, kill_of(1240, 1, 0, 14, 10));
         const auto p12 = report_of(short2, seat_wins(1)).play;
         ASSERT_NEAR(Application::potg_speed(1120, p12), 3.0f, 0.35f);
+        const auto clip12 = Application::potg_clip(p12, 3000);
+        double turn12 = static_cast<double>(clip12.start);
+        int frames12 = 0;
+        while (turn12 < static_cast<double>(clip12.end) && frames12 < 20 * 60) {
+            turn12 += static_cast<double>(Application::potg_speed(turn12, p12)) * MatchReport::kTurnsPerSecond / 60.0;
+            ++frames12;
+        }
+        const double wall12 = static_cast<double>(frames12) / 60.0;
+        ASSERT_TRUE(wall12 >= 10.0 && wall12 <= 15.5);
     } TEST_END();
 
     TEST_CASE("POTG live-action camera follows moving/attacking hero ants across kills, ignores distant noise, and smooths without snapping") {
@@ -1397,9 +1487,18 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(std::hypot(live_pt_ff.x - anchor_1080.x, live_pt_ff.y - anchor_1080.y) <
                     std::hypot(live_pt.x - anchor_1080.x, live_pt.y - anchor_1080.y) * 0.5);
 
-        // Issue #782 camera stabilization: spatial deadzone holds still on small shifts (<= 36 px at 1x,
-        // <= 80 px at >= 6x), and fast-forward applies heavier velocity-clamped damping so sped-up time
-        // never multiplies camera jitter.
+        // Pre-beat (-28t) and post-beat (+34t) windows anchor the beat tile strongly even if hero traded out.
+        sim::WorldState empty_hero_world;
+        empty_hero_world.ants.push_back(distant_hero);
+        const auto pre_beat_anchor = Application::potg_live_focus(play, empty_hero_world, 1172.0, 0.75f);
+        ASSERT_NEAR(pre_beat_anchor.x, 20.0 * 32.0 + 16.0, 1.0);
+        const auto post_beat_anchor = Application::potg_live_focus(play, empty_hero_world, 1034.0, 0.75f);
+        ASSERT_NEAR(post_beat_anchor.x, 10.0 * 32.0 + 16.0, 1.0);
+
+        // Issue #782 camera stabilization + fast-forward travel catch-up:
+        // spatial deadzone holds still on small shifts (<= 36 px at 1x, <= 80 px at >= 6x),
+        // small excess damps heavily to reject jitter, and large cross-map excess scales pan speed
+        // up with fast-forward speed so the hero/beat never slips out of the 1.65x broadcast frame.
         const AutoCamera::Point cam{336.0, 336.0};
         const AutoCamera::Point small_shift{366.0, 344.0};  // ~31 px (< 36 px slow-mo deadzone)
         const AutoCamera::Point med_shift{406.0, 356.0};    // ~72.8 px (< 80 px fast-forward deadzone, > 36 px 1x)
@@ -1412,18 +1511,22 @@ int main(int argc, char* argv[]) {
         const AutoCamera::Point move_1x = Application::potg_smooth_focus(cam, med_shift, 1.0f / 60.0f, 1.0f);
         ASSERT_TRUE(move_1x.x > cam.x && move_1x.x < med_shift.x);
 
-        // On a large 10-tile relocation, fast-forward damps heavier than 1x and obeys tight velocity clamp
+        // On a small excess (105 px away -> 25 px excess at 6x), fast-forward damps heavier than 1x
+        const AutoCamera::Point near_jitter{441.0, 336.0};
+        const AutoCamera::Point jitter_1x = Application::potg_smooth_focus(cam, near_jitter, 1.0f / 60.0f, 1.0f);
+        const AutoCamera::Point jitter_8x = Application::potg_smooth_focus(cam, near_jitter, 1.0f / 60.0f, 8.0f);
+        ASSERT_TRUE((jitter_8x.x - cam.x) > 0.0 && (jitter_8x.x - cam.x) < (jitter_1x.x - cam.x));
+
+        // On a large 10-tile cross-map relocation, fast-forward scales pan speed upward cleanly to keep up!
         const AutoCamera::Point far_target{656.0, 336.0};
         const AutoCamera::Point step_1x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 1.0f);
         const AutoCamera::Point step_35x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 3.5f);
         const AutoCamera::Point step_8x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 8.0f);
         const AutoCamera::Point step_12x = Application::potg_smooth_focus(cam, far_target, 1.0f / 60.0f, 12.0f);
         ASSERT_TRUE(step_1x.x > cam.x && step_1x.x < far_target.x);
-        ASSERT_TRUE(step_35x.x > cam.x && step_35x.x <= step_1x.x);
-        ASSERT_TRUE(step_8x.x > cam.x && step_8x.x <= step_35x.x);
-        ASSERT_NEAR(step_12x.x, step_8x.x, 1e-6);
-        ASSERT_TRUE((step_1x.x - cam.x) <= 4.05);
-        ASSERT_TRUE((step_8x.x - cam.x) <= 3.05);
+        ASSERT_TRUE(step_35x.x > step_1x.x && step_35x.x < far_target.x);
+        ASSERT_TRUE(step_8x.x > step_35x.x && step_8x.x < far_target.x);
+        ASSERT_TRUE(step_12x.x >= step_8x.x && step_12x.x < far_target.x);
 
         // Rapid +-100 px back-and-forth ant oscillation at 8x fast-forward stays virtually rock-steady
         AutoCamera::Point jitter_cam = cam;
@@ -1440,27 +1543,44 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(max_frame_step < 1.0);
         ASSERT_TRUE(max_excursion < 3.0);
 
-        // Genuine 10-tile battlefront relocation over a 2.5s fast-forward bridge glides smoothly to frame target
+        // Genuine 20-tile (640 px) cross-map fast-forward bridge at 8x over 1.4s never loses the target
+        // and arrives cleanly framed on the next beat!
         AutoCamera::Point bridge_cam = cam;
-        for (int f = 0; f < 150; ++f) {
-            bridge_cam = Application::potg_smooth_focus(bridge_cam, far_target, 1.0f / 60.0f, 8.0f);
+        double max_lag = 0.0;
+        constexpr int kBridgeFrames = 84;
+        for (int f = 0; f < kBridgeFrames; ++f) {
+            const double u = static_cast<double>(f) / static_cast<double>(kBridgeFrames);
+            const double ease = u * u * (3.0 - 2.0 * u);
+            const AutoCamera::Point tgt{cam.x + 640.0 * ease, cam.y};
+            bridge_cam = Application::potg_smooth_focus(bridge_cam, tgt, 1.0f / 60.0f, 8.0f);
+            max_lag = std::max(max_lag, std::abs(tgt.x - bridge_cam.x));
         }
-        ASSERT_TRUE(bridge_cam.x > cam.x + 210.0 && bridge_cam.x < far_target.x);
+        ASSERT_TRUE(max_lag < 210.0);
+        for (int f = 0; f < 30; ++f) {
+            bridge_cam = Application::potg_smooth_focus(bridge_cam, {cam.x + 640.0, cam.y}, 1.0f / 60.0f, 0.75f);
+        }
+        ASSERT_TRUE(std::abs((cam.x + 640.0) - bridge_cam.x) < 70.0);
     } TEST_END();
 
-    TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {
+    TEST_CASE("MR1.6b POTG clips use exact action turns, including generous pre-roll/outro margins and Thief heist outro") {
         MatchStats st = empty_stats();
         add_kill(st, kill_of(500, 1, 0));
         const auto short_clip = Application::potg_clip(report_of(st, seat_wins(1)).play, 4000);
-        ASSERT_TRUE(short_clip.start == 450 && short_clip.end == 518);
+        ASSERT_TRUE(short_clip.start == 442 && short_clip.end == 542);
         for (uint32_t t : {1100u, 1700u, 2300u, 2899u}) add_kill(st, kill_of(t, 1, 0));
         const auto play = report_of(st, seat_wins(1)).play;
         ASSERT_TRUE(play.turn == 500 && play.end_turn == 2899 && play.kills == 5);
         const auto clip = Application::potg_clip(play, 4000);
-        ASSERT_TRUE(clip.start == 450 && clip.end == 2917);
+        ASSERT_TRUE(clip.start == 442 && clip.end == 2941);
         ASSERT_EQ(Application::potg_clip(play, 2910).end, 2910u);
         st.kills.back().turn = 2900;
         ASSERT_EQ(report_of(st, seat_wins(1)).play.kills, 4u);
+
+        // Pure Thief heist reserves 92 trailing turns (4.6s) so the full 70-turn infiltrate + 1.1s emergence hold plays out
+        MatchStats heist = empty_stats();
+        add_raid(heist, raid_of(1000, 1, 0, 100, 20, 20, true));
+        const auto heist_clip = Application::potg_clip(report_of(heist, seat_wins(1)).play, 4000);
+        ASSERT_TRUE(heist_clip.start == 942 && heist_clip.end == 1092);
     } TEST_END();
 
     TEST_CASE("MR1.8b Sustained hill defense rewards each raider stopped across opposing seats") {
@@ -1892,7 +2012,7 @@ int main(int argc, char* argv[]) {
                 app.update_simulation(0.05f);
                 app.update_results(0.05f);
             }
-            ASSERT_TRUE(outro_frames >= 20 && outro_frames <= 32);
+            ASSERT_TRUE(outro_frames >= 36 && outro_frames <= 76);
             ASSERT_FALSE(app.potg_active());
             ASSERT_TRUE(app.scorecard().is_open());
             ASSERT_TRUE(app.scorecard().watch_available());
