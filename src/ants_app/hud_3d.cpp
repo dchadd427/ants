@@ -346,6 +346,7 @@ void Hud3D::reset_match_state() noexcept {
     chip_hovered_ = false;
     scores_hovered_ = false;
     score_tab_held_ = false;
+    score_touch_open_ = false;
     hovered_score_group_ = -1;
     chat_activity_initialized_ = false;
     chat_wake_pending_ = false;
@@ -387,6 +388,7 @@ void Hud3D::open_chat_input(uint32_t now_ms, bool force_all, bool is_on_team) no
     chat_target_team_ = force_all ? false : is_on_team;
     chat_wake_pending_ = false;
     score_tab_held_ = false;
+    score_touch_open_ = false;
     chat_alpha_ = 1.0f;
 }
 
@@ -579,7 +581,11 @@ bool Hud3D::handle_replay_mouse_down(int32_t x, int32_t y, uint8_t button, Repla
         out_cmd = ReplayDockCommand{};
         return false;
     }
-    return replay_dock_.handle_mouse_down(x, y, button, replay_dock_state_, out_cmd);
+    if (replay_dock_.handle_mouse_down(x, y, button, replay_dock_state_, out_cmd)) {
+        score_touch_open_ = false;
+        return true;
+    }
+    return false;
 }
 
 bool Hud3D::handle_replay_mouse_up(int32_t x, int32_t y, uint8_t button, ReplayDockCommand& out_cmd) noexcept {
@@ -622,6 +628,7 @@ bool Hud3D::is_any_button_pressed() const noexcept {
 void Hud3D::cancel_press() noexcept {
     pressed_ = Control::None;
     scores_hovered_ = false;
+    score_touch_open_ = false;
     hovered_score_group_ = -1;
     replay_dock_.cancel_press();
 }
@@ -632,16 +639,18 @@ void Hud3D::clear_hover() noexcept {
     chip_hovered_ = false;
     scores_hovered_ = false;
     score_tab_held_ = false;
+    score_touch_open_ = false;
     hovered_score_group_ = -1;
 }
 
 LayoutRect Hud3D::control_rect(Control ctrl) const noexcept {
     switch (ctrl) {
-        case Control::Options:  return layout_.btn_options;
-        case Control::ChatAll:  return chat_input_open_ ? layout_.btn_chat_all : LayoutRect{};
-        case Control::ChatTeam: return chat_input_open_ ? layout_.btn_chat_team : LayoutRect{};
-        case Control::Hatch:    return hatch_visible_ ? layout_.btn_hatch : LayoutRect{};
-        case Control::None:     return LayoutRect{};
+        case Control::Options:     return layout_.btn_options;
+        case Control::ChatAll:     return chat_input_open_ ? layout_.btn_chat_all : LayoutRect{};
+        case Control::ChatTeam:    return chat_input_open_ ? layout_.btn_chat_team : LayoutRect{};
+        case Control::Hatch:       return hatch_visible_ ? layout_.btn_hatch : LayoutRect{};
+        case Control::ScoresStrip: return (layout_.score_group_count > 0u) ? layout_.scores_strip_rect() : LayoutRect{};
+        case Control::None:        return LayoutRect{};
     }
     return LayoutRect{};
 }
@@ -662,8 +671,14 @@ Action Hud3D::handle_mouse_down(int32_t x,
                                 bool chat_writable,
                                 bool is_on_team,
                                 uint32_t eggs_now,
-                                uint32_t now_ms) noexcept {
+                                uint32_t now_ms,
+                                bool from_touch) noexcept {
     last_now_ms_ = now_ms;
+
+    const bool on_score_strip = (layout_.score_group_count > 0u) && layout_.scores_strip_rect().contains(x, y);
+    if (score_touch_open_ && (!from_touch || button != SDL_BUTTON_LEFT || !on_score_strip)) {
+        score_touch_open_ = false;
+    }
 
     // Right click: minimap radar issues move/special orders; any other floating widget shields the battlefield.
     if (button == SDL_BUTTON_RIGHT) {
@@ -697,6 +712,13 @@ Action Hud3D::handle_mouse_down(int32_t x,
         return Action::Consumed;
     }
 
+    // Deliberate touch tap on the top-right score strip toggles the live scorecard on mobile.
+    // Desktop/web mouse clicks never open the scorecard (Tab-only on keyboard & mouse).
+    if (from_touch && on_score_strip) {
+        pressed_ = Control::ScoresStrip;
+        return Action::Consumed;
+    }
+
     if (layout_.minimap_radar.contains(x, y)) {
         return Action::StartRadarDrag;
     }
@@ -721,7 +743,8 @@ Action Hud3D::handle_mouse_up(int32_t x,
                               uint8_t button,
                               bool chat_writable,
                               bool is_on_team,
-                              uint32_t eggs_now) noexcept {
+                              uint32_t eggs_now,
+                              bool from_touch) noexcept {
     if (button != SDL_BUTTON_LEFT) {
         return shields_point(x, y) ? Action::Consumed : Action::None;
     }
@@ -752,6 +775,11 @@ Action Hud3D::handle_mouse_up(int32_t x,
         case Control::Hatch:
             if (eggs_now == 0) return Action::Consumed;
             return Action::Hatch;
+        case Control::ScoresStrip:
+            if (from_touch && layout_.score_group_count > 0u) {
+                score_touch_open_ = !score_touch_open_;
+            }
+            return Action::Consumed;
         case Control::None:
             break;
     }
@@ -780,20 +808,10 @@ bool Hud3D::handle_mouse_motion(int32_t x, int32_t y) noexcept {
         chat_hovered_ = false;
     }
     hovered_ = hit_control(x, y, true, true);
-    const LayoutRect strip = layout_.scores_strip_rect();
-    if (strip.contains(x, y)) {
-        scores_hovered_ = true;
-        hovered_score_group_ = -1;
-        for (uint8_t i = 0; i < layout_.score_group_count; ++i) {
-            if (layout_.score_pills[i].contains(x, y)) {
-                hovered_score_group_ = static_cast<int8_t>(i);
-                break;
-            }
-        }
-    } else {
-        scores_hovered_ = false;
-        hovered_score_group_ = -1;
-    }
+    // Mouse hover never opens or sustains the in-game scorecard popover (Tab-held on keyboard+mouse;
+    // deliberate score-strip tap on touch).
+    scores_hovered_ = false;
+    hovered_score_group_ = -1;
     return shields_point(x, y);
 }
 

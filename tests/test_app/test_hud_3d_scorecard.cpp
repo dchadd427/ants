@@ -1,11 +1,14 @@
-// Unit tests for the in-game Tab / top-bar hover scorecard overlay (hud_3d_score_popover.cpp).
+// Unit tests for the in-game Tab / touch scorecard overlay (hud_3d_score_popover.cpp).
 // Covers live stat columns (PTS, K, D, ANTS, HATCH, BOMB, FIRE), 187 mode deduplication,
 // FFA / 2v2 / 3v1 allied Team subtotals, strict Fog of War non-leakage, Spectator / Replay
-// vision POVs, live SimulationEngine integration, and zero-overlap geometry across viewports.
+// vision POVs, live SimulationEngine integration, Tab-only keyboard+mouse behavior (hover disabled),
+// deliberate mobile touch toggle, and zero-overlap geometry across viewports.
 
+#include "ants_app/hud.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
+#include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "test_assert.hpp"
@@ -442,6 +445,182 @@ void run_hud_3d_scorecard_tests(const ants::assets::LevelData& treasure,
             ASSERT_TRUE(rec.has_text("SCORECARD"));
             ASSERT_TRUE(rec.has_text("HATCH"));
         }
+    });
+
+    run_sc_case("3D HUD scorecard: mouse hover disabled, Tab-only hold/release, deliberate touch toggle on mobile", [&]() {
+        using namespace ants::app;
+        const ScreenLayout hd = ScreenLayout::full_bleed_size(960, 540);
+
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 77u);
+        sim.set_player_score(0u, 320);
+        sim.set_player_score(1u, 250);
+        sim.set_player_score(2u, 190);
+        sim.set_player_score(3u, 110);
+        const auto& ws = sim.get_world_state();
+
+        ViewportCamera cam;
+        cam.set_view(hd.view());
+        ants::assets::AssetArchive archive;
+        ScorecardRecorder rec;
+
+        HUD hud;
+        hud.set_layout(hd);
+        hud.set_modern_3d_hud(true);
+        hud.init(0u);
+        hud.set_team_names({"Dave", "Sarah", "Alex", "Bot"});
+        hud.update(ws, 1u);
+
+        const auto& lay = hud.hud_3d().layout();
+        ASSERT_EQ(lay.score_group_count, 4u);
+        const LayoutRect strip = lay.scores_strip_rect();
+        ASSERT_GT(strip.w, 0);
+        const int32_t pill0_x = lay.score_pills[0].x + lay.score_pills[0].w / 2;
+        const int32_t pill0_y = lay.score_pills[0].y + lay.score_pills[0].h / 2;
+        const int32_t pill1_x = lay.score_pills[1].x + lay.score_pills[1].w / 2;
+        const int32_t pill1_y = lay.score_pills[1].y + lay.score_pills[1].h / 2;
+
+        // 1. Hovering the mouse over any score pill or gap NEVER opens the scorecard.
+        for (uint8_t i = 0; i < lay.score_group_count; ++i) {
+            const LayoutRect& pr = lay.score_pills[i];
+            ASSERT_TRUE(hud.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2, sim, cam));
+            ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+            ASSERT_FALSE(hud.hud_3d().is_score_popover_open());
+            rec.clear();
+            hud.render(rec, archive, ws, cam);
+            ASSERT_FALSE(rec.has_text("SCORECARD"));
+        }
+
+        // 2. Desktop mouse click (pointer_is_touch = false) on the score strip NEVER opens the scorecard.
+        hud.set_pointer_is_touch(false);
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        ASSERT_FALSE(hud.hud_3d().is_score_popover_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
+
+        // 3. Holding Tab shows scorecard; releasing Tab dismisses immediately EVEN WHILE pointer stays over score area.
+        ASSERT_TRUE(hud.handle_mouse_motion(pill0_x, pill0_y, sim, cam));
+        hud.hud_3d().set_score_tab_held(true);
+        ASSERT_TRUE(hud.hud_3d().score_tab_held());
+        ASSERT_TRUE(hud.hud_3d().is_score_popover_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
+        ASSERT_TRUE(rec.has_text("Dave (You)"));
+
+        // Move pointer across pills while Tab is held -> remains open.
+        ASSERT_TRUE(hud.handle_mouse_motion(pill1_x, pill1_y, sim, cam));
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
+
+        // Release Tab while pointer stays parked on pill 1 (and continues moving inside score area) -> immediately dismissed.
+        hud.hud_3d().set_score_tab_held(false);
+        ASSERT_FALSE(hud.hud_3d().score_tab_held());
+        ASSERT_FALSE(hud.hud_3d().is_score_popover_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
+        ASSERT_TRUE(hud.handle_mouse_motion(pill1_x + 1, pill1_y, sim, cam));
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
+
+        // 4. Deliberate touch tap on mobile (pointer_is_touch = true) toggles scorecard open & closed cleanly.
+        hud.set_pointer_is_touch(true);
+        ASSERT_TRUE(hud.handle_mouse_motion(pill0_x, pill0_y, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().is_any_button_pressed());
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().score_touch_open());
+        ASSERT_TRUE(hud.hud_3d().is_score_popover_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
+        ASSERT_TRUE(rec.has_text("Dave (You)"));
+        ASSERT_TRUE(rec.has_text("320"));
+
+        // Second deliberate touch tap on the score strip closes it cleanly.
+        ASSERT_TRUE(hud.handle_mouse_down(pill1_x, pill1_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill1_x, pill1_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
+
+        // Dragging finger off the score strip before lifting cancels the press without toggling.
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_motion(300, 300, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().is_any_button_pressed());
+        (void)hud.handle_mouse_up(300, 300, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+
+        // Tapping outside the score strip (battlefield) immediately dismisses an open touch scorecard.
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().score_touch_open());
+        (void)hud.handle_mouse_down(300, 300, SDL_BUTTON_LEFT, sim, cam);
+        (void)hud.handle_mouse_up(300, 300, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        rec.clear();
+        hud.render(rec, archive, ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
+
+        // Escape dismisses touch-opened scorecard without opening settings menu.
+        bool menu_requested = false;
+        hud.set_on_menu_request([&]() { menu_requested = true; });
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().score_touch_open());
+        ASSERT_TRUE(hud.handle_key_down(SDLK_ESCAPE, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        ASSERT_FALSE(menu_requested);
+
+        // Mouse click anywhere (even on score strip) dismisses a touch-opened scorecard on hybrid devices.
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().score_touch_open());
+        hud.set_pointer_is_touch(false);
+        ASSERT_TRUE(hud.handle_mouse_down(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_TRUE(hud.handle_mouse_up(pill0_x, pill0_y, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+
+        // Tab release, chat open, menu latch, modal open, replay dock click, and reset all clear score_touch_open.
+        hud.hud_3d().set_score_touch_open(true);
+        hud.hud_3d().set_score_tab_held(false);
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+
+        hud.hud_3d().set_score_touch_open(true);
+        hud.hud_3d().open_chat_input(2000u, false, false);
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        hud.hud_3d().close_chat_input(2000u);
+
+        hud.hud_3d().set_score_touch_open(true);
+        hud.set_menu_latched(true);
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        hud.set_menu_latched(false);
+
+        hud.hud_3d().set_score_touch_open(true);
+        hud.open_quit_dialog();
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+        hud.close_quit_dialog();
+
+        hud_3d::ReplayDockState dock{};
+        dock.visible = true;
+        dock.roster_mask = 0x0Fu;
+        hud.set_replay_dock_state(dock);
+        hud.hud_3d().set_score_touch_open(true);
+        const LayoutRect& dr = hud.hud_3d().layout().replay_dock;
+        hud_3d::ReplayDockCommand dock_cmd{};
+        ASSERT_TRUE(hud.hud_3d().handle_replay_mouse_down(dr.x + 12, dr.y + 12, SDL_BUTTON_LEFT, dock_cmd));
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
+
+        hud.hud_3d().set_score_touch_open(true);
+        hud.hud_3d().reset_match_state();
+        ASSERT_FALSE(hud.hud_3d().score_touch_open());
     });
 
     *g_sc_tests += g_test_count;

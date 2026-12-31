@@ -1,4 +1,4 @@
-// In-game Tab / top-bar hover scorecard overlay for the modern floating 3D HUD.
+// In-game Tab / touch scorecard overlay for the modern floating 3D HUD.
 // Computes responsive live stat columns (PTS, K, D, ANTS, HATCH, BOMB, FIRE; deduplicated K in 187),
 // allied Team subtotals, Fog-of-War enemy stat masking, and non-overlapping geometry.
 

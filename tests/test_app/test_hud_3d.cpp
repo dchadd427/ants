@@ -963,7 +963,7 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     // 5c. Individual Scores Hover Popover: WorldState individual scores, Hud3D hover tracking, popover content & modal/cancel suppression
-    TEST_CASE("Score bar hover tracks pills cleanly, exposes real WorldState individual scores, and renders esports-glass popover") {
+    TEST_CASE("Top-bar score strip disables mouse hover, exposes real WorldState individual scores, and renders Tab scorecard popover") {
         using namespace ants::app;
         g_fake_clock_ms = 1000u;
 
@@ -999,7 +999,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(live_ws.player_individual_scores[2], 190);
         ASSERT_EQ(live_ws.player_individual_scores[3], 120);
 
-        // 5c-2. Hover tracking across 2v2, 2v1v1, and 4p FFA + continuous gap hover + instant clear on leave/cancel/reset
+        // 5c-2. Hover never opens the scorecard on mouse; Hold-Tab opens it & dismisses immediately on release even over score pills
         const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
         ViewportCamera cam;
         cam.set_view(full.view());
@@ -1016,39 +1016,42 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
         ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
 
-        // 2v2 pills (0 and 1)
+        // 2v2 pills (0 and 1) and the gap between them NEVER open the scorecard on mouse hover
         const auto l2 = hud.hud_3d().layout();
         ASSERT_EQ(l2.score_group_count, 2u);
+        RecordingRenderer rec;
         for (uint8_t i = 0; i < 2u; ++i) {
             const LayoutRect& pr = l2.score_pills[i];
             ASSERT_TRUE(hud.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2, sim, cam));
-            ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
-            ASSERT_EQ(hud.hud_3d().hovered_score_group(), static_cast<int8_t>(i));
+            ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+            ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+            rec.clear();
+            hud.render(rec, archive, live_ws, cam);
+            ASSERT_FALSE(rec.has_text("SCORECARD"));
         }
-        // 3 px gap between pills inside top_bar stays hovered seamlessly (group == -1, zero flicker)
         const int32_t gap_x = l2.score_pills[0].right() + 1;
         ASSERT_TRUE(hud.handle_mouse_motion(gap_x, l2.top_bar.y + l2.top_bar.h / 2, sim, cam));
-        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
         ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+        rec.clear();
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
 
-        // Moving onto timer, Gear button, or open battlefield clears hover immediately
         ASSERT_TRUE(hud.handle_mouse_motion(l2.timer_rect.x + 10, l2.timer_rect.y + 8, sim, cam));
         ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
-
         ASSERT_TRUE(hud.handle_mouse_motion(l2.btn_options.x + 8, l2.btn_options.y + 8, sim, cam));
         ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
 
-        // Hover pill 0 -> popover renders below top_bar, yet battlefield clicks below top_bar remain 100% UNBLOCKED!
+        // Hold Tab while pointer stays parked on pill 0 -> popover renders below top_bar, battlefield clicks remain 100% UNBLOCKED
         ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
-        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{0});
+        hud.hud_3d().set_score_tab_held(true);
+        ASSERT_TRUE(hud.hud_3d().score_tab_held());
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
         ASSERT_TRUE(hud.over_map(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
         ASSERT_FALSE(hud.hud_3d().shields_point(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
 
-        // RecordingRenderer checks: hovered 2v2 shows header, stat columns, all 4 player names + "(You)" + individual scores + Team totals
-        RecordingRenderer rec;
+        // RecordingRenderer checks: Tab-held 2v2 shows header, stat columns, all 4 player names + "(You)" + individual scores + Team totals
+        rec.clear();
         hud.render(rec, archive, live_ws, cam);
         ASSERT_TRUE(rec.has_text("SCORECARD"));
         ASSERT_TRUE(rec.has_text("PTS"));
@@ -1070,10 +1073,10 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("425"));
         ASSERT_TRUE(rec.has_text("310"));
 
-        // Moving onto open battlefield hides popover completely
-        ASSERT_FALSE(hud.handle_mouse_motion(400, 260, sim, cam));
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+        // Releasing Tab hides popover immediately EVEN WHILE the pointer remains directly over score_pills[0]
+        hud.hud_3d().set_score_tab_held(false);
+        ASSERT_FALSE(hud.hud_3d().score_tab_held());
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
         rec.clear();
         hud.render(rec, archive, live_ws, cam);
         ASSERT_FALSE(rec.has_text("SCORECARD"));
@@ -1082,36 +1085,33 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("425"));
         ASSERT_TRUE(rec.has_text("310"));
 
-        // cancel_press(), clear_hover(), set_menu_latched(true), and modal open all clear & suppress popover
-        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
-        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
-        hud.cancel_press();
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
-
-        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[1].x + 10, l2.score_pills[1].y + 8, sim, cam));
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{1});
+        // clear_hover(), set_menu_latched(true), and modal open all clear & suppress popover
+        hud.hud_3d().set_score_tab_held(true);
         hud.clear_hover();
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
-        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+        ASSERT_FALSE(hud.hud_3d().score_tab_held());
+        ASSERT_FALSE(hud.hud_3d().is_score_popover_open());
 
-        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
+        hud.hud_3d().set_score_tab_held(true);
         hud.set_menu_latched(true);
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_FALSE(hud.hud_3d().score_tab_held());
         rec.clear();
         hud.render(rec, archive, live_ws, cam);
         ASSERT_FALSE(rec.has_text("SCORECARD"));
         hud.set_menu_latched(false);
 
-        // Modal / countdown blocks hover cleanly
+        // Modal / countdown suppresses popover cleanly
         hud.open_quit_dialog();
-        hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        hud.hud_3d().set_score_tab_held(true);
+        rec.clear();
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
         hud.close_quit_dialog();
 
         hud.start_match_modal(false);
-        hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        hud.hud_3d().set_score_tab_held(true);
+        rec.clear();
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
         hud.dismiss_match_start_modal();
 
         // 5c-3. Direct Hud3D test across 2v1v1, 4p FFA, dropped seat, unrostered seat, fallback, spectate, and long names
@@ -1121,7 +1121,7 @@ int main(int argc, char* argv[]) {
         w.height = 32u;
         w.match_time_remaining_ms = 540000u;
 
-        // 2v1v1 (3 pills)
+        // 2v1v1 (3 pills) — hovering never opens popover
         w.player_alliances = {1u, 0u, 4u, 4u};
         w.player_scores = {425, 425, 190, 120};
         w.player_individual_scores = {240, 185, 190, 120};
@@ -1131,11 +1131,11 @@ int main(int argc, char* argv[]) {
         for (uint8_t i = 0; i < 3u; ++i) {
             const LayoutRect& pr = direct.layout().score_pills[i];
             ASSERT_TRUE(direct.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2));
-            ASSERT_TRUE(direct.is_scores_hovered());
-            ASSERT_EQ(direct.hovered_score_group(), static_cast<int8_t>(i));
+            ASSERT_FALSE(direct.is_scores_hovered());
+            ASSERT_EQ(direct.hovered_score_group(), int8_t{-1});
         }
 
-        // 4p FFA (4 pills) + reset_match_state() clears hover
+        // 4p FFA (4 pills) — Tab shows popover cleanly
         w.player_alliances = {4u, 4u, 4u, 4u};
         w.player_scores = {240, 185, 160, 120};
         w.has_individual_scores = false;  // verifies solo fallback to player_scores!
@@ -1144,8 +1144,8 @@ int main(int argc, char* argv[]) {
         for (uint8_t i = 0; i < 4u; ++i) {
             const LayoutRect& pr = direct.layout().score_pills[i];
             ASSERT_TRUE(direct.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2));
-            ASSERT_TRUE(direct.is_scores_hovered());
-            ASSERT_EQ(direct.hovered_score_group(), static_cast<int8_t>(i));
+            ASSERT_FALSE(direct.is_scores_hovered());
+            ASSERT_EQ(direct.hovered_score_group(), int8_t{-1});
         }
         std::array<std::string, 4> ffa_names = {"Dave", "Sarah", "Alex", "Bot"};
         hud_3d::RenderParams rp{};
@@ -1153,6 +1153,7 @@ int main(int argc, char* argv[]) {
         rp.roster_mask = 0x0Fu;
         rp.team_names = &ffa_names;
         rp.now_ms = 2000u;
+        direct.set_score_tab_held(true);
         rec.clear();
         direct.render(rec, w, rp, {});
         ASSERT_TRUE(rec.has_text("SCORECARD"));
@@ -1166,8 +1167,7 @@ int main(int argc, char* argv[]) {
         w.dropped_mask = static_cast<uint8_t>(1u << 2u);
         rp.roster_mask = 0x07u;
         direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x07u);
-        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
-                                               direct.layout().score_pills[0].y + 8));
+        direct.set_score_tab_held(true);
         rec.clear();
         direct.render(rec, w, rp, {});
         ASSERT_TRUE(rec.has_text("Out"));
@@ -1180,8 +1180,7 @@ int main(int argc, char* argv[]) {
         w.has_individual_scores = false;
         rp.roster_mask = 0x0Fu;
         direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
-        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
-                                               direct.layout().score_pills[0].y + 8));
+        direct.set_score_tab_held(true);
         rec.clear();
         direct.render(rec, w, rp, {});
         ASSERT_TRUE(rec.has_text("Team"));
@@ -1195,8 +1194,7 @@ int main(int argc, char* argv[]) {
         direct.set_replay_dock_state(rds);
         w.has_individual_scores = true;
         direct.sync_world(full, w, 0u, 0u, {}, -1, false, false, 32, 32, 0x0Fu);
-        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
-                                               direct.layout().score_pills[0].y + 8));
+        direct.set_score_tab_held(true);
         rec.clear();
         direct.render(rec, w, rp, {});
         ASSERT_TRUE(rec.has_text("Dave"));
@@ -1216,8 +1214,7 @@ int main(int argc, char* argv[]) {
             w.has_individual_scores = true;
             w.player_individual_scores = {7120, 5330, 190, 120};
             direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
-            ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
-                                                   direct.layout().score_pills[0].y + 8));
+            direct.set_score_tab_held(true);
             rec.clear();
             direct.render(rec, w, rp, {});
             ASSERT_TRUE(rec.has_text_substr("... (You)"));
@@ -1225,9 +1222,11 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(rec.has_text("5330"));
         }
 
-        // reset_match_state() clears hover
+        // reset_match_state() clears Tab/touch overlay state
         direct.reset_match_state();
         ASSERT_FALSE(direct.is_scores_hovered());
+        ASSERT_FALSE(direct.score_tab_held());
+        ASSERT_FALSE(direct.score_touch_open());
         ASSERT_EQ(direct.hovered_score_group(), int8_t{-1});
 
         // 5c-4. Hold-Tab shortcut shows popover without mouse hover and clears cleanly on release/clear/chat/reset
@@ -2174,11 +2173,13 @@ int main(int argc, char* argv[]) {
 
                 const auto& l_2v2 = hud.hud_3d().layout();
                 ASSERT_EQ(l_2v2.score_group_count, 2u);
+                // Hovering over the score strip must NOT open the scorecard popover!
                 ASSERT_TRUE(hud.handle_mouse_motion(l_2v2.score_pills[0].x + l_2v2.score_pills[0].w / 2,
                                                     l_2v2.score_pills[0].y + l_2v2.score_pills[0].h / 2,
                                                     sim_isl, renderer.camera()));
-                ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
-                ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{0});
+                ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+                ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+                hud.hud_3d().set_score_tab_held(true);
 
                 std::vector<uint8_t> hovered_rgba;
                 renderer.pin_animation_clock(1700u);
@@ -2192,7 +2193,7 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
 
-                // Verify substantial distinct pixels directly below top_bar when hovered vs unhovered!
+                // Verify substantial distinct pixels directly below top_bar when Tab-held vs closed!
                 int32_t rw = 0, rh = 0;
                 renderer.get_output_size(rw, rh);
                 const float sx = static_cast<float>(rw) / 960.0f;
@@ -2213,16 +2214,13 @@ int main(int argc, char* argv[]) {
                 }
                 ASSERT_GT(popover_diff_px, 2000u);
 
-                // 5e-2. 2v1v1: Green+Red (425: Dave 240 + Sarah 185) vs Blue (Alex 190) vs Black (Bot 120), hovering pill 0
+                // 5e-2. 2v1v1: Green+Red (425: Dave 240 + Sarah 185) vs Blue (Alex 190) vs Black (Bot 120)
                 snap_scores.player_alliances = {1u, 0u, 4u, 4u};
                 snap_scores.player_scores = {425, 425, 190, 120};
                 snap_scores.player_individual_scores = {240, 185, 190, 120};
                 hud.set_on_team(true);
                 hud.update(snap_scores, 1);
-                const auto& l_211 = hud.hud_3d().layout();
-                ASSERT_TRUE(hud.handle_mouse_motion(l_211.score_pills[0].x + l_211.score_pills[0].w / 2,
-                                                    l_211.score_pills[0].y + l_211.score_pills[0].h / 2,
-                                                    sim_isl, renderer.camera()));
+                hud.hud_3d().set_score_tab_held(true);
                 renderer.pin_animation_clock(1750u);
                 renderer.begin_frame();
                 renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -2233,16 +2231,13 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
 
-                // 5e-3. 4p FFA with custom player names (Dave 240, Sarah 185, Alex 160, Bot 120), hovering pill 1 (Sarah)
+                // 5e-3. 4p FFA with custom player names (Dave 240, Sarah 185, Alex 160, Bot 120)
                 snap_scores.player_alliances = {4u, 4u, 4u, 4u};
                 snap_scores.player_scores = {240, 185, 160, 120};
                 snap_scores.player_individual_scores = {240, 185, 160, 120};
                 hud.set_on_team(false);
                 hud.update(snap_scores, 1);
-                const auto& l_ffa = hud.hud_3d().layout();
-                ASSERT_TRUE(hud.handle_mouse_motion(l_ffa.score_pills[1].x + l_ffa.score_pills[1].w / 2,
-                                                    l_ffa.score_pills[1].y + l_ffa.score_pills[1].h / 2,
-                                                    sim_isl, renderer.camera()));
+                hud.hud_3d().set_score_tab_held(true);
                 renderer.pin_animation_clock(1800u);
                 renderer.begin_frame();
                 renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -2261,10 +2256,7 @@ int main(int argc, char* argv[]) {
                 snap_scores.player_individual_scores = {7120, 5330, 5420, 4450};
                 hud.set_on_team(true);
                 hud.update(snap_scores, 1);
-                const auto& l_cust = hud.hud_3d().layout();
-                ASSERT_TRUE(hud.handle_mouse_motion(l_cust.score_pills[0].x + l_cust.score_pills[0].w / 2,
-                                                    l_cust.score_pills[0].y + l_cust.score_pills[0].h / 2,
-                                                    sim_isl, renderer.camera()));
+                hud.hud_3d().set_score_tab_held(true);
                 renderer.pin_animation_clock(1850u);
                 renderer.begin_frame();
                 renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -2275,6 +2267,7 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
 
+                hud.hud_3d().set_score_tab_held(false);
                 hud.clear_hover();
                 hud.set_custom_team_colors(ants::app::CustomTeamColors{});
                 hud.set_team_names({});

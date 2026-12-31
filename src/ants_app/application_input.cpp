@@ -1518,6 +1518,7 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;  // (no match is on the screen: a click would give orders to a map that nobody sees)
     if (handle_vote_mouse(button)) return;
     if (handle_connections_mouse(button)) return;                        // the corner's ping text opens and closes the list of connections
+    hud_.set_pointer_is_touch(button.which == SDL_TOUCH_MOUSEID);
     if (handle_tutorial_mouse_button(button)) return;                    // Interactive Tutorial Coach Card & Jump-to-Lesson drawer consume their own pointer events
 
     // Check custom auxiliary mouse-button hotkeys (Mouse3 / Mouse4 / Mouse5) before built-in Middle-Click zoom reset.
