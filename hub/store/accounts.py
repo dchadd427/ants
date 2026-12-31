@@ -1,10 +1,12 @@
 """Shared account transactions. Legacy Discord accounts keep their original numeric ID."""
 import contextlib
+import json
 import secrets
 import sqlite3
 
 from .base import SHOW_BLOCKED, StoreError
 from .mariadb_conn import is_db_error, translate_db_error
+from .. import nickrules
 from ..pseudo import reference
 
 MERGE_TTL_SECONDS = 1800
@@ -60,12 +62,106 @@ def _has_discord(q, account):
     return _discord_id(q, account) is not None
 
 
-def _has_table(store, name):
+def _existing_tables(store):
     if hasattr(store, "_pool"):
-        return True
-    return store.db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
-    ).fetchone() is not None
+        with store._pool.transaction() as conn:
+            with contextlib.closing(conn.cursor()) as cur:
+                cur.execute("SHOW TABLES")
+                return {str(r[0]).lower() for r in cur.fetchall()}
+    return {
+        str(r[0]).lower()
+        for r in store.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+
+
+def _has_table(store, name):
+    return name.lower() in _existing_tables(store)
+
+
+def _has_column(store, table, column):
+    if hasattr(store, "_pool"):
+        with store._pool.transaction() as conn:
+            with contextlib.closing(conn.cursor()) as cur:
+                cur.execute(f"SHOW COLUMNS FROM `{table}`")
+                return column.lower() in {str(r[0]).lower() for r in cur.fetchall()}
+    return any(
+        str(r[1]).lower() == column.lower()
+        for r in store.db.execute(f"PRAGMA table_info(`{table}`)").fetchall()
+    )
+
+
+def _parse_challenge_splits(raw):
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out = {}
+    for key, vals in parsed.items():
+        if isinstance(vals, list) and len(vals) == 4 and all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+            out[key] = vals
+    return out
+
+
+def _merge_challenge_tuple(t_vals, s_vals):
+    tr, tw, tl, ts = t_vals
+    sr, sw, sl, ss = s_vals
+    wins = tw + sw
+    losses = tl + sl
+    rating = max(100, 1200 + (tr - 1200) + (sr - 1200))
+    streak = min(wins, max(ts, ss)) if wins > 0 else 0
+    return rating, wins, losses, streak
+
+
+def _merge_challenge_players(q, target, source, keep, has_nicks, has_splits):
+    cols = "`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`"
+    if has_splits:
+        cols += ",`splits_json`"
+    t_cp = q(f"SELECT {cols} FROM `challenge_players` WHERE `account`=?", target).fetchone()
+    s_cp = q(f"SELECT {cols} FROM `challenge_players` WHERE `account`=?", source).fetchone()
+    if t_cp is None and s_cp is None:
+        return
+    t_nick = q("SELECT `nick`,`tag` FROM `nicknames` WHERE `account`=?", target).fetchone() if has_nicks else None
+    if t_nick is not None:
+        merged_name = nickrules.shown(t_nick[0], t_nick[1] or "")
+    elif keep == "source" and s_cp is not None:
+        merged_name = s_cp[0]
+    elif t_cp is not None:
+        merged_name = t_cp[0]
+    else:
+        merged_name = s_cp[0]
+
+    if t_cp is not None and s_cp is not None:
+        rating, wins, losses, streak = _merge_challenge_tuple(t_cp[1:5], s_cp[1:5])
+        q("DELETE FROM `challenge_players` WHERE `account`=? OR `account`=?", source, target)
+        if has_splits:
+            t_splits = _parse_challenge_splits(t_cp[5])
+            s_splits = _parse_challenge_splits(s_cp[5])
+            combined = {}
+            for key in sorted(set(t_splits) | set(s_splits)):
+                if key in t_splits and key in s_splits:
+                    combined[key] = list(_merge_challenge_tuple(t_splits[key], s_splits[key]))
+                else:
+                    combined[key] = list(t_splits.get(key) or s_splits[key])
+            encoded = json.dumps(combined, separators=(",", ":"), sort_keys=True) if combined else "{}"
+            q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`,`splits_json`) "
+              "VALUES (?,?,?,?,?,?,?)", target, merged_name, rating, wins, losses, streak, encoded)
+        else:
+            q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`) "
+              "VALUES (?,?,?,?,?,?)", target, merged_name, rating, wins, losses, streak)
+    elif s_cp is not None:
+        q("DELETE FROM `challenge_players` WHERE `account`=?", source)
+        if has_splits:
+            q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`,`splits_json`) "
+              "VALUES (?,?,?,?,?,?,?)", target, merged_name, s_cp[1], s_cp[2], s_cp[3], s_cp[4], s_cp[5])
+        else:
+            q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`) "
+              "VALUES (?,?,?,?,?,?)", target, merged_name, s_cp[1], s_cp[2], s_cp[3], s_cp[4])
+    elif t_cp[0] != merged_name:
+        q("UPDATE `challenge_players` SET `name`=? WHERE `account`=?", merged_name, target)
 
 
 def _restricted(q, account):
@@ -175,7 +271,9 @@ def unlink_email(store, account):
 
 
 def unlink_discord(store, account):
-    has_merge = _has_table(store, "account_merge_tokens")
+    tables = _existing_tables(store)
+    has_merge = "account_merge_tokens" in tables
+    has_login_claim = "login_claim" in tables
     with transaction(store) as q:
         # Lock the verified email first in both unlink operations.
         email = _email_address(q, account)
@@ -187,6 +285,9 @@ def unlink_discord(store, account):
         if not local(account):
             q("DELETE FROM discord_unlinked WHERE discord_id=?", account)
             q("INSERT INTO discord_unlinked (discord_id,account) VALUES (?,?)", account, account)
+        if has_login_claim:
+            # Release any Discord-derived login-name claim so re-logging in with Discord does not fall back to raw username.
+            q("DELETE FROM `login_claim` WHERE `account`=?", account)
         if has_merge:
             q("DELETE FROM account_merge_tokens WHERE target_account=? OR source_account=?", account, account)
         return "ok"
@@ -333,22 +434,26 @@ def confirm_merge(store, digest, caller_account, keep="target"):
         return "invalid", None
     if not _has_table(store, "account_merge_tokens"):
         return "token", None
-    # Read the pseudonymous reference secret before opening the transaction to avoid pool re-entry.
+    # Read the pseudonymous reference secret and table metadata before opening the transaction to avoid pool re-entry.
     secret = store.secret()
-    has_nicks = _has_table(store, "nicknames")
-    has_nick_hold = _has_table(store, "nick_hold")
-    has_login_claim = _has_table(store, "login_claim")
-    has_settings = _has_table(store, "user_settings")
-    has_active = _has_table(store, "active_matches")
-    has_follows = _has_table(store, "follows")
-    has_ignores = _has_table(store, "ignores")
-    has_dms = _has_table(store, "dms")
-    has_alerts = _has_table(store, "alerts")
-    has_reactions = _has_table(store, "reactions")
-    has_ai_keys = _has_table(store, "ai_keys")
-    has_ai_log = _has_table(store, "ai_log")
-    has_reports = _has_table(store, "reports")
-    has_pins = _has_table(store, "pins")
+    tables = _existing_tables(store)
+    has_nicks = "nicknames" in tables
+    has_nick_hold = "nick_hold" in tables
+    has_login_claim = "login_claim" in tables
+    has_settings = "user_settings" in tables
+    has_active = "active_matches" in tables
+    has_follows = "follows" in tables
+    has_ignores = "ignores" in tables
+    has_dms = "dms" in tables
+    has_alerts = "alerts" in tables
+    has_reactions = "reactions" in tables
+    has_ai_keys = "ai_keys" in tables
+    has_ai_log = "ai_log" in tables
+    has_reports = "reports" in tables
+    has_pins = "pins" in tables
+    has_challenge_names = "challenge_names" in tables
+    has_challenge_players = "challenge_players" in tables
+    has_challenge_splits = has_challenge_players and _has_column(store, "challenge_players", "splits_json")
     now = int(store.clock())
 
     with transaction(store) as q:
@@ -399,7 +504,12 @@ def confirm_merge(store, digest, caller_account, keep="target"):
         if has_nick_hold:
             q("DELETE FROM `nick_hold` WHERE `account`=?", source)
         if has_login_claim:
-            q("DELETE FROM `login_claim` WHERE `account`=?", source)
+            # Clear both accounts' login claims so target immediately re-claims its preferred display name instead of a stale fallback.
+            q("DELETE FROM `login_claim` WHERE `account`=? OR `account`=?", target, source)
+        if has_challenge_names:
+            q("UPDATE `challenge_names` SET `account`=? WHERE `account`=?", target, source)
+        if has_challenge_players:
+            _merge_challenge_players(q, target, source, keep, has_nicks, has_challenge_splits)
 
         # Transfer non-conflicting settings, active matches, chat history, social links, and restrictions.
         if has_settings:

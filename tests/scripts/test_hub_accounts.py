@@ -1,8 +1,11 @@
 """Real HTTP, local fake OAuth provider and captured outbound mail."""
+import contextlib
 import html
 import json
+import os
 import re
 import secrets
+import tempfile
 import time
 import unittest
 from email import message_from_bytes, policy
@@ -15,7 +18,7 @@ if __package__:
 else:
     import test_hub_login as flow
 from hub import mailer, text as textrules
-from hub.store import accounts as db
+from hub.store import Store as SqliteStore, accounts as db
 
 
 class Accounts(flow.LoginTest):
@@ -974,3 +977,94 @@ class Transports(unittest.TestCase):
         self.assertIsNone(store._fetchone("SELECT 1 FROM `account_merge_tokens`"))
         # Replay fails.
         self.assertEqual(db.confirm_merge(store, merge_digest, target, "source")[0], "token")
+
+    def test_unlink_discord_clears_login_claim_sqlite_and_mariadb(self):
+        for label, store in (("sqlite", self._sqlite_store()), ("mariadb", self.maria_store([1000]))):
+            with self.subTest(backend=label):
+                account = db.discord_account(store, flow.OLD)
+                sess = secrets.token_hex(32)
+                store.add_session(sess, account, "maple_user", 600, 10, 100)
+                v_digest = secrets.token_hex(32)
+                self.assertTrue(db.issue(store, "verify", "claim@example.invalid", "hash", v_digest, sess))
+                self.assertEqual(db.consume(store, v_digest, "verify", None), account)
+                self.assertTrue(store.login_claim(account, "maplehero", int(store.clock()) + 3600))
+                other = "90000000000000000077"
+                self.assertFalse(store.login_claim(other, "maplehero", int(store.clock()) + 3600))
+                self.assertEqual(db.unlink_discord(store, account), "ok")
+                # Unlinking Discord releases the login_claim immediately so the Discord account keeps its display name.
+                self.assertTrue(store.login_claim(other, "maplehero", int(store.clock()) + 3600))
+
+    def _sqlite_store(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        st = SqliteStore(os.path.join(tmp.name, "hub.db"), clock=lambda: 1000.0)
+        st.ensure_accounts()
+        self.addCleanup(st.close)
+        return st
+
+    def test_confirm_merge_combines_challenge_players_names_and_clears_claims_sqlite_and_mariadb(self):
+        for label, store in (("sqlite", self._sqlite_store()), ("mariadb", self.maria_store([1000]))):
+            with self.subTest(backend=label):
+                if hasattr(store, "_pool"):
+                    with store._pool.transaction() as conn:
+                        with contextlib.closing(conn.cursor()) as cur:
+                            cur.execute(
+                                "CREATE TABLE IF NOT EXISTS `challenge_names` ("
+                                "`name` VARCHAR(64) NOT NULL, `account` VARCHAR(64) NOT NULL, `issued` BIGINT NOT NULL, "
+                                "PRIMARY KEY (`name`))"
+                            )
+                            cur.execute(
+                                "CREATE TABLE IF NOT EXISTS `challenge_players` ("
+                                "`account` VARCHAR(64) NOT NULL, `name` VARCHAR(64) NOT NULL, "
+                                "`bot_challenge_rating` INT NOT NULL, `wins` INT NOT NULL, `losses` INT NOT NULL, "
+                                "`streak` INT NOT NULL, `splits_json` VARCHAR(2048) NOT NULL DEFAULT '{}', "
+                                "PRIMARY KEY (`account`))"
+                            )
+                else:
+                    store.db.executescript(
+                        "CREATE TABLE IF NOT EXISTS challenge_names (name TEXT PRIMARY KEY, account TEXT NOT NULL, issued INTEGER NOT NULL);"
+                        "CREATE TABLE IF NOT EXISTS challenge_players (account TEXT PRIMARY KEY, name TEXT NOT NULL, bot_challenge_rating INTEGER NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL, streak INTEGER NOT NULL, splits_json TEXT NOT NULL DEFAULT '{}');"
+                    )
+
+                email = "leader@example.invalid"
+                v_digest = secrets.token_hex(32)
+                self.assertTrue(db.issue(store, "verify", email, "stored_hash", v_digest, None))
+                source = db.consume(store, v_digest, "verify", None)
+                store.set_profile(source, "maple_user", "MapleHero", 100)
+                self.assertIsNone(store.nick_put(source, "MapleHero", "maplehero", "maplehero", 1000, "ANT", 2000))
+                self.assertTrue(store.login_claim(source, "maplehero", 5000))
+
+                target = db.discord_account(store, flow.OLD)
+                store.set_profile(target, "maple_user", "MapleHero", 100)
+                self.assertTrue(store.login_claim(target, "maple_user", 5000))
+                tgt_sess = secrets.token_hex(32)
+                store.add_session(tgt_sess, target, "maple_user", 600, 10, 100)
+
+                src_splits = json.dumps({"1v1|TREASURE.LVL": [1230, 5, 1, 3], "1v2|TREASURE.LVL": [1220, 2, 0, 2]})
+                tgt_splits = json.dumps({"1v1|TREASURE.LVL": [1212, 1, 0, 1], "1v1|ISLANDS.LVL": [1190, 0, 1, 0]})
+                with db.transaction(store) as q:
+                    q("INSERT INTO `challenge_names` (`name`,`account`,`issued`) VALUES (?,?,?)", "[ANT] MapleHero", source, 900)
+                    q("INSERT INTO `challenge_names` (`name`,`account`,`issued`) VALUES (?,?,?)", "maple_user", target, 950)
+                    q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`,`splits_json`) VALUES (?,?,?,?,?,?,?)",
+                      source, "[ANT] MapleHero", 1245, 7, 1, 3, src_splits)
+                    q("INSERT INTO `challenge_players` (`account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`,`splits_json`) VALUES (?,?,?,?,?,?,?)",
+                      target, "maple_user", 1205, 1, 1, 1, tgt_splits)
+
+                merge_digest = secrets.token_hex(32)
+                self.assertEqual(db.issue_status(store, "verify", email, "ignored", merge_digest, tgt_sess), "merge_issued")
+                status, merged = db.confirm_merge(store, merge_digest, target, "source")
+                self.assertEqual(status, "ok")
+
+                with db.transaction(store) as q:
+                    rows = q("SELECT `account`,`name`,`bot_challenge_rating`,`wins`,`losses`,`streak`,`splits_json` FROM `challenge_players`").fetchall()
+                    names = dict(q("SELECT `name`,`account` FROM `challenge_names`").fetchall())
+                    claims = q("SELECT `account`,`key` FROM `login_claim`").fetchall()
+                self.assertEqual(len(rows), 1)
+                acct, name, rating, wins, losses, streak, raw_splits = rows[0]
+                self.assertEqual((acct, name, rating, wins, losses, streak), (target, "[ANT] MapleHero", 1250, 8, 2, 3))
+                splits = json.loads(raw_splits)
+                self.assertEqual(splits["1v1|TREASURE.LVL"], [1242, 6, 1, 3])
+                self.assertEqual(splits["1v2|TREASURE.LVL"], [1220, 2, 0, 2])
+                self.assertEqual(splits["1v1|ISLANDS.LVL"], [1190, 0, 1, 0])
+                self.assertEqual(names, {"[ANT] MapleHero": target, "maple_user": target})
+                self.assertEqual(claims, [])
