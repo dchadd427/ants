@@ -1322,6 +1322,7 @@ set_tests_properties(test_vfx_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DI
 # Modern floating 3D HUD layout, input shielding, button actions, minimap pan, and live OpenGL 3D HUD render
 add_executable(test_hud_3d
     test_hud_3d.cpp
+    test_hud_3d_scorecard.cpp
 )
 
 target_include_directories(test_hud_3d PRIVATE

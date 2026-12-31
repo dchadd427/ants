@@ -71,6 +71,7 @@ add_library(ants_app STATIC
     hud.cpp
     hud_3d.cpp
     hud_3d_render.cpp
+    hud_3d_score_popover.cpp
     hud_replay_3d.cpp
     hud_replay_3d_render.cpp
     hud_input.cpp

@@ -171,6 +171,78 @@ struct RenderParams {
     uint32_t now_ms{0};
 };
 
+/// Column kind displayed in the in-game Tab / top-bar hover scorecard overlay.
+enum class ScorePopoverColumnKind : uint8_t {
+    Score = 0,   // PTS (Highest Score individual / combined team score)
+    Kills,       // K (enemy_killed, or official 187 kill score in Kills187 mode)
+    Deaths,      // D (friendly_lost)
+    Ants,        // ANTS (living ants currently on the map)
+    Hatches,     // HATCH / H (ants_hatched)
+    Bombs,       // BOMB (bombs_planted)
+    Fires,       // FIRE (fires_lit)
+};
+
+/// One right-aligned column in the in-game Tab scorecard overlay.
+struct ScorePopoverColumn {
+    ScorePopoverColumnKind kind{ScorePopoverColumnKind::Score};
+    const char* header{""};
+    int32_t right_x{0};
+    int32_t width{0};
+};
+
+/// One formatted seat or allied Team subtotal row in the in-game Tab scorecard overlay.
+struct ScorePopoverRow {
+    static constexpr size_t kMaxColumns = 7u;
+
+    uint8_t seat{0u};
+    uint8_t group_index{0u};
+    bool is_team_total{false};
+    bool active{true};
+    bool is_you{false};
+    bool is_highlighted{false};
+    bool stats_masked{false};
+    std::string label;
+    std::array<std::string, kMaxColumns> cells{};
+    std::array<int64_t, kMaxColumns> values{};
+    std::array<bool, kMaxColumns> cell_masked{};
+    uint8_t cell_count{0u};
+};
+
+/// Computed columns, formatted stat rows, Fog-of-War masking, and pixel bounds for the
+/// in-game Tab / top-bar hover scorecard overlay (single source of truth for rendering & tests).
+struct ScorePopoverLayout {
+    static constexpr size_t kMaxColumns = ScorePopoverRow::kMaxColumns;
+
+    LayoutRect card{};
+    std::string title;
+    bool fog_masked{false};
+    bool is_187{false};
+    uint8_t column_count{0u};
+    std::array<ScorePopoverColumn, kMaxColumns> columns{};
+    int32_t name_x{0};
+    int32_t name_max_w{0};
+    int32_t primary_divider_x{-1};
+    std::vector<ScorePopoverRow> rows{};
+};
+
+/// Computes responsive columns, live per-player and team-subtotal stats, Fog-of-War masking,
+/// and non-overlapping pixel geometry for the in-game Tab / score-hover scorecard overlay.
+ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
+                                                const Layout& layout,
+                                                const sim::WorldState& world,
+                                                const RenderParams& params,
+                                                const CustomTeamColors& custom,
+                                                const ReplayDockState& replay_dock_state);
+
+/// Renders the esports-glass live Tab / top-bar hover scorecard overlay directly below `layout.top_bar`.
+void draw_score_popover(IRenderer& renderer,
+                        const Layout& layout,
+                        const sim::WorldState& world,
+                        const RenderParams& params,
+                        const CustomTeamColors& custom,
+                        const ReplayDockState& replay_dock_state,
+                        int8_t hovered_score_group);
+
 /// Stateful controller & renderer for the modern floating 3D HUD.
 class Hud3D {
 public:

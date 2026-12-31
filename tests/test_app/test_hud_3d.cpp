@@ -28,6 +28,11 @@
 #include <iostream>
 #include <set>
 #include <string>
+
+void run_hud_3d_scorecard_tests(const ants::assets::LevelData& treasure,
+                                int& out_tests,
+                                int& out_asserts,
+                                int& out_failures);
 #include <vector>
 
 namespace {
@@ -954,10 +959,17 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(hud.over_map(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
         ASSERT_FALSE(hud.hud_3d().shields_point(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
 
-        // RecordingRenderer checks: hovered 2v2 shows header, all 4 player names + "(You)" + individual scores + Team totals
+        // RecordingRenderer checks: hovered 2v2 shows header, stat columns, all 4 player names + "(You)" + individual scores + Team totals
         RecordingRenderer rec;
         hud.render(rec, archive, live_ws, cam);
-        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
+        ASSERT_TRUE(rec.has_text("PTS"));
+        ASSERT_TRUE(rec.has_text("K"));
+        ASSERT_TRUE(rec.has_text("D"));
+        ASSERT_TRUE(rec.has_text("ANTS"));
+        ASSERT_TRUE(rec.has_text("HATCH"));
+        ASSERT_TRUE(rec.has_text("BOMB"));
+        ASSERT_TRUE(rec.has_text("FIRE"));
         ASSERT_TRUE(rec.has_text("Dave (You)"));
         ASSERT_TRUE(rec.has_text("240"));
         ASSERT_TRUE(rec.has_text("Sarah"));
@@ -976,7 +988,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
         rec.clear();
         hud.render(rec, archive, live_ws, cam);
-        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
         ASSERT_FALSE(rec.has_text("240"));
         ASSERT_FALSE(rec.has_text("185"));
         ASSERT_TRUE(rec.has_text("425"));
@@ -1000,7 +1012,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
         rec.clear();
         hud.render(rec, archive, live_ws, cam);
-        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
         hud.set_menu_latched(false);
 
         // Modal / countdown blocks hover cleanly
@@ -1055,7 +1067,7 @@ int main(int argc, char* argv[]) {
         rp.now_ms = 2000u;
         rec.clear();
         direct.render(rec, w, rp, {});
-        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
         ASSERT_TRUE(rec.has_text("Dave (You)"));
         ASSERT_TRUE(rec.has_text("240"));
         ASSERT_TRUE(rec.has_text("185"));
@@ -1143,14 +1155,14 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(direct.is_scores_hovered());
         rec.clear();
         direct.render(rec, w, rp, {});
-        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("SCORECARD"));
         ASSERT_TRUE(rec.has_text("Dave (You)"));
         ASSERT_TRUE(rec.has_text("Sarah"));
         direct.set_score_tab_held(false);
         ASSERT_FALSE(direct.score_tab_held());
         rec.clear();
         direct.render(rec, w, rp, {});
-        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_FALSE(rec.has_text("SCORECARD"));
 
         direct.set_score_tab_held(true);
         direct.clear_score_hover();
@@ -1168,6 +1180,9 @@ int main(int argc, char* argv[]) {
         direct.reset_match_state();
         ASSERT_FALSE(direct.score_tab_held());
     } TEST_END();
+
+    // 5c-5. In-game Tab scorecard live stats columns, 187 mode, allied totals, Fog of War fairness & responsive geometry
+    run_hud_3d_scorecard_tests(treasure, g_test_count, g_assert_count, g_test_failures);
 
     // 6. Redesigned modern 3D tactical minimap palette, Black-team legibility, and strict 1998 fog/bomb fairness
     TEST_CASE("Modern 3D tactical minimap renders sRGB terrain/markers cleanly with strict fog & bomb fairness") {
