@@ -162,6 +162,10 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
                 sync_hud_3d_layout();
                 return true;
             }
+            if (modern_3d_hud_ && hud_3d_.score_touch_open()) {
+                hud_3d_.set_score_touch_open(false);
+                return true;
+            }
             const bool nothing_to_cancel = !has_selection() && !slot_latched_[0] && !slot_latched_[1];
             clear_selection();
             unlatch_pedestals();

@@ -263,7 +263,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             return true;
         }
         const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
-        const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs, clock_ms());
+        const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs, clock_ms(), pointer_is_touch_);
         if (act == hud_3d::Action::OpenChatInput) {
             chat_focus_ms_ = clock_ms();
             sync_hud_3d_layout();
@@ -537,7 +537,7 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
                 return true;
             }
             const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
-            const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs);
+            const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs, pointer_is_touch_);
             switch (act) {
                 case hud_3d::Action::OpenOptions:
                     if (on_menu_request_) on_menu_request_();

@@ -173,7 +173,7 @@ struct RenderParams {
     int32_t viewport_css_w{0};
 };
 
-/// Column kind displayed in the in-game Tab / top-bar hover scorecard overlay.
+/// Column kind displayed in the in-game Tab / touch scorecard overlay.
 enum class ScorePopoverColumnKind : uint8_t {
     Score = 0,   // PTS (Highest Score individual / combined team score)
     Kills,       // K (enemy_killed, or official 187 kill score in Kills187 mode)
@@ -211,7 +211,7 @@ struct ScorePopoverRow {
 };
 
 /// Computed columns, formatted stat rows, Fog-of-War masking, and pixel bounds for the
-/// in-game Tab / top-bar hover scorecard overlay (single source of truth for rendering & tests).
+/// in-game Tab / touch scorecard overlay (single source of truth for rendering & tests).
 struct ScorePopoverLayout {
     static constexpr size_t kMaxColumns = ScorePopoverRow::kMaxColumns;
 
@@ -235,7 +235,7 @@ struct ScorePopoverLayout {
 };
 
 /// Computes responsive columns, live per-player and team-subtotal stats, Fog-of-War masking,
-/// and non-overlapping pixel geometry for the in-game Tab / score-hover scorecard overlay.
+/// and non-overlapping pixel geometry for the in-game Tab / touch scorecard overlay.
 ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
                                                 const Layout& layout,
                                                 const sim::WorldState& world,
@@ -243,7 +243,7 @@ ScorePopoverLayout compute_score_popover_layout(const IRenderer& renderer,
                                                 const CustomTeamColors& custom,
                                                 const ReplayDockState& replay_dock_state);
 
-/// Renders the esports-glass live Tab / top-bar hover scorecard overlay directly below `layout.top_bar`.
+/// Renders the esports-glass live Tab / touch scorecard overlay directly below `layout.top_bar`.
 void draw_score_popover(IRenderer& renderer,
                         const Layout& layout,
                         const sim::WorldState& world,
@@ -361,9 +361,16 @@ public:
         scores_hovered_ = false;
         hovered_score_group_ = -1;
         score_tab_held_ = false;
+        score_touch_open_ = false;
     }
-    void set_score_tab_held(bool held) noexcept { score_tab_held_ = held; }
+    void set_score_tab_held(bool held) noexcept {
+        score_tab_held_ = held;
+        score_touch_open_ = false;
+    }
     bool score_tab_held() const noexcept { return score_tab_held_; }
+    void set_score_touch_open(bool open) noexcept { score_touch_open_ = open; }
+    bool score_touch_open() const noexcept { return score_touch_open_; }
+    bool is_score_popover_open() const noexcept { return score_tab_held_ || score_touch_open_; }
     bool is_scores_hovered() const noexcept { return scores_hovered_; }
     int8_t hovered_score_group() const noexcept { return hovered_score_group_; }
 
@@ -373,14 +380,16 @@ public:
                              bool chat_writable,
                              bool is_on_team,
                              uint32_t eggs_now,
-                             uint32_t now_ms) noexcept;
+                             uint32_t now_ms,
+                             bool from_touch = false) noexcept;
 
     Action handle_mouse_up(int32_t x,
                            int32_t y,
                            uint8_t button,
                            bool chat_writable,
                            bool is_on_team,
-                           uint32_t eggs_now) noexcept;
+                           uint32_t eggs_now,
+                           bool from_touch = false) noexcept;
 
     bool handle_mouse_motion(int32_t x, int32_t y) noexcept;
 
@@ -396,6 +405,7 @@ private:
         ChatAll,
         ChatTeam,
         Hatch,
+        ScoresStrip,
     };
 
     void recompute_chat_alpha(uint32_t now_ms) noexcept;
@@ -416,6 +426,7 @@ private:
     bool chip_hovered_{false};
     bool scores_hovered_{false};
     bool score_tab_held_{false};
+    bool score_touch_open_{false};
     int8_t hovered_score_group_{-1};
     bool chat_activity_initialized_{false};
     bool chat_wake_pending_{false};
