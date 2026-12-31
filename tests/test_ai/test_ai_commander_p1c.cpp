@@ -12,6 +12,9 @@
 //   AI68.6 a carrying Bomber is never peeled; an empty one only in self-defense or a local last resort; rescue
 //          takes the helper and never the Bomber
 //   AI68.7 MudHump chains, knockback/flinch prequeue (duel) and Kills187 matches stay clean (replay parity)
+//   AI68.8 (1C-R3) a posted HillGuard is no ready rush defender: the peel calls the Worker backup, never the guard
+//   AI68.9 (1C-R3) a chaser of a lone looting Thief keeps its walk (no doorstep self-interrupt) and closes in
+//   AI68.10 (1C-R3) two Thieves take turns at the doorstep: the switch to the arriving one is immediate, no ping-pong
 
 #include <algorithm>
 #include <array>
@@ -275,6 +278,47 @@ void audit_follow_ups(const std::vector<Decision>& ds, const Frames& frames, Fol
     }
 }
 
+/// Stage 1C-R3 doorstep priority, audited from the trace. A Thief is a doorstep raid within 3 tiles of our raid tile, or
+/// with loot within 12. Only an ant walking more than 5 tiles from the new Thief is judged (no landing, finish or melee
+/// interrupt reaches it there: only the doorstep one). `switches` counts one clicked at a doorstep Thief within the
+/// 24-tick walk commit of its sent attack at another Thief that raids no doorstep (the mandatory interrupt). The
+/// reverse, pulled off a Thief still at the doorstep onto another, is raider ping-pong: never.
+struct DoorAudit {
+    size_t switches{}, ping_pong{};
+};
+
+/// The admitted attack `d` left the controller for `id` (a refused click commits no walk)
+bool sent_attack(const Match& m, const Decision& d, uint32_t id) {
+    return std::any_of(m.sent().begin(), m.sent().end(), [&](const auto& s) {
+        return s.first >= d.tick && s.first <= d.tick + 30u && s.second.type == CommandType::GroupAttack && s.second.tile_x == d.x &&
+               s.second.tile_y == d.y && holds(s.second.ants, id);
+    });
+}
+
+void audit_doorstep(const Match& m, TileCoord raid, DoorAudit& out) {
+    const auto doorstep = [&](const sim::AntSnapshot& t) {
+        const int32_t d = TileCoord{t.tile_x, t.tile_y}.chebyshev_dist(raid);
+        return t.type == sim::AntType::Thief && t.hp > 0 && (d <= 3 || ((t.is_holding || t.carried_points) && d <= 12));
+    };
+    const auto sent = [&](const Decision& d, uint32_t id) { return sent_attack(m, d, id); };
+    std::map<uint32_t, std::pair<uint64_t, uint32_t>> last;   // ant -> (tick, Thief) of its last sent attack click
+    for (const Decision& d : m.admitted()) {
+        const auto* foe = d.cmd == "attack" ? seen_at(m.frames, d.tick, 0, TileCoord{d.x, d.y}) : nullptr;
+        for (const uint32_t id : d.admitted) {
+            const auto it = last.find(id);
+            if (foe != nullptr && it != last.end() && it->second.second != foe->id && d.tick < it->second.first + 24u && doorstep(*foe)) {
+                const auto* was = seen_at(m.frames, d.tick, it->second.second);
+                const auto* a = seen_at(m.frames, d.tick, id);
+                if (was != nullptr && was->hp > 0 && was->type == sim::AntType::Thief && a != nullptr &&
+                    a->state == sim::UnitState::Walking && TileCoord{a->tile_x, a->tile_y}.chebyshev_dist(TileCoord{d.x, d.y}) > 5)
+                    ++(doorstep(*was) ? out.ping_pong : out.switches);
+            }
+            if (foe != nullptr && foe->type == sim::AntType::Thief && sent(d, id)) last[id] = {d.tick, foe->id};
+            else last.erase(id);
+        }
+    }
+}
+
 /// P26.27's duel: two Combat Ants of ours beside one enemy Combat Ant (knockback, flinch, landing stages), a Worker off
 void duel_world(sim::SimulationEngine& sim, uint32_t seed) {
     empty_field(sim, seed);
@@ -329,6 +373,10 @@ void run_commander_p1c_tests() {
         const auto* h2 = snapshot_of(sim, t2);
         const bool struck = h1 == nullptr || h2 == nullptr || h1->hp < hp1 || h2->hp < hp2;
         ASSERT_TRUE(struck);
+        // Stage 1C-R3: no defender ping-pongs between two Thieves both at the doorstep (the switch itself: AI68.10)
+        DoorAudit door;
+        audit_doorstep(m, home.raid, door);
+        ASSERT_EQ(door.ping_pong, 0u);
     } TEST_END();
 
     TEST_CASE("AI68.2 A Thief On Our Mound: The Combat Ants Take The Exit Post And Hold It Long Past The Generic Idle Cleanup (16 Ticks On Hard): No Click Re-Posts A Settled Guard, No Other Step Pulls A Posted Guard While The Thief Stays") {
@@ -402,6 +450,7 @@ void run_commander_p1c_tests() {
             const ArenaResult r = play_match(s);
             ASSERT_TRUE(r.error.empty());
             std::map<std::pair<uint32_t, uint32_t>, uint64_t> recalled;   // (seat, ant) -> the tick a leash recall move pulled it
+            std::map<std::pair<uint32_t, uint32_t>, bool> attacked;       // (seat, ant) -> its last admitted order was an attack
             for (const std::string& line : trace.lines()) {
                 if (line.find("\"type\":\"decision\"") == std::string::npos || line.find("\"outcome\":\"admitted\"") == std::string::npos) continue;
                 const auto seat = static_cast<uint32_t>(std::stoul(field(line, "seat")));
@@ -409,14 +458,18 @@ void run_commander_p1c_tests() {
                 const std::string step = field(line, "step");
                 const std::string cmd = field(line, "cmd");
                 const auto ants = ids_of(field(line, "admitted"));
-                if (step == "leash_chases" && cmd == "move") {   // (a stop there may be the submerged-target drop: no cooldown)
+                // A leash recall pulls a chase (a lone ant's last order an attack, or a group pull). The other leash_chases
+                // moves (the lone Fire VIP pull-back, shore dodge) and the submerged-target stop set no leash: no recall.
+                const bool recall = step == "leash_chases" && cmd == "move" && (ants.size() > 1u || attacked[{seat, ants.front()}]);
+                for (const uint32_t a : ants) attacked[{seat, a}] = cmd == "attack";
+                if (recall) {
                     for (const uint32_t a : ants) recalled[{seat, a}] = tick;
                     ++recalls;
                     continue;
                 }
-                const bool guard = step == "guard_hill" && cmd == "attack";
-                const bool lone = step == "combat" && cmd == "attack" && ants.size() == 1u;
-                if (!guard && !lone) continue;
+                if (cmd != "attack") continue;
+                const bool guard = step == "guard_hill";
+                const bool lone = step == "combat" && ants.size() == 1u;
                 guards += guard;
                 const TileCoord at{std::stoi(field(line, "x")), std::stoi(field(line, "y"))};
                 const auto* foe = seen_at(frames, tick, 0, at, static_cast<uint8_t>(seat));
@@ -427,13 +480,14 @@ void run_commander_p1c_tests() {
                 for (const uint32_t a : ants) {
                     const auto it = recalled.find({seat, a});
                     if (it == recalled.end() || tick >= it->second + 60u) continue;
-                    ++checked;
-                    ASSERT_TRUE(doorstep);
+                    ++checked;   // (every attack on a recalled ant within its cooldown: only these two must be doorstep)
+                    if (guard || lone) ASSERT_TRUE(doorstep);
                 }
             }
         }
+        if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.3 recalls=%zu guards=%zu checked=%zu\n", recalls, guards, checked);
         ASSERT_TRUE(recalls >= 1u && guards >= 1u);
-        (void)checked;
+        ASSERT_TRUE(checked >= 1u);   // the cooldown window was exercised on real clicks (not a vacuous pass)
     } TEST_END();
 
     TEST_CASE("AI68.4 The Rally Filter Is Assemble-Only: No Assemble Rally Sends An Ant Already Within 1 Tile Of The Rally Tile; The Withdraw Move To The Queue Point Is Not Held To That Rule (Whole TREASURE Matches)") {
@@ -449,9 +503,13 @@ void run_commander_p1c_tests() {
             s.trace = &trace;
             std::map<uint64_t, std::map<uint32_t, TileCoord>> at;   // every ant's tile after each tick (a look reads it)
             std::map<uint64_t, std::array<TileCoord, 2>> queue;     // each seat's queue point (the Withdraw tile)
+            std::map<uint64_t, std::vector<TileCoord>> flying;      // ants in knockback (a pursue() landing stage's prey)
             s.on_tick = [&](const sim::SimulationEngine& e) {
                 auto& row = at[e.current_tick()];
-                for (const auto& a : e.get_ant_snapshots()) row[a.id] = TileCoord{a.tile_x, a.tile_y};
+                for (const auto& a : e.get_ant_snapshots()) {
+                    row[a.id] = TileCoord{a.tile_x, a.tile_y};
+                    if (a.state == sim::UnitState::Knockback) flying[e.current_tick()].push_back(TileCoord{a.tile_x, a.tile_y});
+                }
                 const auto& w = e.get_world_state();
                 queue[e.current_tick()] = {w.hill_orders[0].queue, w.hill_orders[1].queue};
             };
@@ -466,6 +524,10 @@ void run_commander_p1c_tests() {
                 const auto it = at.find(tick);
                 const auto q = queue.find(tick);
                 if (it == at.end() || q == queue.end() || seat > 1u) continue;
+                // (Stage 1C-R3: pursue()'s knockback landing stage is a combat move too, beside its prey: no rally)
+                const auto fl = flying.find(tick);
+                if (fl != flying.end() && std::any_of(fl->second.begin(), fl->second.end(), [&](TileCoord f) { return f.chebyshev_dist(to) <= 5; }))
+                    continue;
                 const bool withdraw = to == q->second[seat];
                 (withdraw ? withdraw_moves : rally_moves) += 1;
                 if (withdraw) continue;   // (Withdraw sends its whole pack: Stage 1C filtered it too)
@@ -538,11 +600,11 @@ void run_commander_p1c_tests() {
                 for (const uint32_t r : rush)
                     if (sim.get_unit(r).hp > 0) sim.apply_command(order_of(CommandType::GroupMove, r, TileCoord{home.raid.x + 2, home.raid.y + 2}));
             });
-            size_t peels = 0, rescues = 0, bomber_work = 0;
+            size_t peels = 0, rush_rescues = 0, crisis_rescues = 0, bomber_work = 0;
             for (const Decision& d : m.admitted()) {
                 if ((d.step == "bomber_meta" || d.step == "specialists") && holds(d.admitted, bomber)) ++bomber_work;
                 if (d.step != "rush_peel" && d.step != "rescue_ally") continue;
-                ++(d.step == "rush_peel" ? peels : rescues);
+                ++(d.step == "rush_peel" ? peels : rush_rescues);
                 if (!holds(d.admitted, bomber)) continue;
                 // never a Bomber carrying food home; an empty one only defends itself (its attacker beside it) or is the
                 // doorstep last resort (the target within 3 tiles of our raid tile, no free local Worker or Combat Ant)
@@ -572,13 +634,17 @@ void run_commander_p1c_tests() {
                 r.run(60);
                 for (const Decision& d : r.admitted()) {
                     if (d.step != "rescue_ally") continue;
-                    ++rescues;
+                    ++crisis_rescues;
                     ASSERT_TRUE(holds(d.admitted, helper));
                     ASSERT_FALSE(holds(d.admitted, b2));
                 }
             }
-            if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.6 carrying=%d peels=%zu rescues=%zu bomber_work=%zu\n", carrying ? 1 : 0, peels, rescues, bomber_work);
-            ASSERT_TRUE(peels >= 1u && rescues >= 1u);
+            if (std::getenv("P1C_DBG"))
+                std::fprintf(stderr, "AI68.6 carrying=%d peels=%zu rush_rescues=%zu crisis_rescues=%zu bomber_work=%zu\n", carrying ? 1 : 0, peels,
+                             rush_rescues, crisis_rescues, bomber_work);
+            // (Stage 1C-R3: each sub-case proves its own invariant: the rush is peeled, the crisis gets its own rescue.)
+            ASSERT_TRUE(peels >= 1u);
+            ASSERT_TRUE(crisis_rescues >= 1u);
             ASSERT_TRUE(carrying || bomber_work >= 1u);   // the empty Bomber is busy on its own site (GoToSite / Plant), not idle
             ASSERT_TRUE(m.bot().stats().rush_peels >= 1u);
             (void)workers;
@@ -645,5 +711,137 @@ void run_commander_p1c_tests() {
             ASSERT_TRUE(replay_commands(s, r).ok);
             for (const ArenaSeatResult& seat : r.seats) ASSERT_EQ(seat.commander.simultaneous_violations, 0u);
         }
+    } TEST_END();
+
+    TEST_CASE("AI68.8 Two Combat Ants And A Free Worker Against A Three-Worker Rush While A Thief Sits On Our Mound: The Posted HillGuard Is No Ready Defender, So rush_peel Calls The Worker Up Beside The Free Combat Ant (Never The Guard)") {
+        // (Stage 1C-R3, P1 #4: counted with the guard, 40 power against 24 + 15 was "handled" and the peel returned
+        // before the guard was excluded; without it, 20 is not, and the Worker brings the stand to 30 against 24.)
+        sim::SimulationEngine sim;
+        empty_field(sim, 6808);
+        const HillInfo home = MapInfo(sim).hill(0);
+        sim.set_player_score(0, 400);
+        add_pile(sim, 40, 40, 200, 10);
+        const uint32_t guard = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 3, home.raid.y});
+        const uint32_t free_c = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 10, home.raid.y + 9});
+        const uint32_t worker = sim.spawn_unit(0, sim::AntType::Worker, TileCoord{home.raid.x + 5, home.raid.y + 6});
+        const uint32_t thief = sim.spawn_unit(1, sim::AntType::Thief, home.raid);
+        // the rush holds 6 to 7 tiles out (local enemy strength 24: the Thief on the mound stays out of its 4 tiles)
+        std::vector<std::pair<uint32_t, TileCoord>> rush;
+        for (int32_t i = 0; i < 3; ++i) {
+            const TileCoord at{home.raid.x + 6 + i % 2, home.raid.y + 4 + i};
+            rush.emplace_back(sim.spawn_unit(1, sim::AntType::Worker, at), at);
+            sim.set_unit_hp_for_scenario(rush.back().first, 8);
+        }
+        Match m(sim, 6808);
+        ASSERT_TRUE(m.ok());
+        m.run(120, [&] {
+            if (sim.get_unit(thief).hp > 0 && TileCoord{sim.get_unit(thief).pos.x, sim.get_unit(thief).pos.y} != home.raid)
+                sim.apply_command(order_of(CommandType::GroupMove, thief, home.raid));
+            for (const auto& r : rush)
+                if (sim.get_unit(r.first).hp > 0 && TileCoord{sim.get_unit(r.first).pos.x, sim.get_unit(r.first).pos.y} != r.second &&
+                    sim.current_tick() % 8 == 1)
+                    sim.apply_command(order_of(CommandType::GroupMove, r.first, r.second));
+        });
+        m.dump();
+        uint64_t posted = 0;
+        size_t worker_peels = 0;
+        for (const Decision& d : m.admitted()) {
+            if (!posted && d.step == "guard_hill" && d.cmd == "move" && holds(d.admitted, guard)) posted = d.tick;
+            if (d.step != "rush_peel") continue;
+            if (posted) ASSERT_FALSE(holds(d.admitted, guard));
+            worker_peels += holds(d.admitted, worker) ? 1u : 0u;
+        }
+        if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.8 posted=%llu worker_peels=%zu rush_peels=%llu\n", (unsigned long long)posted, worker_peels,
+                                                 (unsigned long long)m.bot().stats().rush_peels);
+        ASSERT_TRUE(posted > 0u);
+        ASSERT_TRUE(worker_peels >= 1u);   // the Worker backup the guard was standing in for
+        (void)free_c;
+    } TEST_END();
+
+    TEST_CASE("AI68.9 A Lone Thief Fleeing Our Hill With Loot: The Defender Already Chasing It Keeps Its Walk (No Doorstep Self-Interrupt Every Look, No Walk-Reset Burst) And Closes In") {
+        // (Stage 1C-R3: the MEDIUM seed 1 burst: `foe == victim` made the doorstep rule cut the chaser's own walk each
+        // time the looting Thief stepped a tile; melee within 2 tiles still answers at once.)
+        sim::SimulationEngine sim;
+        empty_field(sim, 6809);
+        const HillInfo home = MapInfo(sim).hill(0);
+        sim.set_player_score(0, 400);
+        add_pile(sim, 40, 40, 200, 10);
+        mud_box(sim, TileCoord{home.raid.x + 1, home.raid.y - 3}, TileCoord{home.raid.x + 12, home.raid.y + 6});
+        const TileCoord start{home.raid.x + 1, home.raid.y + 1};
+        const uint32_t c = sim.spawn_unit(0, sim::AntType::Combat, start);
+        const uint32_t thief = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{home.raid.x + 4, home.raid.y});
+        sim.get_unit(thief).carried_points = 25;
+        sim.get_unit(thief).holding = 1;
+        const auto hp0 = sim.get_unit(thief).hp;
+        Match m(sim, 6809);
+        ASSERT_TRUE(m.ok());
+        const std::array<TileCoord, 3> legs{{{home.raid.x + 11, home.raid.y + 1}, {home.raid.x + 8, home.raid.y + 5},
+                                            {home.raid.x + 11, home.raid.y - 2}}};
+        size_t leg = 0;
+        m.run(400, [&] {
+            if (sim.current_tick() % 40 != 1 || sim.get_unit(thief).hp == 0) return;
+            sim.apply_command(order_of(CommandType::GroupMove, thief, legs[leg++ % legs.size()]));
+        });
+        m.dump();
+        ASSERT_EQ(m.seen().walk_reset_bursts, 0u);
+        // no self-interrupt: the walking chaser, more than 2 tiles off, is never re-clicked at its own Thief within the
+        // 24-tick commit of its last sent attack click (unless that Thief is in knockback/flinch or down to a finish; a
+        // move or other order in between ends that walk)
+        size_t self_interrupts = 0;
+        uint64_t last_click = 0;
+        for (const Decision& d : m.admitted()) {
+            if (!holds(d.admitted, c)) continue;
+            if (d.cmd != "attack") {
+                last_click = 0;
+                continue;
+            }
+            const auto* a = seen_at(m.frames, d.tick, c);
+            const auto* v = seen_at(m.frames, d.tick, thief);
+            if (last_click != 0 && d.tick < last_click + 24u && a != nullptr && v != nullptr && TileCoord{d.x, d.y} == TileCoord{v->tile_x, v->tile_y} &&
+                a->state == sim::UnitState::Walking && TileCoord{a->tile_x, a->tile_y}.chebyshev_dist(TileCoord{v->tile_x, v->tile_y}) > 2 && v->hp > 4 &&
+                v->state != sim::UnitState::Knockback && v->state != sim::UnitState::Flinch)
+                ++self_interrupts;
+            last_click = sent_attack(m, d, c) ? d.tick : 0u;
+        }
+        if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.9 self_interrupts=%zu\n", self_interrupts);
+        ASSERT_EQ(self_interrupts, 0u);
+        const auto* s = snapshot_of(sim, c);
+        const auto* t = snapshot_of(sim, thief);
+        ASSERT_TRUE((s == nullptr || TileCoord{s->tile_x, s->tile_y} != start));
+        ASSERT_TRUE(t == nullptr || t->hp < hp0);   // it closed in and struck
+    } TEST_END();
+
+    TEST_CASE("AI68.10 Two Thieves Take Turns At Our Doorstep: A Defender Walking At The Departing One Is Sent At The Arriving One At Once (Inside Its 24-Tick Commit), And None Ping-Pongs Between Two Thieves Both At The Doorstep") {
+        DoorAudit door;
+        for (const uint32_t seed : {6810u, 6820u, 6830u}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, seed);
+            const HillInfo home = MapInfo(sim).hill(0);
+            sim.set_player_score(0, 400);
+            add_pile(sim, 40, 40, 200, 10);
+            // our defenders east of the hill beside A's line; B comes in from the south, away from them
+            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 7, home.raid.y - 1});
+            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{home.raid.x + 7, home.raid.y + 1});
+            const uint32_t ta = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{home.raid.x + 5, home.raid.y});
+            const uint32_t tb = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{home.raid.x - 1, home.raid.y + 11});
+            const int32_t off = static_cast<int32_t>(seed / 10u % 3u);
+            const TileCoord a_out{home.raid.x + 14, home.raid.y - 2}, a_in{home.raid.x + 5, home.raid.y};
+            const TileCoord b_in{home.raid.x + off, home.raid.y + 2}, b_out{home.raid.x - 1, home.raid.y + 11};
+            Match m(sim, seed);
+            ASSERT_TRUE(m.ok());
+            // A runs off east and back (never within 3 of the raid tile); B walks onto the doorstep, leaves, comes back
+            m.run(360, [&] {
+                const uint64_t t = sim.current_tick();
+                if (t % 60u == 1u && sim.get_unit(ta).hp > 0)
+                    sim.apply_command(order_of(CommandType::GroupMove, ta, (t / 60u) % 2u == 0u ? a_out : a_in));
+                if ((t == 30u || t == 150u || t == 230u) && sim.get_unit(tb).hp > 0)
+                    sim.apply_command(order_of(CommandType::GroupMove, tb, t == 150u ? b_out : b_in));
+            });
+            m.dump();
+            audit_doorstep(m, home.raid, door);
+        }
+        if (std::getenv("P1C_DBG")) std::fprintf(stderr, "AI68.10 door switches=%zu ping_pong=%zu\n", door.switches, door.ping_pong);
+        ASSERT_TRUE(door.switches >= 1u);
+        ASSERT_EQ(door.ping_pong, 0u);
     } TEST_END();
 }

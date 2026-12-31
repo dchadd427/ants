@@ -1177,42 +1177,29 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         return false;
     }
 
-    // If our Combat Ants already handle this home threat cleanly (at least 2 fighters OR clear superiority), leave it to combat/punish_rush!
+    // Stage 1C-R3: readiness, the Worker call and the stand count only defenders this peel can send (or ants striking
+    // it now): a HillGuard post, another walk, a pending path, pilot, recovery or cage never stands in for Workers.
     const int32_t foe_power = enemy_strength(v, threat->tile, 4);
     const int32_t ally_engaged = ally_strength(v, threat->tile, 2);
-    int32_t ready_combat_power = ally_engaged;
-    size_t ready_combat_count = 0;
-    for (const auto& a : v.mine()) {
-        if (a.type == Type::Combat && a.tile.chebyshev_dist(threat->tile) <= 10 && a.hp >= 4 && !members[a.id].recovering) {
-            ready_combat_power += power(a);
-            ++ready_combat_count;
-        }
-    }
-    const bool need_workers = ready_combat_power < foe_power + 15 ||
-        (all_in_rush && ready_combat_count < 2u);
-    if (!need_workers && !any_dribbled) {
-        home_invasion_until = 0;
-        return false;
-    }
     std::vector<std::pair<int32_t, const AntView*>> defenders;
-    int32_t ours_power = ally_engaged;
-    size_t attacking_now = 0;
+    int32_t ours_power = ally_engaged, ready_combat_power = ally_engaged;
+    size_t attacking_now = 0, ready_combat_count = 0;
     for (const auto& a : v.mine()) {
         const int32_t dt = a.tile.chebyshev_dist(threat->tile);
+        const auto& m = members[a.id];
+        const bool ready = a.type == Type::Combat && dt <= 10 && a.hp >= 4 && !m.recovering;
         if (dt <= 2 && a.state == sim::UnitState::Attacking) {
             ours_power += power(a);
+            if (ready) { ready_combat_power += power(a); ++ready_combat_count; }
             ++attacking_now;
             continue;
         }
         if (!a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id) || a.id == reset_ant) continue;
         if (dt > 14 || a.tile.chebyshev_dist(home.entrance) > 18) continue;
-        const auto& m = members[a.id];
         if (params.chase_leash && m.memory.shun_enemy == threat->id && v.tick() < m.memory.shun_until &&
             threat->tile.chebyshev_dist(home.entrance) > 8) continue;
         const bool dribble = m.memory.recent_hits >= 2 && dt <= 1;
-        if (!need_workers && a.type != Type::Combat && !dribble) continue;
         if (a.hp <= 2 && !dribble) continue;
-        if (a.type == Type::Worker && a.hp < 3 && !dribble) continue;
         if (a.type != Type::Worker && a.type != Type::Combat && a.hp < 4 && !dribble) continue;
         if (m.recovering && !dribble) continue;
         if (m.action == Action::Heal && !dribble) continue;
@@ -1230,14 +1217,41 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
                                                      threat->tile.y + sign_i32(a.tile.y - threat->tile.y)};
             if (self_drown_exposed(v, a, app, 4)) continue;
         }
+        if (trapped_in_fire_cage(v, a) && dt > 1) {
+            EngineWalks walks(v);
+            bool reach_adj = false;
+            for (int32_t dy = -1; dy <= 1 && !reach_adj; ++dy) {
+                for (int32_t dx = -1; dx <= 1; ++dx) {
+                    if (!dx && !dy) continue;
+                    const Tile adj{threat->tile.x + dx, threat->tile.y + dy};
+                    if (!v.grid().in_bounds(adj) || v.grid().has_fire_at(adj)) continue;
+                    if (walks.click(a, adj) != EngineWalks::Walk::None) { reach_adj = true; break; }
+                }
+            }
+            if (!reach_adj) continue;
+        }
+        if (ready) { ready_combat_power += power(a); ++ready_combat_count; }
         ours_power += power(a);
         const int32_t pref = a.type == Type::Combat ? 0 : (a.holding ? 20 : 10);
         defenders.emplace_back(pref + dt, &a);
     }
+    // If those Combat Ants already handle this home threat cleanly (at least 2 OR clear superiority), leave it to them.
+    const bool need_workers = ready_combat_power < foe_power + 15 || (all_in_rush && ready_combat_count < 2u);
+    if (!need_workers && !any_dribbled) {
+        home_invasion_until = 0;
+        return false;
+    }
+    if (!need_workers) {   // (a Combat stand: the other defenders stay on food unless dribbled at the threat)
+        const auto stays = [&](const std::pair<int32_t, const AntView*>& d) {
+            return d.second->type != Type::Combat && !(members[d.second->id].memory.recent_hits >= 2 &&
+                                                         d.second->tile.chebyshev_dist(threat->tile) <= 1);
+        };
+        for (const auto& d : defenders) if (stays(d)) ours_power -= power(*d.second);
+        defenders.erase(std::remove_if(defenders.begin(), defenders.end(), stays), defenders.end());
+    }
     if (defenders.empty()) return false;
 
     std::stable_sort(defenders.begin(), defenders.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-
     // Home-hill stand: on genuine all-in rushes (4v6 / 5v6), never paralyze counter-focus-fire when holding >=55%
     // local power with >=2 defenders; on normal skirmishes require ours_power >= foe_power.
     const size_t total_home_fighters = defenders.size() + attacking_now;
@@ -1247,24 +1261,11 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
 
     if (stand_and_focus) {
         std::vector<uint32_t> pack;
-        int32_t committed = ally_engaged;
+        int32_t committed = ally_engaged, sent = 0;
         bool any_idle_chain = false;
         for (const auto& [k, ant] : defenders) {
             (void)k;
             if (pack.size() >= profile.max_ants_per_command) break;
-            if (trapped_in_fire_cage(v, *ant) && ant->tile.chebyshev_dist(threat->tile) > 1) {
-                EngineWalks walks(v);
-                bool reach_adj = false;
-                for (int32_t dy = -1; dy <= 1 && !reach_adj; ++dy) {
-                    for (int32_t dx = -1; dx <= 1; ++dx) {
-                        if (!dx && !dy) continue;
-                        const Tile adj{threat->tile.x + dx, threat->tile.y + dy};
-                        if (!v.grid().in_bounds(adj) || v.grid().has_fire_at(adj)) continue;
-                        if (walks.click(*ant, adj) != EngineWalks::Walk::None) { reach_adj = true; break; }
-                    }
-                }
-                if (!reach_adj) continue;
-            }
             const auto& m = members[ant->id];
             committed += power(*ant);   // Stage 1C-R2: a walk committed at this threat counts and keeps its order
             if (ant->tile.chebyshev_dist(threat->tile) > 2 && walk_held(v, *ant, threat)) continue;
@@ -1273,14 +1274,15 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
                 any_idle_chain = true;
             }
             pack.push_back(ant->id);
+            sent += power(*ant);
             // Leave extra harvesters on food once we have decisive focus-fire superiority (except during massive 4+ rushes).
             if (peel_threats.size() < 4u && committed >= foe_power + 15) break;
         }
         const bool throttle_ok = any_idle_chain ? (v.tick() >= rush_peel_chain_after) : (v.tick() >= rush_peel_after);
         if (pack.empty() || !throttle_ok) return false;
         pending_attack_anchor = home.entrance;
-        pending_attack_leash = 14;
-        if (!chase(v, out, pack, *threat)) return false;
+        pending_attack_leash = 14;   // (Stage 1C-R3: a plain stand must still hold its strength after the click's filters)
+        if (!chase(v, out, pack, *threat, true, all_in_rush || any_dribbled ? 0 : std::max(1, foe_power - ours_power + sent))) return false;
         home_invasion_until = all_in_rush ? (v.tick() + 20u) : 0;
         rush_peel_after = v.tick() + (all_in_rush ? 24u : 60u);
         rush_peel_chain_after = v.tick() + 10u;

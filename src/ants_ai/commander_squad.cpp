@@ -222,6 +222,8 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         return best_t;
     };
     // Stage 1C-R2: a knockback landing stage is a walk committed at the prey: its chase and combo survive the move.
+    // Stage 1C-R3: the move is marked explicitly (staging_victim), and a chase of another enemy is dropped, so no ant
+    // continues on two victims through chases().
     const auto stage_to = [&](const std::vector<uint32_t>& ids, Tile stage) {
         Orders stage_move;
         stage_move.move(ids, stage, Priority::Urgent);
@@ -231,8 +233,10 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         pursue_tile = stage;
         pursue_tick = v.tick();
         for (const uint32_t id : last_issued_ants) {
-            members[id].memory.combo_target = prey->id;
-            members[id].memory.combo_until = v.tick() + 60u;
+            auto& sm = members[id].memory;
+            sm.staging_victim = sm.combo_target = prey->id;
+            sm.combo_until = v.tick() + 60u;
+            if (sm.chase_target != prey->id) sm.chase_target = sm.chase_target_hp = 0;
         }
         return true;
     };
@@ -595,6 +599,8 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     for (const auto* a : fighters) {
         if (!a->takes_orders() || fire_tile_blocked(v, *a, victim->tile)) continue;
         if (!brawl && !approach_safe(v, *a, *victim)) continue;
+        // Stage 1C-R3: the opening strike asks the walk policy too (it pulled a defender off a doorstep Thief at once).
+        if (a->tile.chebyshev_dist(victim->tile) > 1 && walk_held(v, *a, victim)) continue;
         pack.push_back(a->id);
     }
     if (pack.empty() || (pack.size() == 1 && !duel)) return false;

@@ -96,6 +96,10 @@ struct CommanderBot::State {
             uint64_t walk_moved{};         // ... and the look tick it last advanced a tile (or the commit)
             Tile walk_goal{-1, -1};        // the tile it was sent to (an order elsewhere ends the commit)
             uint32_t walk_victim{};        // the enemy it was sent at (0 = a move)
+            bool walk_attack{};            // Stage 1C-R3: the committed order was a GroupAttack (not a move to walk_goal)
+            uint32_t staging_victim{};     // ... a pending stage_to() landing move at this victim (consumed by its fate)
+            uint64_t guard_until{};        // Stage 1C-R3: the HillGuard lease at guard_post (survives a role change)
+            Tile guard_post{-1, -1};
         } memory;
     };
     struct Budget {
@@ -175,6 +179,7 @@ struct CommanderBot::State {
     bool allow_cage_fire{};
     std::vector<uint32_t> last_issued_ants;   // the ants of the last admitted click (empty when issue() refused it)
     Tile last_issued_tile{-1, -1};            // ... and its tile (after any detour)
+    bool last_issued_attack{};                // ... and whether it was a GroupAttack
     // Issue #794 Stage 1C (commander_policy.cpp): one walk-commit and interruption policy shared by pursue(), combat()'s
     // lone Defend, guard_hill(), step_rush_peel(), punish_rush() and hunt(), instead of a per-step reissue check each.
     static constexpr uint64_t kWalkCommitTicks = 24;   // every click on a committed walk is held this long
@@ -187,9 +192,12 @@ struct CommanderBot::State {
     bool leash_bars(const BotView& v, const AntView& a, const AntView& e) const;   // shun/leash cooldown (doorstep excepted)
     // Stage 1C-R2: the producers' one Urgent attack click at `victim` (commit: stamp its admitted walks). While it is
     // resolved chase_victim names the victim and chases() tells resolve_click() whether an ant continues on it.
-    bool chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true);
+    // Stage 1C-R3: `need` > 0 is the power the attackers left by resolve_click()'s filters must still bring.
+    bool chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true,
+               int32_t need = 0);
     bool chases(const BotView& v, uint32_t id) const;
     uint32_t chase_victim{};
+    int32_t chase_need{};
     bool guard_posted(const BotView& v, const AntView& a) const;       // a HillGuard post holding while a Thief is at the door
     bool bomber_reserved(const BotView& v, const AntView& a, const AntView& foe) const;   // no melee poaching of a Bomber
     static constexpr TaskId reserved = 2;

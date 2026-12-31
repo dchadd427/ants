@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 #include "ants_ai/bomb_detour.hpp"
 #include "ants_ai/bot_trace.hpp"
@@ -10,6 +11,7 @@
 #include "ants_ai/standard_bot.hpp"
 #include "ants_ai/tactics_guards.hpp"
 #include "ants_ai/team_up.hpp"
+#include "commander_util.hpp"
 
 namespace ants::ai {
 namespace {
@@ -267,7 +269,6 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                     !(params.peel_defense && c.type == Kind::GroupAttack && intent.priority == Priority::Urgent)) {
                     why = "returning"; return false;
                 }
-                if (it->tile.chebyshev_dist(t) > 2) close_attack = false;
                 if (params.cage_breach && fire_caged && it->type != Type::Fire && it->type != Type::Swimmer &&
                     (c.type == Kind::GroupMove || c.type == Kind::GroupAttack) &&
                     it->tile.chebyshev_dist(t) > 1) {
@@ -346,6 +347,14 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
         // Stage 1C-R2 (Item 6): the follow-up lane only when every admitted attacker continues on the chase() victim.
         if (intent.follow_up && chase_victim != 0)
             intent.follow_up = std::all_of(c.ants.begin(), c.ants.end(), [&](uint32_t id) { return chases(v, id); });
+        // Stage 1C-R3: the strength check runs on the attackers that survived the filters, and close_attack too.
+        int32_t kept_power = 0;
+        for (const auto& a : v.mine()) {
+            if (std::find(c.ants.begin(), c.ants.end(), a.id) == c.ants.end()) continue;
+            kept_power += commander_util::power(a);
+            if (a.tile.chebyshev_dist(t) > 2) close_attack = false;
+        }
+        if (chase_need > 0 && kept_power < chase_need) return reject("undersized");
         if (!launch && !close_attack && !bypass_detour_check && !v.bombs().empty()) {
             BombDetour detour;
             detour.apply(v, tactics.plan, profile, probe);
@@ -432,6 +441,7 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
     // Issue #794 Stage 1C: only an admitted click (filters, detour, chain and budget all passed) names its ants.
     last_issued_ants = c.ants;
     last_issued_tile = Tile{c.tile_x, c.tile_y};
+    last_issued_attack = c.type == sim::CommandType::GroupAttack;
     if (detoured) {
         last_issue_detoured = true;
         ++stats.bomb_detour_emits;
@@ -533,6 +543,8 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
                 if (it == s.members.end()) continue;
                 if (it->second.action == State::Action::Ignite) it->second.retry = 0;
                 it->second.action = State::Action::Harvest;
+                it->second.memory.walk_commit = 0;   // (Stage 1C-R3: a refused click stamps no walk and no stage)
+                it->second.memory.staging_victim = 0;
             }
             s.march_again = 0;
         }
@@ -541,16 +553,21 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     for (const sim::Command& u : unwrapped) {
         s.refusals.sent(u, tick);
         // Issue #794 Stage 1C: an order elsewhere (or a Stop / special) ends a committed chase walk.
-        // Stage 1C-R2: a knockback landing-stage move (a GroupMove committed at a victim, to its own goal) keeps the
-        // committed chase and combo victim; any other move, Stop or special clears them below.
+        // Stage 1C-R3: only the move stage_to() marked (its staging_victim, consumed here) is a knockback landing stage
+        // that keeps the chase and combo victim; any other move (even to the old attack tile), Stop or special clears
+        // them below. An order of another kind or elsewhere ends the walk commit.
         const State::Tile at{u.tile_x, u.tile_y};
+        const bool attack = u.type == sim::CommandType::GroupAttack;
         std::vector<uint32_t> landing;
         for (const auto id : u.ants) {
             const auto it = s.members.find(id);
-            if (it == s.members.end() || it->second.memory.walk_commit == 0) continue;
+            if (it == s.members.end()) continue;
             auto& mem = it->second.memory;
-            if (u.type == sim::CommandType::Stop || u.type == sim::CommandType::GroupSpecial || at != mem.walk_goal) mem.walk_commit = 0;
-            else if (u.type == sim::CommandType::GroupMove && mem.walk_victim != 0) landing.push_back(id);
+            const uint32_t staged = std::exchange(mem.staging_victim, 0u);
+            if (mem.walk_commit == 0) continue;
+            if (u.type == sim::CommandType::Stop || u.type == sim::CommandType::GroupSpecial || at != mem.walk_goal ||
+                attack != mem.walk_attack) mem.walk_commit = 0;
+            else if (staged != 0 && staged == mem.walk_victim) landing.push_back(id);
         }
         if (s.params.chase_leash || s.params.peel_defense) {
             if (u.type == sim::CommandType::GroupAttack) {
