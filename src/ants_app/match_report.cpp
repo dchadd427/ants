@@ -93,6 +93,7 @@ bool near_hill(const MatchStats& st, uint8_t seat, int32_t x, int32_t y) {
 // Only events credited to the featured seat can move its camera.
 struct ScoredEvent {
     const MatchStats::Trap* trap{nullptr};
+    const MatchStats::Raid* raid{nullptr};
     uint32_t turn{0};
     int32_t tile_x{0};
     int32_t tile_y{0};
@@ -360,7 +361,50 @@ MatchReport::Play score_cluster(const MatchStats& st,
     int64_t density = 0;
     for (size_t i = 0, first = 0; i < cluster.size(); ++i) {
         const auto& event = *cluster[i];
-        play.focus.push_back({event.turn, event.tile_x, event.tile_y, focus_weights[i], focus_dramatic[i]});
+        MatchReport::Play::Focus f{event.turn, event.tile_x, event.tile_y, focus_weights[i], focus_dramatic[i]};
+        if (event.kill) {
+            const MatchStats::Kill& kill = *event.kill;
+            f.kind = MatchReport::Play::FocusKind::Kill;
+            f.subject_id = kill.victim_id;
+            f.actor_id = kill.killer_id;
+            f.lethal = true;
+            f.vis_end_turn = kill.turn;
+            if (kill.fatal_start_turn > 0u && kill.fatal_start_turn <= kill.turn) {
+                f.vis_start_turn = kill.fatal_start_turn;
+            } else if (kill.victim_id != 0u) {
+                f.vis_start_turn = kill.turn > 36u ? kill.turn - 36u : 0u;
+            }
+            if (kill.death_start_turn > 0u && kill.death_start_turn <= kill.turn) {
+                f.death_start_turn = kill.death_start_turn;
+            } else if (kill.victim_id != 0u) {
+                f.death_start_turn = kill.turn > 18u ? kill.turn - 18u : 0u;
+            }
+            const uint32_t fatal_ref = f.vis_start_turn > 0u ? f.vis_start_turn : kill.turn;
+            for (uint8_t h = 0u; h < kill.recent_hit_count && h < kill.recent_hits.size(); ++h) {
+                const uint32_t ht = kill.recent_hits[h];
+                if (ht > 0u && ht <= kill.turn && fatal_ref <= ht + 140u) {
+                    f.setup_hits[f.setup_hit_count++] = ht;
+                }
+            }
+        } else if (event.trap) {
+            const MatchStats::Trap& tr = *event.trap;
+            f.kind = tr.bomb ? MatchReport::Play::FocusKind::Bomb : MatchReport::Play::FocusKind::Fire;
+            f.subject_id = tr.victim_id;
+            f.lethal = tr.lethal;
+            if (tr.victim_id != 0u) {
+                f.vis_start_turn = tr.turn > 3u ? tr.turn - 3u : 0u;
+                f.vis_end_turn = tr.turn + (tr.bomb ? (tr.lethal ? 36u : 15u) : 16u);
+            }
+        } else if (event.raid) {
+            const MatchStats::Raid& rd = *event.raid;
+            f.kind = MatchReport::Play::FocusKind::Raid;
+            f.subject_id = rd.thief_id;
+            f.actor_id = rd.thief_id;
+            f.vis_start_turn = rd.turn > 8u ? rd.turn - 8u : 0u;
+            const uint32_t raid_done = (rd.end_turn > rd.turn) ? rd.end_turn : (rd.turn + 72u);
+            f.vis_end_turn = raid_done + 12u;
+        }
+        play.focus.push_back(f);
         // Peak is the strongest two-second burst ending at an actual event.
         density += focus_weights[i];
         while (event.turn - cluster[first]->turn > kRapidGapTurns) density -= focus_weights[first++];
@@ -434,6 +478,7 @@ MatchReport::Play make_play(const MatchStats& st, uint8_t winners, const std::ar
     for (const MatchStats::Raid& raid : st.raids) {
         if (!raid.got_home || raid.points <= 0 || raid.thief >= kSeats || raid.victim >= kSeats || raid.thief == raid.victim) continue;
         ScoredEvent ev;
+        ev.raid = &raid;
         ev.turn = raid.turn;
         ev.tile_x = raid.tile_x;
         ev.tile_y = raid.tile_y;
@@ -481,6 +526,47 @@ MatchReport::Play make_play(const MatchStats& st, uint8_t winners, const std::ar
             }
             const auto cand = score_cluster(st, seat, ally, cluster);
             if (better_play(cand, best, winners)) best = cand;
+        }
+    }
+    // Presentation-only causal drown beats: when a featured seat's knockback/bomb sends an enemy into
+    // deep water inside the winning moment, keep the full drowning clip in slow motion and in frame
+    // without altering official kill counts, points, or bonuses.
+    if (best.present && !best.focus.empty()) {
+        const uint32_t win_lo = best.turn > 80u ? best.turn - 80u : 0u;
+        const uint32_t win_hi = best.end_turn <= UINT32_MAX - 80u ? best.end_turn + 80u : UINT32_MAX;
+        bool added_drown = false;
+        const size_t base_count = best.focus.size();
+        for (const MatchStats::Kill& kill : st.kills) {
+            if (!kill.drowned || kill.victim_id == 0u || kill.killer != best.seat || kill.victim == best.seat) continue;
+            if (kill.turn < win_lo || kill.turn > win_hi) continue;
+            bool near_any = false;
+            for (size_t i = 0; i < base_count; ++i) {
+                if (distance(kill.tile_x, kill.tile_y, best.focus[i].x, best.focus[i].y) <= kClusterRadius) {
+                    near_any = true;
+                    break;
+                }
+            }
+            if (!near_any) continue;
+            MatchReport::Play::Focus f{kill.turn, kill.tile_x, kill.tile_y, 12, true};
+            f.kind = MatchReport::Play::FocusKind::Drown;
+            f.subject_id = kill.victim_id;
+            f.actor_id = kill.killer_id;
+            f.lethal = true;
+            f.vis_end_turn = kill.turn;
+            f.vis_start_turn = (kill.fatal_start_turn > 0u && kill.fatal_start_turn <= kill.turn)
+                ? kill.fatal_start_turn
+                : (kill.turn > 55u ? kill.turn - 55u : 0u);
+            f.death_start_turn = (kill.death_start_turn > 0u && kill.death_start_turn <= kill.turn)
+                ? kill.death_start_turn
+                : (kill.turn > 45u ? kill.turn - 45u : 0u);
+            best.focus.push_back(f);
+            added_drown = true;
+        }
+        if (added_drown) {
+            std::stable_sort(best.focus.begin(), best.focus.end(),
+                             [](const MatchReport::Play::Focus& a, const MatchReport::Play::Focus& b) {
+                                 return a.turn < b.turn;
+                             });
         }
     }
     return best;

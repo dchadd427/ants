@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "ants_app/match_report.hpp"
 #include "ants_app/screen_layout.hpp"
 
 namespace ants::assets {
@@ -143,11 +144,14 @@ bool scorecard_row_is_quitter(const ScorecardModal& modal, size_t index) noexcep
 /// never ties with non-standing rows.
 size_t scorecard_row_rank(const ScorecardModal& modal, size_t index) noexcept;
 
-/// Pure formatting helpers shared by the 3D Scorecard views.
+/// Pure formatting helpers shared by the 3D Scorecard views and Play of the Game banner.
 std::string scorecard_grouped_number(int64_t value);
 std::string scorecard_format_clock(uint32_t turns);
 std::string scorecard_subtitle(const ScorecardModal& modal);
 std::string scorecard_kills_label(uint32_t kills);
+std::string scorecard_play_headline(const MatchReport::Play& play,
+                                    const std::string& player_name,
+                                    bool include_duration = true);
 std::string scorecard_thief_detail(const ScorecardModal& modal);
 
 /// Renders the complete 3D Scorecard (live 3D podium stage, frosted-glass panels, live 3D .glb ant portraits).

@@ -282,12 +282,37 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
                     // A bomb throws its victim in the blast clip. A wall starts a one-tile hit
                     // flight on the burning tile. Require actual enemy damage for both.
                     if (source < kSeats && source != snap.player_id) {
+                        for (const sim::AntSnapshot& cand : ants) {
+                            if (cand.player_id != source) continue;
+                            try {
+                                const sim::AntUnit& attacker = engine.get_unit(cand.id);
+                                if (attacker.pending_victim == snap.id) {
+                                    ant.last_attacker_id = cand.id;
+                                    break;
+                                }
+                            } catch (const std::runtime_error&) {
+                            }
+                        }
                         const bool bomb = snap.action == sim::AntUnit::kActionBlast;
                         if (bomb || (snap.action == sim::AntUnit::kActionHit &&
                                      engine.has_fire_at(sim::TileCoord{snap.tile_x, snap.tile_y}))) {
-                            stats_.traps.push_back({turns, source, snap.tile_x, snap.tile_y, bomb});
+                            MatchStats::Trap trap{turns, source, snap.tile_x, snap.tile_y, bomb};
+                            trap.victim_id = snap.id;
+                            trap.lethal = (snap.hp == 0u);
+                            ant.last_trap = static_cast<int32_t>(stats_.traps.size());
+                            stats_.traps.push_back(trap);
                         }
                     }
+                    if (ant.hit_count == 0u || turns > ant.hit_turns[ant.hit_count - 1u] + 3u) {
+                        if (ant.hit_count < ant.hit_turns.size()) {
+                            ant.hit_turns[ant.hit_count++] = turns;
+                        } else {
+                            ant.hit_turns[0] = ant.hit_turns[1];
+                            ant.hit_turns[1] = ant.hit_turns[2];
+                            ant.hit_turns[2] = turns;
+                        }
+                    }
+                    if (snap.hp == 0u && ant.fatal_start_turn == 0u) ant.fatal_start_turn = turns;
                     if (ant.hit_bucket != turns / MatchStats::kSampleTurns) {          // (once for an ant in a bucket: a fight that goes on does not make a bigger one)
                         ant.hit_bucket = turns / MatchStats::kSampleTurns;
                         count(MatchStats::Action::Hit, turns);
@@ -311,6 +336,9 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
                         ++stats_.food_trips[snap.player_id];
                         stats_.food_points[snap.player_id] += snap.carried_points;
                     } else {
+                        if (ant.raid >= 0 && static_cast<size_t>(ant.raid) < stats_.raids.size()) {
+                            stats_.raids[static_cast<size_t>(ant.raid)].end_turn = turns;
+                        }
                         ant.loot = ant.raid;                            // (the loot of the raid it began; empty hands after a raid on a hill with no points never come here)
                         ant.raid = -1;
                     }
@@ -331,8 +359,26 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
                     }
                     ant.raid = static_cast<int32_t>(stats_.raids.size());
                     stats_.raids.push_back(MatchStats::Raid{turns, snap.player_id, snap.target_team_id, points, snap.tile_x, snap.tile_y});
+                    stats_.raids.back().thief_id = snap.id;
                     count(MatchStats::Action::Theft, turns);
+                } else if (snap.target_team_id >= kSeats && ant.target_team < kSeats && ant.raid >= 0) {
+                    if (static_cast<size_t>(ant.raid) < stats_.raids.size() && stats_.raids[static_cast<size_t>(ant.raid)].end_turn == 0u) {
+                        stats_.raids[static_cast<size_t>(ant.raid)].end_turn = turns;
+                    }
                 }
+            }
+            const bool in_death_clip =
+                snap.action == sim::AntUnit::kActionDeath ||
+                snap.action == sim::AntUnit::kActionDrown ||
+                snap.state == sim::UnitState::Dead ||
+                snap.state == sim::UnitState::Drowning ||
+                snap.is_drowning;
+            if (in_death_clip && ant.death_start_turn == 0u) {
+                ant.death_start_turn = turns;
+                if (ant.fatal_start_turn == 0u) ant.fatal_start_turn = turns;
+            } else if (snap.hp > 0u && !in_death_clip) {
+                ant.fatal_start_turn = 0u;
+                ant.death_start_turn = 0u;
             }
             Work work = Work::None;                                     // what a Fire Ant or a Swimmer has done since the last look: a fire put out, a bridge built or dug away
             int32_t work_x = 0, work_y = 0;
@@ -360,6 +406,18 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
             kill.victim_type = ant.own_type;
             kill.tile_x = ant.tile_x;
             kill.tile_y = ant.tile_y;
+            kill.victim_id = static_cast<uint32_t>(id);
+            kill.killer_id = ant.last_attacker_id;
+            kill.fatal_start_turn = ant.fatal_start_turn;
+            kill.death_start_turn = ant.death_start_turn;
+            kill.recent_hits = ant.hit_turns;
+            kill.recent_hit_count = ant.hit_count;
+            if (ant.last_trap >= 0 && static_cast<size_t>(ant.last_trap) < stats_.traps.size()) {
+                MatchStats::Trap& tr = stats_.traps[static_cast<size_t>(ant.last_trap)];
+                if (tr.victim_id == kill.victim_id && turns >= tr.turn && turns - tr.turn <= 80u) {
+                    tr.lethal = true;
+                }
+            }
             if (ant.thief) {                                            // (what it was doing at its last look: raiding a hill, carrying the loot of a raid)
                 if (ant.target_team < kSeats) kill.raid_on = ant.target_team;
                 if (ant.loot >= 0) {

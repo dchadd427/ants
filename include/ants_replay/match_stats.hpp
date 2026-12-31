@@ -71,6 +71,13 @@ struct MatchStats {
         bool carried_loot{false};
         uint8_t mates_near{0};
         int32_t loot_points{0};
+        // Presentation-only animation timeline for Play of the Game playback (never affects official scoring or hashes).
+        uint32_t victim_id{0};
+        uint32_t killer_id{0};
+        uint32_t fatal_start_turn{0};                      // tick when victim HP first dropped to 0 (0 = synthetic/unknown)
+        uint32_t death_start_turn{0};                      // tick when victim entered death/drown clip (0 = synthetic/unknown)
+        std::array<uint32_t, 3> recent_hits{};             // up to 3 most recent damage ticks (including fatal hit)
+        uint8_t recent_hit_count{0};
     };
     /// A Thief started to raid a hill; `points` is the loot that the raid took (the hill lost it, the thief carried it off: 0 for a hill with nothing); `tile_x` / `tile_y` the tile the thief stood on when the raid began;
     /// `got_home` is true once the thief banked this raid's loot at its own hill.
@@ -82,6 +89,8 @@ struct MatchStats {
         int32_t tile_x{0};
         int32_t tile_y{0};
         bool got_home{false};
+        uint32_t thief_id{0};                              // ant id of the raiding Thief (0 = synthetic)
+        uint32_t end_turn{0};                              // tick when raid finished and loot was picked up (0 = synthetic/unfinished)
     };
     bool ok{false};                                        // false: the pass could not count this match (`why`); nothing below is to be believed
     std::string why;
@@ -95,6 +104,8 @@ struct MatchStats {
         uint8_t owner;
         int32_t tile_x, tile_y;
         bool bomb; // false for a Fire Wall hit
+        uint32_t victim_id{0};                             // ant id hit by this bomb/fire trap (0 = synthetic)
+        bool lethal{false};                                // true when this blast/fire killed the victim
     };
     std::vector<Trap> traps;
     std::vector<Kill> kills;                               // in the order they happened
@@ -173,6 +184,12 @@ private:
         int32_t raid{-1};                                  // (a Thief) the entry of `raids` of its latest raid, until its loot is picked up
         int32_t loot{-1};                                  // (a Thief) the entry of `raids` whose loot it carries
         bool thief{false};                                 // it is a Thief (what it IS, as the world shows it: a Worker on a map whose default ant is the Thief is one) at the last look
+        uint32_t last_attacker_id{0};                      // latest enemy attacker id observed swinging at this ant
+        uint32_t fatal_start_turn{0};                      // tick when HP first reached 0
+        uint32_t death_start_turn{0};                      // tick when death/drown animation began
+        std::array<uint32_t, 3> hit_turns{};               // rolling 3 most recent damage ticks
+        uint8_t hit_count{0};
+        int32_t last_trap{-1};                             // latest stats_.traps entry that hit this ant
     };
     void count(MatchStats::Action kind, uint32_t turns, uint32_t events = 1);
     void track_bombs(sim::SimulationEngine& engine, uint32_t turns, uint32_t planted, uint32_t defused, const std::vector<sim::AntSnapshot>& ants);

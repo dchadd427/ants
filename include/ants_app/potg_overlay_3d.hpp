@@ -18,7 +18,8 @@ struct PotgOverlayState {
     bool auto_triggered{false};  // Automatic post-match playback vs. a manual Watch replay.
     uint8_t team_id{0u};
     std::string player_name;
-    std::string summary_line;
+    std::string summary_line;    // Detailed highlight summary shown on the loading veil.
+    std::string banner_summary;  // Verbatim scoreboard POTG headline shown in the top playback banner.
     std::string clock_label;
     float progress{0.0f};        // Fraction of the highlight clip played (0..1).
     float load_progress{0.0f};   // Fraction of the pre-clip seek completed (0..1).
