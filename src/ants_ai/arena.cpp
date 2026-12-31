@@ -26,7 +26,13 @@ struct Recorder {
     const uint64_t* steps{nullptr};
     const sim::SimulationEngine* sim{nullptr};
     CantGoTally* tally{nullptr};
+    MovementObserver* observer{nullptr};                 // (with the engine it reads: the observer asks the units, which only a mutable engine lends)
+    sim::SimulationEngine* engine{nullptr};
+    void before(const sim::Command& c) const {
+        if (observer != nullptr) observer->before_command(*engine, c);
+    }
     void applied(const sim::Command& c) const {
+        if (observer != nullptr) observer->after_command(*engine, c);
         if (log != nullptr) log->push_back(RecordedCommand{*steps, sim->current_tick(), c});
         if (tally != nullptr) tally->command(c, sim->current_tick());
         if (tally != nullptr && c.type == sim::CommandType::GroupSpecial && !c.ants.empty()) {       // a Swimmer's dig: the special order onto a water tile that holds no bridge yet
@@ -42,6 +48,7 @@ class DirectSink final : public sim::CommandSink {
 public:
     DirectSink(sim::SimulationEngine& sim, Recorder rec) : sim_(sim), rec_(rec) {}
     sim::CommandResult submit(const sim::Command& c) override {
+        rec_.before(c);
         const sim::CommandResult r = sim_.apply_command(c);
         rec_.applied(c);
         return r;
@@ -81,6 +88,7 @@ public:
         pending_ = std::move(later);
         sim::canonical_order(due);
         for (const sim::Command& c : due) {
+            rec_.before(c);
             sim_.apply_command(c);
             rec_.applied(c);
         }
@@ -604,11 +612,16 @@ ArenaResult play_match(const ArenaSpec& spec) {
     IdleTally idle_tally;
     StuckTally stuck_tally;
     IntruderTally intruder_tally;
+    MovementObserver observer;
+    BankSplit bank;
+    bank.start(sim);
     Recorder rec;
     rec.log = spec.record ? &out.log : nullptr;
     rec.steps = &steps;
     rec.sim = &sim;
     rec.tally = &tally;
+    rec.observer = spec.observe ? &observer : nullptr;
+    rec.engine = &sim;
     DirectSink direct(sim, rec);
     DelayedSink delayed(sim, spec.latency_ticks, rec);
     sim::CommandSink& sink = spec.latency_ticks == 0 ? static_cast<sim::CommandSink&>(direct) : static_cast<sim::CommandSink&>(delayed);
@@ -636,6 +649,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         sim.tick();
         ++steps;                                         // the call that ends the match does not advance current_tick(): count the calls
         ledger.sample(sim);
+        if (spec.observe) bank.sample(sim);
         if (spec.latency_ticks != 0) delayed.flush();
         controller.on_tick(sim);
         // nobody polls the news and audio queues here, and they would grow for the whole match: empty them every tick (and count what they held)
@@ -645,6 +659,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         idle_tally.scan(sim);
         stuck_tally.scan(sim);
         intruder_tally.scan(sim);
+        if (spec.observe) observer.after_tick(sim);
         if (sim.current_tick() % kFlowerScanPeriod == 0) {
             drop_tally.scan(sim);                       // (before the flower tally: both read the types of the last look)
             flowers.scan(sim);
@@ -666,6 +681,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
     out.landings = flowers.landings();
     out.drops = drop_tally.drops();
     out.stuck = stuck_tally.episodes();
+    out.walk_reset_episodes = observer.episodes();
     out.last_food = idle_tally.last_food();
     for (size_t k = 1; k < out.landed.size(); ++k) out.landed[k] = flowers.landed(static_cast<sim::AntType>(k));
     {
@@ -762,6 +778,18 @@ ArenaResult play_match(const ArenaSpec& spec) {
         r.intrusions = intruder_tally.seat(b.seat).intrusions;
         r.intruder_ticks = intruder_tally.seat(b.seat).intruder_ticks;
         r.intruder_kills = intruder_tally.seat(b.seat).intruder_kills;
+        const MovementObserver::Seat& seen = observer.seat(b.seat);
+        r.walk_resets = seen.walk_resets;
+        r.walk_reset_events = seen.walk_reset_events;
+        r.walk_reset_warnings = seen.walk_reset_warnings;
+        r.walk_reset_bursts = seen.walk_reset_bursts;
+        r.walk_reset_exempt = seen.walk_reset_exempt;
+        r.stalls_40t = seen.stalls_40t;
+        r.stalls_40t_ticks = seen.stalls_40t_ticks;
+        r.food_banked = bank.food(b.seat);
+        r.steal_banked = bank.steal(b.seat);
+        r.steal_debt = bank.debt(b.seat);
+        r.bank_netted = bank.netted(b.seat);
         r.stats = controller.stats(b.seat);
         out.seats.push_back(r);
     }

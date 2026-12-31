@@ -495,6 +495,9 @@ void selftest_wiring(SelfTest& t, const LoadedMap& tiny) {
             {"decisions", [](ai::ArenaResult& r) { ++r.seats[0].stats.decisions; }},
             {"rejected", [](ai::ArenaResult& r) { ++r.seats[1].stats.rejected; }},
             {"stalls", [](ai::ArenaResult& r) { ++r.seats[0].stalls; }},
+            {"walk resets", [](ai::ArenaResult& r) { ++r.seats[1].walk_reset_events; }},
+            {"40-tick stalls", [](ai::ArenaResult& r) { ++r.seats[0].stalls_40t_ticks; }},
+            {"food banked", [](ai::ArenaResult& r) { ++r.seats[1].food_banked; }},
             {"can't-go reactions", [](ai::ArenaResult& r) { ++r.seats[0].cantgo; }},
             {"first can't-go reactions", [](ai::ArenaResult& r) { ++r.seats[1].cantgo_began; }},
             {"orders", [](ai::ArenaResult& r) { ++r.seats[1].orders; }},
@@ -723,7 +726,7 @@ void selftest_tool(SelfTest& t) {
     t.check(!text.empty() && JsonChecker(text).valid() && JsonReader(text).parse(tree), "the report file is there, valid JSON, and reads back");
     const JsonValue* matches = tree.get("matches");
     const JsonValue* summary = tree.get("summary");
-    t.check(tree.get("tool") != nullptr && tree.get("tool")->text == "bot_arena" && tree.get("format") != nullptr && tree.get("format")->u64() == 11 && matches != nullptr && matches->items.size() == 1 &&
+    t.check(tree.get("tool") != nullptr && tree.get("tool")->text == "bot_arena" && tree.get("format") != nullptr && tree.get("format")->u64() == 12 && matches != nullptr && matches->items.size() == 1 &&
                 summary != nullptr && summary->get("matches") != nullptr && summary->get("matches")->u64() == 1 && summary->get("failures") != nullptr && summary->get("failures")->u64() == 0,
             "the tool, the format and the summary");
     // the numbers of the report are the numbers of the match: play the same match in-process and compare every field
@@ -751,7 +754,8 @@ void selftest_tool(SelfTest& t) {
                         num("orders") == r.orders && num("attack_orders") == r.attack_orders && num("bombs_planted") == r.bombs_planted && num("fires_lit") == r.fires_lit && num("refused_orders") == r.refused_orders && num("cantgo") == r.cantgo && num("cantgo_began") == r.cantgo_began &&
                         num("took_at_flowers") == r.took_at_flowers && s.get("took") != nullptr && s.get("took")->get("fire") != nullptr && s.get("took")->get("fire")->u64() == r.took[2] &&
                         num("released") == r.stats.released && num("intents") == r.stats.intents && num("expired") == r.stats.expired && num("rejected") == r.stats.rejected &&
-                        s.get("bot") != nullptr && s.get("bot")->text == spec_text(r.spec) && s.get("runs") != nullptr && s.get("runs")->text == r.runs;
+                        s.get("bot") != nullptr && s.get("bot")->text == spec_text(r.spec) && s.get("runs") != nullptr && s.get("runs")->text == r.runs && s.get("observer") != nullptr &&
+                        s.get("observer")->get("food_banked") != nullptr && s.get("observer")->get("food_banked")->u64() == r.food_banked && r.food_banked + r.steal_banked == r.banked + r.bank_netted;
         }
         const JsonValue* replay = m.get("replay");
         fields_ok = fields_ok && replay != nullptr && replay->get("ok") != nullptr && replay->get("ok")->b && replay->get("commands") != nullptr && replay->get("commands")->u64() > 20;

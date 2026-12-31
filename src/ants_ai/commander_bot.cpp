@@ -173,7 +173,10 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
     if (detoured) *detoured = false;
     auto& c = intent.command;
     const auto reject = [&](const char* why) {
-        if (trace) emit_bot_trace_suppress(*trace, v.tick(), v.seat(), why, c);
+        if (trace) {
+            emit_bot_trace_suppress(*trace, v.tick(), v.seat(), why, c);
+            trace_reject = why;
+        }
         return false;
     };
     if (pending || v.tick() < next_click) return reject("attention");
@@ -384,11 +387,23 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
     const int32_t req_leash = pending_attack_leash;
     pending_attack_anchor = Tile{-1, -1};
     pending_attack_leash = 0;
-    if (!out.intents().empty() || !resolve_click(v, intent, &detoured)) return false;
+    std::vector<uint32_t> proposed;                          // (Issue #794 provenance: copied only while tracing)
+    if (trace) {
+        proposed = intent.command.ants;
+        trace_reject = nullptr;
+    }
+    const bool busy = !out.intents().empty();
+    if (busy || !resolve_click(v, intent, &detoured)) {
+        if (trace) trace_decision(v, intent, proposed, busy ? "look_busy" : (trace_reject != nullptr ? trace_reject : "rejected"), detoured);
+        return false;
+    }
     const auto& c = intent.command;
     last_issued_ants = c.ants;
     if (intent.chain) {
-        if (!batch || intent.step || c.ants.size() != 1) return false;
+        if (!batch || intent.step || c.ants.size() != 1) {
+            if (trace) trace_decision(v, intent, proposed, "chain", detoured);
+            return false;
+        }
         // One pilot crossing a straight token row. Validate each click at
         // this look and keep the selection locked until every fate arrives.
         std::vector<ChainStep> clicks;
@@ -396,10 +411,16 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
             if (item.chain != intent.chain) continue;
             const auto& step = item.command;
             if (step.type != sim::CommandType::GroupMove || step.ants != c.ants || item.step != clicks.size() ||
-                (item.step && (!item.gap_lo || !valid_click(v, item)))) return false;
+                (item.step && (!item.gap_lo || !valid_click(v, item)))) {
+                if (trace) trace_decision(v, intent, proposed, "chain", detoured);
+                return false;
+            }
             clicks.push_back({{step.tile_x, step.tile_y}, item.pickup, item.gap_lo, item.gap_hi});
         }
-        if (releases.size() + clicks.size() > params.apm) return false;
+        if (releases.size() + clicks.size() > params.apm) {
+            if (trace) trace_decision(v, intent, proposed, "chain_apm", detoured);
+            return false;
+        }
         out.chain(c.ants.front(), clicks, intent.priority);
         chain_left = clicks.size();
     } else {
@@ -442,7 +463,32 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
     }
     if (!preserve_focus) focus = c.ants;
     pending = true;
+    if (trace) trace_decision(v, intent, proposed, nullptr, detoured);
     return true;
+}
+
+void CommanderBot::State::trace_decision(const BotView& v, const Intent& intent, const std::vector<uint32_t>& proposed, const char* reason, bool detoured) const {
+    BotTraceDecision d;
+    d.tick = v.tick();
+    d.seat = v.seat();
+    d.step = trace_step;
+    d.outcome = reason == nullptr ? "admitted" : "rejected";
+    d.reason = reason == nullptr ? "ok" : reason;
+    d.type = intent.command.type;
+    d.x = intent.command.tile_x;
+    d.y = intent.command.tile_y;
+    d.proposed = proposed;
+    if (reason == nullptr) d.admitted = intent.command.ants;
+    d.priority = static_cast<uint8_t>(intent.priority);
+    d.follow_up = intent.follow_up;
+    d.volley = intent.volley;
+    d.chain = intent.chain;
+    d.pickup = intent.pickup;
+    d.pickup_path = intent.pickup ? (trace_pickup_path != nullptr ? trace_pickup_path : trace_step) : "";
+    d.detoured = detoured;
+    d.defend_until = defend_until;
+    d.defending = v.tick() < defend_until;
+    emit_bot_trace_decision(*trace, d);
 }
 
 void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
@@ -580,14 +626,17 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
         s.deny_after = v.tick() + longest + 2u;
     }
     if (!v.has_grid() || !v.map()) return;
+    if (s.trace) s.trace_step = "none";                      // (Issue #794 provenance only)
     s.run(v, orders);
     // The 187 hill is closed and its rally clicks only spent the fight budget.
     // Phase 22: a 2v2 colony on open ground spends those clicks on its ants instead. Bridged and sealed maps keep
     // them (ISLANDS 2v2, seeds 31-90: 28 of 120 with them, 21 without).
     const bool opening_island = s.island_token_map && s.sealed && v.tick() < 1200u;
     if (!opening_island && orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
-        v.game_mode() != sim::GameMode::Kills187 && (v.ally() >= sim::MAX_PLAYERS || s.sealed || s.connected))
+        v.game_mode() != sim::GameMode::Kills187 && (v.ally() >= sim::MAX_PLAYERS || s.sealed || s.connected)) {
+        if (s.trace) s.trace_step = "hill_points";
         s.hill_points(v, orders);
+    }
     // Issue #242 / Phase 26.5: Hard-bot real mud-humping (MudHump) parity in CommanderBot.
     // Runs every look so tile-entry timestamps, move goals, and token headroom stay synchronized, while passing
     // an all-excluded ledger whenever CommanderBot is busy or another ant needs Gate/Harvest/Combat attention

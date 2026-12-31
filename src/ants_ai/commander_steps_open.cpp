@@ -117,7 +117,12 @@ bool CommanderBot::State::step_combat(const BotView& v, Orders& out) { return co
 bool CommanderBot::State::step_contest_harvest(const BotView& v, Orders& out) { return contest_harvest(v, out); }
 bool CommanderBot::State::step_playbook_guard(const BotView& v, Orders& out) { return params.playbooks && playbook_guard(v, out); }
 // Phase 22: a duel Worker near a Bomber hat takes it. Phase 21: put a free Bomber to work.
-bool CommanderBot::State::step_bomber_meta(const BotView& v, Orders& out) { return grab_bomber(v, out) || bomber_meta(v, out); }
+bool CommanderBot::State::step_bomber_meta(const BotView& v, Orders& out) {
+    if (trace) trace_pickup_path = "grab_bomber";            // (provenance only: the path that authorises a hat click)
+    const bool grabbed = grab_bomber(v, out);
+    if (trace) trace_pickup_path = nullptr;
+    return grabbed || bomber_meta(v, out);
+}
 
 // Each specialist role (Bomber, Thief, Fire Ant, Swimmer, escort) works its own site.
 bool CommanderBot::State::step_specialists(const BotView& v, Orders& out) {

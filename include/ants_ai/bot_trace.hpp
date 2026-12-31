@@ -12,6 +12,8 @@
 //   "look"     per-look tactical snapshot (phases, standing, wants, per-ant tasks/HP/retreat state, task transitions, candidate signals, proposed intents)
 //   "suppress" an intent dropped internally inside StandardBot (reach_guard, refusal_memory, score_discipline_*) with exact reason code
 //   "command"  command fate emitted by BotController (sent, filtered, expired, pruned, superseded, rejected) with exact reason code
+//   "decision" CommanderBot click provenance (Issue #794): the step of the look that proposed the click, the ants it proposed and the ants it admitted, the outcome and
+//              its reason, the target, the urgency and follow-up flags, the defend_until clock, and for a power-up click the path that authorised it
 
 #include <array>
 #include <cstdint>
@@ -157,6 +159,29 @@ struct BotTraceLook {
     std::vector<BotTraceIntent> proposed;
 };
 
+/// One click that a CommanderBot step proposed (State::issue), admitted or not
+struct BotTraceDecision {
+    uint64_t tick{0};
+    uint8_t seat{0};
+    const char* step{"none"};                  // the row of the look's step table that proposed it
+    const char* outcome{"admitted"};           // "admitted" or "rejected"
+    const char* reason{"ok"};                  // why it was rejected (the resolve_click reasons, "look_busy", "chain"), "ok" when admitted
+    sim::CommandType type{sim::CommandType::None};
+    int32_t x{0};
+    int32_t y{0};
+    std::vector<uint32_t> proposed;
+    std::vector<uint32_t> admitted;            // empty when rejected
+    uint8_t priority{1};
+    bool follow_up{false};
+    bool volley{false};
+    uint32_t chain{0};
+    bool pickup{false};
+    const char* pickup_path{""};               // for a power-up click: "pickup", "claim_adjacent", "utility", "team_supplies", "grab_bomber", or the step that proposed it
+    bool detoured{false};
+    uint64_t defend_until{0};
+    bool defending{false};                     // tick < defend_until
+};
+
 const char* bot_trace_task_name(uint32_t task_id) noexcept;
 const char* bot_trace_cmd_name(sim::CommandType type) noexcept;
 const char* bot_trace_ant_type_name(sim::AntType type) noexcept;
@@ -167,5 +192,6 @@ void emit_bot_trace_look(BotTraceSink& sink, const BotTraceLook& look);
 void emit_bot_trace_suppress(BotTraceSink& sink, uint64_t tick, uint8_t seat, const char* reason, const sim::Command& cmd);
 void emit_bot_trace_command(BotTraceSink& sink, uint64_t tick, uint8_t seat, const char* fate, const char* reason, const sim::Command& cmd);
 void emit_bot_trace_replay_cmd(BotTraceSink& sink, uint64_t tick, uint8_t seat, const char* status, const sim::Command& cmd);
+void emit_bot_trace_decision(BotTraceSink& sink, const BotTraceDecision& d);
 
 }  // namespace ants::ai

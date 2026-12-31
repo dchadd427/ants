@@ -18,8 +18,10 @@
 namespace ants::ai {
 
 bool CommanderBot::State::run_steps(const StepRow* rows, size_t count, const BotView& v, Orders& out) {
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < count; ++i) {
+        if (trace) trace_step = rows[i].name;                // (provenance only: no step reads it)
         if ((this->*rows[i].step)(v, out)) return true;
+    }
     return false;
 }
 

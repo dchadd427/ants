@@ -87,6 +87,7 @@ add_library(ants_ai STATIC
     worker_bot.cpp
     baselines.cpp
     arena.cpp
+    arena_observer.cpp
     bot_names.cpp
 )
 

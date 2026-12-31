@@ -454,4 +454,44 @@ void emit_bot_trace_replay_cmd(BotTraceSink& sink, uint64_t tick, uint8_t seat, 
     sink.write_line(out);
 }
 
+void emit_bot_trace_decision(BotTraceSink& sink, const BotTraceDecision& d) {
+    std::string out;
+    out.reserve(320u);
+    out += "{\"type\":\"decision\",\"tick\":";
+    out += std::to_string(d.tick);
+    out += ",\"seat\":";
+    out += std::to_string(static_cast<unsigned>(d.seat));
+    out += ",\"step\":";
+    append_json_string(out, d.step);
+    out += ",\"outcome\":";
+    append_json_string(out, d.outcome);
+    out += ",\"reason\":";
+    append_json_string(out, d.reason);
+    out += ",\"cmd\":";
+    append_json_string(out, bot_trace_cmd_name(d.type));
+    out += ",\"x\":";
+    out += std::to_string(d.x);
+    out += ",\"y\":";
+    out += std::to_string(d.y);
+    out += ",\"proposed\":";
+    append_ants_array(out, d.proposed);
+    out += ",\"admitted\":";
+    append_ants_array(out, d.admitted);
+    out += ",\"priority\":";
+    append_json_string(out, bot_trace_priority_name(d.priority));
+    out += d.follow_up ? ",\"follow_up\":true" : ",\"follow_up\":false";
+    out += d.volley ? ",\"volley\":true" : ",\"volley\":false";
+    out += ",\"chain\":";
+    out += std::to_string(d.chain);
+    out += d.pickup ? ",\"pickup\":true" : ",\"pickup\":false";
+    out += ",\"pickup_path\":";
+    append_json_string(out, d.pickup_path);
+    out += d.detoured ? ",\"detoured\":true" : ",\"detoured\":false";
+    out += ",\"defend_until\":";
+    out += std::to_string(d.defend_until);
+    out += d.defending ? ",\"defending\":true" : ",\"defending\":false";
+    out.push_back('}');
+    sink.write_line(out);
+}
+
 }  // namespace ants::ai

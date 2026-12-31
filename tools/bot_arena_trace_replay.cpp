@@ -4,6 +4,10 @@
 // strictly read-only shadow BotController on the selected seat(s) with a no-op CommandSink. Emits deterministic JSONL decision
 // telemetry ("look", "suppress", "command", plus "replay_cmd" for the actual recorded commands issued by traced seats) to
 // --bot-trace FILE or stdout without ever mutating the replayed simulation state.
+//
+// --observe-replay FILE plays a recorded .antsrep the same way (every hash checked) with the shared arena observer watching (include/ants_ai/arena_observer.hpp: walk resets,
+// 40-tick stalls, the bank split) and no bot at all, and prints one JSON object: per seat the observer's counters, the banked points (ScoreLedger) and the final score, and the
+// walk-reset streaks that reached a warning.
 
 #include <cstdint>
 #include <cstdio>
@@ -12,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "ants_ai/arena.hpp"
+#include "ants_ai/arena_observer.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/bot_trace.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -222,6 +228,87 @@ int run_trace_replay(const Options& o, const std::function<std::unique_ptr<ants:
                      rep.head.map_name.c_str(), max_turns, rep.total_turns, hashes_checked, traced.size(),
                      static_cast<unsigned long long>(written));
     }
+    return 0;
+}
+
+int run_observe_replay(const Options& o, FILE* out, FILE* err) {
+    using namespace ants;
+    std::vector<uint8_t> bytes;
+    std::string why;
+    if (!read_replay_file(o.observe_replay, bytes, why)) {
+        std::fprintf(err, "bot_arena --observe-replay: %s\n", why.c_str());
+        return 2;
+    }
+    replay::Replay rep;
+    if (!replay::decode(bytes.data(), bytes.size(), rep, why) || !replay::plays_here(rep.head)) {
+        std::fprintf(err, "bot_arena --observe-replay: %s\n", why.empty() ? replay::rules_refusal(rep.head).c_str() : why.c_str());
+        return 1;
+    }
+    if (rep.head.hash_period == 0 || rep.total_turns > replay::kMaxTurns) {
+        std::fprintf(err, "bot_arena --observe-replay: replay hash period or length is out of range\n");
+        return 1;
+    }
+    const std::string maps_dir = o.maps_dir.empty() ? (std::string(ORIGINAL_ASSETS_DIR) + "/Maps") : o.maps_dir;
+    assets::LevelData level;
+    if (!replay::load_map_or_embedded(rep, {maps_dir}, level, why)) {
+        std::fprintf(err, "bot_arena --observe-replay: %s\n", why.c_str());
+        return 1;
+    }
+    sim::SimulationEngine engine;
+    replay::begin_match(engine, rep, level, false);
+    std::vector<ai::TimedCommand> commands;
+    commands.reserve(rep.commands.size());
+    for (const auto& rc : rep.commands) commands.push_back(ai::TimedCommand{rc.turn, rc.command});
+    const uint32_t turns = (o.ticks > 0 && o.ticks < rep.total_turns) ? static_cast<uint32_t>(o.ticks) : rep.total_turns;
+    ai::MovementObserver observer;
+    ai::BankSplit bank;
+    ai::ScoreLedger ledger;
+    ledger.start(engine);
+    const uint32_t period = rep.head.hash_period;
+    uint32_t done = 0;
+    uint32_t hashes_checked = 0;
+    bool hash_ok = true;
+    ai::observe_commands(engine, commands, turns, observer, bank, [&](const sim::SimulationEngine& sim) {
+        ledger.sample(sim);
+        ++done;
+        if (done % period == 0 && done / period <= rep.hashes.size()) {
+            ++hashes_checked;
+            if (static_cast<uint32_t>(sim.state_hash().total & 0xFFFFFFFFu) != rep.hashes[done / period - 1u]) {
+                std::fprintf(err, "bot_arena --observe-replay: hash mismatch at turn %u\n", done);
+                hash_ok = false;
+                return false;
+            }
+        }
+        return true;
+    });
+    if (!hash_ok) return 1;
+    if (turns == rep.total_turns && rep.complete && engine.state_hash().total != rep.final_hash) {
+        std::fprintf(err, "bot_arena --observe-replay: final state hash mismatch\n");
+        return 1;
+    }
+    std::fprintf(out, "{\"tool\": \"bot_arena\", \"mode\": \"observe_replay\", \"map\": \"%s\", \"turns\": %u, \"total_turns\": %u, \"hashes_ok\": %u, \"seats\": [", rep.head.map_name.c_str(), turns,
+                 rep.total_turns, hashes_checked);
+    bool first = true;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (((static_cast<unsigned>(rep.head.roster) >> s) & 1u) == 0) continue;
+        const ai::MovementObserver::Seat& seen = observer.seat(s);
+        std::fprintf(out,
+                     "%s{\"seat\": %u, \"score\": %d, \"banked\": %u, \"raided\": %u, \"walk_resets\": %u, \"walk_reset_events\": %u, \"walk_reset_warnings\": %u, \"walk_reset_bursts\": %u, "
+                     "\"walk_reset_exempt\": %u, \"exempt\": {\"chain\": %u, \"melee\": %u, \"knockback\": %u, \"doorway\": %u, \"survival\": %u}, \"stalls_40t\": %u, \"stalls_40t_ticks\": %llu, "
+                     "\"food_banked\": %u, \"steal_banked\": %u, \"steal_debt\": %u, \"bank_netted\": %u}",
+                     first ? "" : ", ", static_cast<unsigned>(s), engine.get_player_score(s), ledger.banked(s), ledger.raided(s), seen.walk_resets, seen.walk_reset_events, seen.walk_reset_warnings,
+                     seen.walk_reset_bursts, seen.walk_reset_exempt, seen.exempt_by[1], seen.exempt_by[2], seen.exempt_by[3], seen.exempt_by[4], seen.exempt_by[5], seen.stalls_40t,
+                     static_cast<unsigned long long>(seen.stalls_40t_ticks), bank.food(s), bank.steal(s), bank.debt(s), bank.netted(s));
+        first = false;
+    }
+    std::fprintf(out, "], \"walk_reset_episodes\": [");
+    first = true;
+    for (const ai::MovementObserver::Episode& e : observer.episodes()) {
+        std::fprintf(out, "%s{\"seat\": %u, \"ant\": %u, \"x\": %d, \"y\": %d, \"first\": %llu, \"last\": %llu, \"resets\": %u, \"burst\": %s}", first ? "" : ", ",
+                     static_cast<unsigned>(e.seat), e.ant, e.x, e.y, static_cast<unsigned long long>(e.first), static_cast<unsigned long long>(e.last), e.resets, e.burst ? "true" : "false");
+        first = false;
+    }
+    std::fprintf(out, "]}\n");
     return 0;
 }
 

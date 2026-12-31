@@ -105,6 +105,12 @@ struct CommanderBot::State {
     CommanderParams params;
     Profile profile;
     BotTraceSink* trace;
+    // Issue #794 provenance (read only, written only while `trace` is set): the step-table row that runs, the pick-up path that wraps a power-up producer, and why the last
+    // click was refused (resolve_click is const: the reason is a note for the trace, never read by a decision)
+    const char* trace_step{"none"};
+    const char* trace_pickup_path{nullptr};
+    mutable const char* trace_reject{nullptr};
+    void trace_decision(const BotView& v, const Intent& intent, const std::vector<uint32_t>& proposed, const char* reason, bool detoured) const;
     BotRng rng;
     struct Zone {
         Tile anchor{}, enemy{};

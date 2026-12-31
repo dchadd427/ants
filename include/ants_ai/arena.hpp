@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "ants_ai/arena_observer.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/bot_trace.hpp"
@@ -189,6 +190,8 @@ struct ArenaSpec {
     std::function<void(const sim::SimulationEngine&)> on_tick;
     /// Optional read-only decision telemetry sink (null = off, zero overhead; never affects simulation hashes or bot choices).
     BotTraceSink* trace{nullptr};
+    /// The shared observer (arena_observer.hpp: walk resets, 40-tick stalls, the bank split). It only reads the engine; off leaves its fields 0 (the tests prove the match is the same)
+    bool observe{true};
 };
 
 /// What the arena counts of the ants that stand still, and of the endgame (docs/BOT_TACTICS.md, "When the food is gone"): per seat, from the engine's own state, looked at every 4th tick (each look
@@ -450,6 +453,19 @@ struct ArenaSeatResult {
     uint32_t intrusions{0};                    // the intruder tally (IntruderTally): enemy Fire and Bomber Ants that came into the seat's base, their ticks there, and the ones killed there
     uint64_t intruder_ticks{0};
     uint32_t intruder_kills{0};
+    /// The shared observer (MovementObserver, BankSplit: the same yardstick for every kind of bot): the rapid zero-tile walk resets, every counted reset, the streaks that reached a
+    /// warning and a burst, the resets an exemption took out; the 40-tick stalls and their ant-ticks; the banked points that were food and those that were loot (and a thief's debt)
+    uint32_t walk_resets{0};
+    uint32_t walk_reset_events{0};
+    uint32_t walk_reset_warnings{0};
+    uint32_t walk_reset_bursts{0};
+    uint32_t walk_reset_exempt{0};
+    uint32_t stalls_40t{0};
+    uint64_t stalls_40t_ticks{0};
+    uint32_t food_banked{0};
+    uint32_t steal_banked{0};
+    uint32_t steal_debt{0};
+    uint32_t bank_netted{0};                   // deposits that ScoreLedger's banked missed (a raid on the seat in the same tick): food_banked + steal_banked == banked + bank_netted
     ExpeditionResult expedition;
     MinerFlightResult miner_flight;
     IdleBatchResult idle_batch;
@@ -476,6 +492,7 @@ struct ArenaResult {
     uint64_t last_food{0};                     // the last look at which the food on the map fell (IdleTally::last_food); 0: no unit was ever taken
     std::vector<DropTally::Drop> drops;        // the power-ups that dead typed ants left (DropTally)
     std::vector<StuckTally::Episode> stuck;    // the first StuckTally::kMaxEpisodes stuck spans of the match
+    std::vector<MovementObserver::Episode> walk_reset_episodes;   // the first MovementObserver::kMaxEpisodes walk-reset streaks that reached a warning
     uint32_t landings{0};                      // the droplets of the flower droppers that landed (FlowerTally)
     std::array<uint32_t, 6> landed{};          // ... by the kind of ant they make (index = sim::AntType)
     std::vector<ArenaSeatResult> seats;        // in seat order

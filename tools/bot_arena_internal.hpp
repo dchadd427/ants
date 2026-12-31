@@ -42,6 +42,8 @@ struct Options {
     std::string save_replays;                      // a folder: every match is kept there as a replay (named like the game server's own, so that a server's list shows them)
     std::string bot_trace;                         // --bot-trace FILE: write deterministic JSONL decision telemetry (StandardBot + BotController)
     std::string trace_replay;                      // --trace-replay FILE: replay a .antsrep with read-only shadow bot decision tracing
+    std::string observe_replay;                    // --observe-replay FILE: replay a .antsrep with the shared observer (walk resets, 40-tick stalls, bank split) and print its JSON
+    bool no_observe{false};                        // --no-observe: play without the shared observer (its fields stay 0; the matches are the same, which --no-observe proves)
     unsigned threads{1};
     std::string out;
     bool quiet{false};
@@ -102,6 +104,8 @@ private:
 
 // Run the --trace-replay post-match replay diagnostic mode (tools/bot_arena_trace_replay.cpp)
 int run_trace_replay(const Options& o, const std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>& factory, FILE* out, FILE* err);
+// Run the --observe-replay mode (tools/bot_arena_trace_replay.cpp)
+int run_observe_replay(const Options& o, FILE* out, FILE* err);
 
 // The note of the report about the kinds of bots
 extern const char* const kKindsNote;

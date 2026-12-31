@@ -246,6 +246,8 @@ void print_usage(std::FILE* to) {
         "  --stuck-detail     after every match one STUCK line for each of the first stuck spans (when, seat, ant, place, state, order, what it holds): see docs/BOT_UNSTUCK.md\n"
         "  --swimmer-trace    one SWT line per seat after every match (Swimmers, score, idle ants, power-ups taken) and one SWL line (power-ups left on the ground): see the top of tools/bot_arena.cpp\n"
         "  --bot-trace FILE   write deterministic JSONL bot decision telemetry (look phases, ant tasks/transitions, candidates, command fates) to FILE\n"
+        "  --observe-replay FILE  play a .antsrep with the shared observer (walk resets, 40-tick stalls, bank split; include/ants_ai/arena_observer.hpp) and print its JSON\n"
+        "  --no-observe       play without the shared observer (the same matches, bit for bit; its report fields stay 0)\n"
         "  --save-replays DIR keep every match that was played as a replay file (.antsrep) in DIR, named as the game server names its own (ants-MAP-DATE-TIMEZ.antsrep; docs/REPLAYS.md): the\n"
         "                     players are \"Bot (Level)\". Pointed at the replay folder of a game server, the matches show in the site's list of matches (Matches) like any other\n"
         "  --threads N        matches at the same time (default 1)\n"
@@ -553,6 +555,10 @@ bool parse_args(const std::vector<std::string>& a, Options& o, std::string& err)
             if (o.out.empty()) { err = "--out needs a file name (an empty one, from an unset shell variable perhaps, is not 'no report': leave --out out for that)"; return false; }
         } else if (s == "--bot-trace") {
             if (!value("--bot-trace", o.bot_trace) || o.bot_trace.empty()) { err = "--bot-trace needs a file name"; return false; }
+        } else if (s == "--observe-replay") {
+            if (!value("--observe-replay", o.observe_replay) || o.observe_replay.empty()) { err = "--observe-replay needs a replay file"; return false; }
+        } else if (s == "--no-observe") {
+            o.no_observe = true;
         } else if (s == "--trace-replay") {
             if (!value("--trace-replay", o.trace_replay) || o.trace_replay.empty()) { err = "--trace-replay needs a replay file"; return false; }
         } else if (s == "--tune") {
@@ -707,7 +713,7 @@ bool same_match(const ai::ArenaResult& a, const ai::ArenaResult& b) {
             x.comparison.counters() != y.comparison.counters() || x.commander.counters() != y.commander.counters() || x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
             x.stats.released != y.stats.released || x.stats.expired != y.stats.expired || x.stats.pruned != y.stats.pruned || x.stats.superseded != y.stats.superseded ||
             x.stats.filtered != y.stats.filtered || x.stats.rejected != y.stats.rejected || x.stalls != y.stalls || x.cantgo != y.cantgo || x.cantgo_began != y.cantgo_began ||
-            x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || x.intrusions != y.intrusions || x.intruder_ticks != y.intruder_ticks || x.intruder_kills != y.intruder_kills || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
+            x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || x.intrusions != y.intrusions || x.intruder_ticks != y.intruder_ticks || x.intruder_kills != y.intruder_kills || x.walk_resets != y.walk_resets || x.walk_reset_events != y.walk_reset_events || x.walk_reset_warnings != y.walk_reset_warnings || x.walk_reset_bursts != y.walk_reset_bursts || x.walk_reset_exempt != y.walk_reset_exempt || x.stalls_40t != y.stalls_40t || x.stalls_40t_ticks != y.stalls_40t_ticks || x.food_banked != y.food_banked || x.steal_banked != y.steal_banked || x.steal_debt != y.steal_debt || x.bank_netted != y.bank_netted || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
             return false;
         }
     }
@@ -771,6 +777,7 @@ ai::ArenaSpec spec_of(const Options& o, const LoadedMap& m, const Job& j, bool r
     s.game_mode = o.game_mode;
     s.teams = o.teams;
     s.record = record;
+    s.observe = !o.no_observe;
     s.extra_kinds = {"commander", "aggressor", "aggressor2", "saboteur", "doser", "rival", "rusher", "gang", "gang2", "human", "predator", "turtle", "cager", "rusher6", "shover", "bombscreen", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
     for (const ai::BotSpec& b : j.bots) {
         if (b.kind.rfind("standard+", 0) == 0 || b.kind.rfind("commander+", 0) == 0) s.extra_kinds.push_back(b.kind);
@@ -1093,7 +1100,7 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
     JsonWriter j(&out);
     j.begin_object();
     j.field("tool", "bot_arena");
-    j.field("format", uint64_t{11});                                   // 2: banked and raided replace the engine's food_deposited, food_stolen and food_lost (never fed, always 0); 3: the can't-go counts per seat; 4: the flowers (landings per match, the power-ups taken per seat); 5: the expedition per seat; 6: the Bomber flight to the ring pile per seat; 7: the idle tally per seat, last_food and reachable_units_left per match; 8: the stuck tally per seat and the steals completed (idle.steals, idle.steal_points); 9: the idle ants of 10 seconds (idle.idle_long_ticks, idle.after_idle_long_ticks), the bridge tiles ordered (bridge_orders) and what the tasks of the idle batch did (idle_batch) per seat; 11: the intruder tally per seat (intruders: enemy Fire and Bomber Ants in the seat's base)
+    j.field("format", uint64_t{12});                                   // 2: banked and raided replace the engine's food_deposited, food_stolen and food_lost (never fed, always 0); 3: the can't-go counts per seat; 4: the flowers (landings per match, the power-ups taken per seat); 5: the expedition per seat; 6: the Bomber flight to the ring pile per seat; 7: the idle tally per seat, last_food and reachable_units_left per match; 8: the stuck tally per seat and the steals completed (idle.steals, idle.steal_points); 9: the idle ants of 10 seconds (idle.idle_long_ticks, idle.after_idle_long_ticks), the bridge tiles ordered (bridge_orders) and what the tasks of the idle batch did (idle_batch) per seat; 11: the intruder tally per seat (intruders: enemy Fire and Bomber Ants in the seat's base); 12: the shared observer per seat (observer: walk resets, 40-tick stalls, food_banked and steal_banked) and walk_reset_episodes per match
     j.field("note", kKindsNote);
     j.key("options");
     j.begin_object();
@@ -1153,6 +1160,21 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("others", uint64_t{d.others});
             j.field_signed("hill_dist", d.hill_dist);
             j.field("nearest", uint64_t{d.nearest});
+            j.end_object();
+        }
+        j.end_array();
+        j.key("walk_reset_episodes");                                       // the walk-reset streaks that reached a warning (MovementObserver::Episode): seat, ant, tile, first and last reset, resets, burst
+        j.begin_array();
+        for (const ai::MovementObserver::Episode& e : r.result.walk_reset_episodes) {
+            j.begin_object();
+            j.field("seat", uint64_t{e.seat});
+            j.field("ant", uint64_t{e.ant});
+            j.field_signed("x", e.x);
+            j.field_signed("y", e.y);
+            j.field("first", e.first);
+            j.field("last", e.last);
+            j.field("resets", uint64_t{e.resets});
+            j.field_bool("burst", e.burst);
             j.end_object();
         }
         j.end_array();
@@ -1233,6 +1255,20 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("looping", uint64_t{s.stuck_looping});
             j.field("blocked", uint64_t{s.stuck_blocked});
             j.field("carriers", uint64_t{s.stuck_carriers});
+            j.end_object();
+            j.key("observer");                                              // the shared observer (include/ants_ai/arena_observer.hpp): the same yardstick for every kind of bot
+            j.begin_object();
+            j.field("walk_resets", uint64_t{s.walk_resets});
+            j.field("walk_reset_events", uint64_t{s.walk_reset_events});
+            j.field("walk_reset_warnings", uint64_t{s.walk_reset_warnings});
+            j.field("walk_reset_bursts", uint64_t{s.walk_reset_bursts});
+            j.field("walk_reset_exempt", uint64_t{s.walk_reset_exempt});
+            j.field("stalls_40t", uint64_t{s.stalls_40t});
+            j.field("stalls_40t_ticks", s.stalls_40t_ticks);
+            j.field("food_banked", uint64_t{s.food_banked});
+            j.field("steal_banked", uint64_t{s.steal_banked});
+            j.field("steal_debt", uint64_t{s.steal_debt});
+            j.field("bank_netted", uint64_t{s.bank_netted});
             j.end_object();
             j.key("idle_batch");                                            // what the tasks of the idle batch did (docs/BOT_IDLE.md)
             j.begin_object();
@@ -1446,6 +1482,7 @@ void print_match(const std::vector<LoadedMap>& maps, const MatchReport& r) {
 
 // `factory` (null: the registry's bots) lets the self-test seat bots that the registry does not have
 int run_tool(const Options& o, const std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>& factory = nullptr) {
+    if (!o.observe_replay.empty()) return run_observe_replay(o, g_out, g_err);
     if (!o.trace_replay.empty()) return run_trace_replay(o, factory ? factory : std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>(arena_factory), g_out, g_err);
     // The report file is opened BEFORE the first match: a path that cannot be written is found in a moment, not after a run of hours
     std::vector<std::string> played = o.maps;       // (the owner's rule: nothing into the map library, nor over a map that is played, whether it was given as a path or as a name that is looked up; both options are asked before one file is opened)
