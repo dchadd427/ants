@@ -294,9 +294,6 @@ bool CommanderBot::State::hunt_torch(const BotView& v, GatedOrders& out) {
             if (fire_tile_blocked(v, a, e.tile) || !approach_safe(v, a, e)) continue;
             if (params.chase_leash && ((m.memory.shun_enemy == e.id && v.tick() < m.memory.shun_until) ||
                                        near_enemy_hill_danger(v, a, &e))) continue;
-            // Do not hijack a Combat Ant already walking closely at a different live combat target.
-            if (params.smart_clicks && a.state == sim::UnitState::Walking && m.memory.chase_target != 0 &&
-                m.memory.chase_target != e.id && d > 2) continue;
             ours += power(a);
             if (a.state != sim::UnitState::Attacking && ids.size() < profile.max_ants_per_command) ids.push_back(a.id);
         }
@@ -313,17 +310,10 @@ bool CommanderBot::State::hunt_torch(const BotView& v, GatedOrders& out) {
             if (ids.size() + ally_fighters < 2u) continue;
             if (base_backoff_active(v, e.team, e.tile, ids.size())) continue;
         }
-        if (params.smart_clicks && std::all_of(ids.begin(), ids.end(), [&](uint32_t id) {
-            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& u) { return u.id == id; });
-            return it != v.mine().end() && it->state == sim::UnitState::Walking &&
-                   members[id].memory.chase_target == e.id && v.tick() < members[id].memory.chase_started + 40u;
-        })) continue;
         Orders strike;
         strike.attack(ids, e.tile, Priority::Urgent, params.peel_defense != 0);
         if (!issue(v, out, strike.intents().front())) continue;
         target = e.id;
-        pursue_tile = e.tile;
-        pursue_tick = v.tick();
         ++stats.torch_hunts;
         torch_hunt_after = v.tick() + 40;
         return true;

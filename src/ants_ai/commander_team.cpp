@@ -397,8 +397,8 @@ bool CommanderBot::State::punish_rush(const BotView& v, GatedOrders& out) {
                 (params.peel_defense && v.tick() < m.memory.retreat_until) ||
                 fire_tile_blocked(v, a, e.tile) || guard_posted(v, a) ||   // (Stage 1C-R2: a HillGuard post holds)
                 pack.size() >= profile.max_ants_per_command) continue;
-            // An ant already walking at this rusher keeps its order; Stage 1C: so does any committed chase walk.
-            if ((!a.idle() && target == e.id) || (d > 1 && walk_held(v, a, &e))) continue;
+            // An ant already walking at this rusher keeps its order; gate filters committed walks centrally.
+            if (!a.idle() && target == e.id) continue;
             pack.push_back(a.id);
             odds += power(a);
         }

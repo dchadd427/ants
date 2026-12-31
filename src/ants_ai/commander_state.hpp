@@ -53,6 +53,52 @@ struct CommanderBot::State {
     using Type = sim::AntType;
     enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault, Escort };
     enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal, Guard };
+    // Commander R5: unified per-ant order commitment and closed 9-value interrupt policy (commander_policy.cpp).
+    enum class CommitKind : uint8_t { None, Move, Attack, Special, Chain, Stop };
+    enum class SpecialKind : uint8_t { None, Ignite, Extinguish, Plant, Defuse, Bridge, Raid };
+    enum class InterruptReason : uint8_t {
+        None,
+        Survival,
+        SelfDefense,
+        DoorstepRaid,
+        LethalFinish,
+        TargetInvalid,
+        LeashRecall,
+        TimedStep,
+        Stalled,
+    };
+    static const char* interrupt_reason_name(InterruptReason r) noexcept;
+    struct Commit {
+        CommitKind kind{CommitKind::None};
+        SpecialKind special{SpecialKind::None};
+        Tile goal{-1, -1};
+        Tile last_tile{-1, -1};
+        uint32_t victim_id{0};
+        uint8_t world_mask{0};
+        uint32_t chain_id{0};
+        bool pickup{false};
+        bool heal{false};
+        bool landing_stage{false};
+        bool holding{false};
+        uint64_t issued_tick{0};
+        uint64_t last_progress{0};
+    };
+    struct BlockBackoff {
+        bool active{false};
+        sim::CommandType type{sim::CommandType::None};
+        Tile goal{-1, -1};
+        Tile ant_tile{-1, -1};
+        const char* reason{nullptr};
+        uint64_t until{0};
+        uint64_t world_sig{0};
+    };
+    struct AdmitResult {
+        bool allowed{false};
+        const char* reject_reason{nullptr};
+        InterruptReason interrupt{InterruptReason::None};
+        bool is_continuation{false};
+        bool unreasoned{false};
+    };
     // Issue #701: who commands an ant at the harvest step of a look (economy()). Exactly one owner per ant: Harvest
     // lets HarvestTask click it; every other owner reserves it from the harvest (the first matching reason wins).
     enum class Owner : uint8_t {
@@ -112,14 +158,13 @@ struct CommanderBot::State {
             uint64_t cage_hold_since{};    // Phase 26.5: bounded d<=1 fire-cager surround hold start tick
             bool winning_engagement{};     // Phase 26.5: update_defense() winning 1v1 / finishing exemption
             Type last_type{Type::Worker};  // Phase 26.5b: ant type on last look (detect Bomber/Combat deaths)
-            // Issue #794 Stage 1C: the one walk commit of the chase producers (commander_policy.cpp)
-            uint64_t walk_commit{};        // look tick a chase/guard producer committed this ant's walk (0 = none)
-            Tile walk_tile{-1, -1};        // its tile on the last look (Stage 1C-R2: refreshed every look) ...
-            uint64_t walk_moved{};         // ... and the look tick it last advanced a tile (or the commit)
-            Tile walk_goal{-1, -1};        // the tile it was sent to (an order elsewhere ends the commit)
-            uint32_t walk_victim{};        // the enemy it was sent at (0 = a move)
-            bool walk_attack{};            // Stage 1C-R3: the committed order was a GroupAttack (not a move to walk_goal)
-            uint32_t staging_victim{};     // ... a pending stage_to() landing move at this victim (consumed by its fate)
+            // Commander R5: unified live commitment, pending replacement (promoted only on matching Fate::Sent),
+            // and 24-tick bounded backoff for static route/destination rejections.
+            Commit commit;
+            Commit pending_commit;
+            bool has_pending_commit{};
+            std::array<BlockBackoff, 6> backoffs{};
+            uint32_t backoff_next{};
             uint64_t guard_until{};        // Stage 1C-R3: the HillGuard lease at guard_post (survives a role change)
             Tile guard_post{-1, -1};
         } memory;
@@ -209,29 +254,37 @@ struct CommanderBot::State {
     MudHump mud_hump;
     bool bypass_detour_check{};
     bool allow_cage_fire{};
+    bool pending_heal_move{};
+    uint32_t pending_landing_victim{};
+    uint64_t cur_world_sig{};
     std::vector<uint32_t> last_issued_ants;   // the ants of the last admitted click (empty when issue() refused it)
-    Tile last_issued_tile{-1, -1};            // ... and its tile (after any detour)
-    bool last_issued_attack{};                // ... and whether it was a GroupAttack
-    // Issue #794 Stage 1C (commander_policy.cpp): one walk-commit and interruption policy shared by pursue(), combat()'s
-    // lone Defend, guard_hill(), step_rush_peel(), punish_rush() and hunt(), instead of a per-step reissue check each.
-    static constexpr uint64_t kWalkCommitTicks = 24;   // every click on a committed walk is held this long
-    static constexpr uint64_t kWalkRetryTicks = 40;    // then the identical click is held until this long with no tile advance
+    mutable std::vector<uint32_t> last_static_reject_ants;
+    mutable const char* last_static_reject_reason{nullptr};
+    // Commander R5 (commander_policy.cpp): single central per-ant admission & commitment policy.
+    static constexpr uint64_t kWalkCommitTicks = 24;   // minimum commitment window for walks and chases
+    static constexpr uint64_t kWalkRetryTicks = 40;    // stall retry window with no physical tile advance or work
     static constexpr uint64_t kGuardPostTicks = 40;    // a mound-exit HillGuard post holds this long without a new threat
+    static constexpr uint64_t kBlockBackoffTicks = 24; // bounded per-ant backoff for static rejections
     bool doorstep_raid(const BotView& v, const AntView& e) const;   // a Thief at our raid tile (<= 3) or leaving with loot
-    // The committed walk of `a` is kept against this order: an attack at `foe` (goal.x < 0) or a move to `goal`
-    bool walk_held(const BotView& v, const AntView& a, const AntView* foe, Tile goal = Tile{-1, -1}) const;
-    void commit_walks(const BotView& v, uint32_t victim);              // stamp the admitted last_issued_ants
+    static uint8_t special_world_mask(const BotView& v, Tile t);
+    static uint64_t compute_world_sig(const BotView& v);
+    SpecialKind classify_special(const BotView& v, const AntView& a, Tile t) const;
+    Commit build_commit(const BotView& v, const AntView& a, const Intent& intent, const AntView* foe) const;
+    void reconcile_commits(const BotView& v);
+    AdmitResult admit_ant(const BotView& v, const AntView& a, const Intent& intent, const AntView* foe,
+                          bool from_mud_hump = false) const;
+    bool is_committed(const BotView& v, uint32_t id) const;
+    bool is_committed_to(const BotView& v, uint32_t id, CommitKind kind, uint32_t victim_id = 0,
+                         Tile goal = Tile{-1, -1}) const;
+    bool can_admit(const BotView& v, const AntView& a, const Intent& intent, const AntView* foe = nullptr) const;
+    bool continues_victim(const BotView& v, uint32_t id, uint32_t victim_id) const;
     bool leash_bars(const BotView& v, const AntView& a, const AntView& e) const;   // shun/leash cooldown (doorstep excepted)
-    // Stage 1C-R2: the producers' one Urgent attack click at `victim` (commit: stamp its admitted walks). While it is
-    // resolved chase_victim names the victim and chases() tells resolve_click() whether an ant continues on it.
-    // Stage 1C-R3: `need` > 0 is the power the attackers left by resolve_click()'s filters must still bring.
-    bool chase(const BotView& v, GatedOrders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true,
+    bool chase(const BotView& v, GatedOrders& out, const std::vector<uint32_t>& ids, const AntView& victim,
                int32_t need = 0);
-    bool chases(const BotView& v, uint32_t id) const;
-    uint32_t chase_victim{};
     int32_t chase_need{};
     bool guard_posted(const BotView& v, const AntView& a) const;       // a HillGuard post holding while a Thief is at the door
     bool bomber_reserved(const BotView& v, const AntView& a, const AntView& foe) const;   // no melee poaching of a Bomber
+    void admit_mud_hump(const BotView& v, GatedOrders& out, Level level);
     static constexpr TaskId reserved = 2;
     HarvestTask harvest;
     AntLedger ledger;
@@ -325,8 +378,6 @@ struct CommanderBot::State {
     SquadPhase phase{SquadPhase::Assemble};
     uint64_t march_again{};
     uint32_t target{};
-    Tile pursue_tile{-1, -1};
-    uint64_t pursue_tick{};
     uint32_t solo_actor{}, solo_target{};
     uint64_t solo_tick{};
     std::map<Type, uint64_t> pickup_after;
@@ -630,17 +681,6 @@ struct CommanderBot::State {
     }
     bool approach_safe(const BotView& v, const AntView& a, const AntView& foe) const;
     Tile predicted_knock_land(const BotView& v, const AntView& e) const;
-    bool chasing_other(const BotView& v, const AntView& a, uint32_t enemy_id) const {
-        if (!params.smart_clicks || a.state != sim::UnitState::Walking) return false;
-        const auto it = members.find(a.id);
-        if (it == members.end()) return false;
-        const uint32_t ct = it->second.memory.chase_target;
-        if (ct == 0 || ct == enemy_id || v.tick() >= it->second.memory.chase_started + 35u) return false;
-        return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-            return e.id == ct && e.team != v.seat() && e.team != v.ally() && e.hp > 0 &&
-                   e.state != sim::UnitState::Dead && e.state != sim::UnitState::Drowning;
-        });
-    }
     bool can_reach_home(const BotView& v, const AntView& a) const;
     bool has_tight_home_fire_cage(const BotView& v) const;
     void update_fire_cage(const BotView& v);

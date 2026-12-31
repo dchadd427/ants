@@ -390,12 +390,6 @@ bool CommanderBot::State::step_cage_breach(const BotView& v, GatedOrders& out) {
         int32_t best_key = 1 << 20;
         for (const auto& a : v.mine()) {
             if (a.type != Type::Fire || !a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id)) continue;
-            const auto& m = members[a.id];
-            if (m.action == Action::Extinguish && m.site == cage_breach_tile &&
-                (a.state == sim::UnitState::Walking || v.tick() < m.retry)) {
-                chosen = nullptr;
-                break;
-            }
             const int32_t key = a.tile.chebyshev_dist(cage_breach_tile) + (a.holding ? 12 : 0);
             if (key < best_key) {
                 best_key = key;
@@ -460,8 +454,6 @@ bool CommanderBot::State::step_cage_breach(const BotView& v, GatedOrders& out) {
                 // Non-Fire ants cannot enter fire tiles to deal melee damage: only Combat Ants at d >= 2 approach to
                 // surround an active cager (so they strike the instant it steps off); never bounce Workers or d <= 1 ants.
                 if (fire_tile_blocked(v, a, caster->tile) && (a.type != Type::Combat || d <= 1)) continue;
-                if (m.memory.chase_target == caster->id && a.state == sim::UnitState::Walking) continue;
-                if (d > 2 && chasing_other(v, a, caster->id)) continue;
                 const int32_t role_rank = a.type == Type::Combat ? 0 : a.type == Type::Worker ? 1 : a.type == Type::Fire ? 3 : 2;
                 cands.emplace_back(role_rank * 100 + d, &a);
             }
@@ -495,8 +487,6 @@ bool CommanderBot::State::step_cage_breach(const BotView& v, GatedOrders& out) {
                 for (const auto& a : v.mine()) {
                     if (a.type != Type::Fire || !a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id)) continue;
                     auto& m = members[a.id];
-                    if (m.action == Action::Extinguish && m.site == fresh &&
-                        (a.state == sim::UnitState::Walking || v.tick() < m.retry)) break;
                     if (v.tick() < m.retry) continue;
                     Orders ext;
                     ext.special(a.id, fresh, Priority::Urgent);
@@ -1206,8 +1196,12 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, GatedOrders& out) {
         if (!dribble && (a.hp <= 2 || (a.type != Type::Worker && a.type != Type::Combat && a.hp < 4) || m.recovering ||
                          m.action == Action::Heal || v.tick() < m.memory.retreat_until)) continue;
         if (fire_tile_blocked(v, a, threat->tile) || bomber_reserved(v, a, *threat)) continue;   // Stage 1C: no Bomber poach
-        // Stage 1C-R2: a HillGuard post, or a walk committed at another enemy, neither answers nor counts.
-        if (guard_posted(v, a) || (dt > 2 && walk_held(v, a, threat) && m.memory.walk_victim != threat->id)) continue;
+        // Commander R5: read-only policy query excludes posted guards and differently committed ants before Worker backup (AI68.8/AI68.11).
+        Orders peel_prop;
+        peel_prop.attack({a.id}, threat->tile, Priority::Urgent, true);
+        if (guard_posted(v, a) ||
+            (!can_admit(v, a, peel_prop.intents().front(), threat) && !is_committed_to(v, a.id, CommitKind::Attack, threat->id)))
+            continue;
         if ((a.holding || a.carried_points) && struck.count(a.id) == 0 &&
             ((!fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4) ||
              (peel_threats.size() < 2u && !fire_caged && !dribble && a.hp > m.retreat_hp))) continue;
@@ -1270,7 +1264,12 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, GatedOrders& out) {
         for (const auto& d : defenders) {
             if (pack.size() >= profile.max_ants_per_command) break;
             const auto& a = *d.second;
-            if (a.tile.chebyshev_dist(threat->tile) > 2 && walk_held(v, a, threat)) continue;
+            Orders pack_prop;
+            pack_prop.attack({a.id}, threat->tile, Priority::Urgent, true);
+            if (!can_admit(v, a, pack_prop.intents().front(), threat)) {
+                if (is_committed_to(v, a.id, CommitKind::Attack, threat->id)) committed += power(a);
+                continue;
+            }
             const auto& m = members[a.id].memory;
             if (all_in_rush && a.idle() && m.combo_target == threat->id && v.tick() < m.combo_until) any_idle_chain = true;
             pack.push_back(a.id);
@@ -1283,7 +1282,7 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, GatedOrders& out) {
         pending_attack_anchor = home.entrance;
         pending_attack_leash = 14;
         const int32_t required_power = (!all_in_rush && !any_dribbled) ? std::max(1, foe_power - engaged_power) : 0;
-        if (!chase(v, out, pack, *threat, true, required_power)) return false;
+        if (!chase(v, out, pack, *threat, required_power)) return false;
         home_invasion_until = all_in_rush ? (v.tick() + 20u) : 0;
         rush_peel_after = v.tick() + (all_in_rush ? 24u : 60u);
         rush_peel_chain_after = v.tick() + 10u;
@@ -1455,20 +1454,15 @@ bool CommanderBot::State::rescue_ally(const BotView& v, GatedOrders& out) {
 
         pending_attack_anchor = victim.tile;
         pending_attack_leash = 10;
-        if (!chase(v, out, pack, foe, false)) continue;
+        if (!chase(v, out, pack, foe)) continue;
         rescue_after = v.tick() + 8u;
         bool has_combat = false;
         for (const uint32_t id : last_issued_ants) {
-            auto& mem = members[id].memory;
-            mem.combo_target = foe.id;
-            mem.combo_until = v.tick() + 40u;
             const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& u) { return u.id == id; });
             if (it != v.mine().end() && it->type == Type::Combat) has_combat = true;
         }
         if (has_combat) {
             target = foe.id;
-            pursue_tile = foe.tile;
-            pursue_tick = v.tick();
         }
         ++stats.rush_peels;
         return true;

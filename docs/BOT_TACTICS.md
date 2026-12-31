@@ -249,6 +249,18 @@ Gated on `LevelPlan::r4_tactics` (Hard-only, cleared by `without_score_batch()`,
    - Checks `water_push_danger()` on every tick of ongoing fights (not just new fights or stunned ants) and pulls endangered non-Swimmer defenders sideways via `RetreatTask` (`safe_escape_tile` + mud-humping).
    - Checks `water_backed()` on attack approaches and flanks to `landward_attack_tile()` before striking so Combat Ants do not step onto water-backed tiles while preserving `water_hunt` when pushing enemies into water.
 
+---
+
+## Commander R5: Single Per-Ant Order-Arbitration Gate
+
+`CommanderBot` enforces all spatial, special, stop, and timed-chain ant commands through one compile-time sink (`GatedOrders` in `src/ants_ai/commander_state.hpp`, befriending only `CommanderOrderGate` in `src/ants_ai/commander_bot.cpp`) and one central admission chokepoint (`admit_ant()` inside `resolve_click()`, `issue()`, and `admit_mud_hump()` in `src/ants_ai/commander_policy.cpp` and `src/ants_ai/commander_bot.cpp`), leaving `include/ants_ai/bot.hpp` and `StandardBot` untouched:
+
+- **Unified `Member::Memory::Commit` (`None, Move, Attack, Special, Chain, Stop`) with pending-vs-sent lifecycle:** `issue()` records `pending_commit` while keeping the live `commit` intact; only matching `Fate::Sent` promotes it, while rejection, filtering, expiry, or pruning discards `pending_commit` and preserves the prior live commitment (`AI69.8`).
+- **Closed 9-value `InterruptReason` enum (`None, Survival, SelfDefense, DoorstepRaid, LethalFinish, TargetInvalid, LeashRecall, TimedStep, Stalled`):** Validated live against `BotView` inside `admit_ant()`. `Urgent`, producer identity, and `follow_up` grant no independent override. `Kills187` retains one explicit bypass.
+- **Moving-victim & special-cast protection:** Walking attacks match by `victim_id` (retaining 24-tick minimum commitment and 40-tick stall retry, with ready melee `d <= 1`, `Attacking` prequeue, and fresh knockback continuation allowed — `AI69.2`, `AI69.7`). `GroupSpecial` commits by `(ant, special_subtype, tile, fire/bomb/bridge world state)` and releases cleanly on world-state flip so ring extinguish -> relight and Bomber defuse -> plant continue working while cage-breach wall alternation and duplicate casts drop to zero (`AI69.1`, `AI69.6`).
+- **Speculative `MudHump` closure & read-only queries:** `admit_mud_hump()` runs `MudHump::apply()` on temporary `Orders` and a temporary `MudHump` copy, validating every chain and resumed attack through `admit_ant()` and discarding rejected transforms cleanly (`AI69.9`). `guard_hill`, `step_rush_peel`, and `bomber_reserved` query read-only `is_committed()` / `is_committed_to()` / `can_admit()` to preserve `AI68.8` and `AI68.11` strength accounting.
+- **Enforcement & verification:** `check_commander_order_paths()` in `tools/check_hygiene.py`, extended counters in `MovementObserver`, paired tests `AI69.1`–`AI69.9` in `tests/test_ai/test_ai_commander_r5.cpp`, and 6 behavioral mutants in `tests/data/bot_order_gate_mutants.json`.
+
 ## Decision telemetry (`--bot-trace`)
 
 When diagnosing why a `StandardBot` chose or skipped an action in a match or replay re-simulation (for example why a Fire Ant did not retreat, why a defender chased, or why a command was dropped), pass `--bot-trace <path>` to `bot_arena` or `ants`:

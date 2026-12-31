@@ -585,7 +585,7 @@ def run_all(root):
     files = tracked_files(root)
     size_errors, warnings = check_sizes(root, files)
     errors = (size_errors + check_reachable(root, files) + check_anchors(root, files) + check_forbidden(root, files) + check_assert_true(root, files) + check_cmake(root, files)
-              + check_build_folders(files) + check_spelling(root, files) + check_spelling_table(root, files))
+              + check_build_folders(files) + check_spelling(root, files) + check_spelling_table(root, files) + check_commander_order_paths(root, files))
     long = long_line_warning(check_long_lines(root, files))
     return errors, warnings + ([long] if long else [])
 

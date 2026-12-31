@@ -73,13 +73,10 @@ void CommanderBot::State::run(const BotView& v, GatedOrders& out) {
             it = members.erase(it);
         } else ++it;
     }
+    reconcile_commits(v);
     for (const auto& a : v.mine()) {
         auto& member = members[a.id];
         member.memory.last_type = a.type;
-        if (a.tile != member.memory.walk_tile) {   // Stage 1C-R2: walk_held's real tile progress
-            member.memory.walk_tile = a.tile;
-            member.memory.walk_moved = v.tick();
-        }
         if (connected && (a.holding || a.carried_points)) {
             member.waiting = false;
             if (!a.idle() || v.has_pending_path(a.id) || !member.idle_since) member.idle_since = v.tick();
@@ -271,7 +268,10 @@ bool CommanderBot::State::step_heal(const BotView& v, GatedOrders& out) {
             if (bite.x >= 0) {
                 Orders nibble;
                 nibble.move({a.id}, bite, Priority::Urgent);
-                if (issue(v, out, nibble.intents().front())) {
+                pending_heal_move = true;
+                const bool sent_nibble = issue(v, out, nibble.intents().front());
+                pending_heal_move = false;
+                if (sent_nibble) {
                     m.action = Action::Heal;
                     m.heal_bite = true;
                     m.memory.snack = bite;
@@ -291,7 +291,10 @@ bool CommanderBot::State::step_heal(const BotView& v, GatedOrders& out) {
         }
         Orders heal;
         heal.move(patients, destination, Priority::Urgent);
-        if (issue(v, out, heal.intents().front())) {
+        pending_heal_move = true;
+        const bool sent_heal = issue(v, out, heal.intents().front());
+        pending_heal_move = false;
+        if (sent_heal) {
             for (auto id : patients) {
                 members[id].action = Action::Heal;
                 members[id].heal_bite = false;

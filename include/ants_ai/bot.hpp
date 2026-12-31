@@ -23,7 +23,7 @@ class BotView;
 class MapInfo;
 
 /// Compiled revision label of CommanderBot (advances only when CommanderBot behavior changes land).
-inline constexpr std::string_view kCommanderRevision = "Commander R4";
+inline constexpr std::string_view kCommanderRevision = "Commander R5";
 /// Returns the compiled CommanderBot revision string (never derived from CLI or seat names).
 const char* commander_revision() noexcept;
 

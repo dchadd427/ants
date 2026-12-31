@@ -123,10 +123,11 @@ bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::
     const bool leash = leash_on(v) && v.tick() >= defend_until;
     const auto can_prequeue = [&](const AntView& a, const AntView& e) -> bool {
         if (!params.peel_defense || profile.follow_up_reaction < 3u || a.state != sim::UnitState::Attacking) return false;
-        if (pursue_tile == e.tile && v.tick() < pursue_tick + 8u) return false;
         const auto it = members.find(a.id);
         if (it == members.end() || it->second.memory.attacking_since == 0 ||
             v.tick() < it->second.memory.attacking_since + prequeue_min_ticks(a.type)) return false;
+        const auto& c = it->second.memory.commit;
+        if (c.kind == CommitKind::Attack && c.victim_id == e.id && c.goal == e.tile && v.tick() < c.issued_tick + 8u) return false;
         const int32_t d = a.tile.chebyshev_dist(e.tile);
         if (e.state == sim::UnitState::Knockback) return d >= 3 && d <= 5;
         if (e.state == sim::UnitState::Flinch) return d >= 2 && d <= 5;
@@ -221,43 +222,31 @@ bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::
         }
         return best_t;
     };
-    // Stage 1C-R2: a knockback landing stage is a walk committed at the prey: its chase and combo survive the move.
-    // Stage 1C-R3: the move is marked explicitly (staging_victim), and a chase of another enemy is dropped, so no ant
-    // continues on two victims through chases().
+    // Commander R5: knockback landing stage carries landing_stage + victim_id through the gate (promoted on Fate::Sent).
     const auto stage_to = [&](const std::vector<uint32_t>& ids, Tile stage) {
         Orders stage_move;
         stage_move.move(ids, stage, Priority::Urgent);
-        if (!issue(v, out, stage_move.intents().front())) return false;
-        commit_walks(v, prey->id);
+        pending_landing_victim = prey->id;
+        const bool ok = issue(v, out, stage_move.intents().front());
+        pending_landing_victim = 0;
+        if (!ok) return false;
         target = prey->id;
-        pursue_tile = stage;
-        pursue_tick = v.tick();
-        for (const uint32_t id : last_issued_ants) {
-            auto& sm = members[id].memory;
-            sm.staging_victim = sm.combo_target = prey->id;
-            sm.combo_until = v.tick() + 60u;
-            if (sm.chase_target != prey->id) sm.chase_target = sm.chase_target_hp = 0;
-        }
         return true;
     };
     const auto strike_prey = [&](const std::vector<uint32_t>& ids) {
         if (!chase(v, out, ids, *prey)) return false;
         target = prey->id;
-        pursue_tile = prey->tile;
-        pursue_tick = v.tick();
         return true;
     };
     std::vector<uint32_t> pack;
     // A blow interrupts the victim. Leave moving ants on their current
-    // opponents while the ready group focuses a fresh target.
+    // opponents while the ready group focuses a fresh target (gate filters committed walks centrally).
     for (const auto* a : fighters) {
         const bool pq = can_prequeue(*a, *prey);
         if (!a->takes_orders() && !pq) continue;
         const int32_t da = a->tile.chebyshev_dist(prey_land);
         if (fire_tile_blocked(v, *a, prey->tile) || !approach_safe(v, *a, *prey)) continue;
         if (prey->state == sim::UnitState::Knockback && !mid_knock_flight && a->tile.chebyshev_dist(prey->tile) < 2) continue;
-        // Stage 1C: a member on a committed walk (this prey or another) keeps it; the rest are the pack.
-        if (da > 1 && !pq && walk_held(v, *a, prey)) continue;
         if (!a->idle() && !pq && da > (prey->state == sim::UnitState::Knockback ? 6 : 5)) continue;
         // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
         if (leash && da > static_cast<int>(params.combat_leash)) continue;
@@ -290,9 +279,8 @@ bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::
                     if (ours_near >= foes_near || prey->hp <= 4) {
                         if (mid_knock_flight) {
                             const Tile stage = best_landing_stage(pack);
-                            return stage.x >= 0 && solo->tile != stage && !walk_held(v, *solo, prey, stage) && stage_to(pack, stage);
+                            return stage.x >= 0 && solo->tile != stage && stage_to(pack, stage);
                         }
-                        // (Stage 1C: the solo's committed walk was filtered out of the pack by walk_held above.)
                         if (strike_prey(pack)) return true;
                     }
                 }
@@ -361,8 +349,6 @@ bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::
         if (foe) {
             if (!chase(v, out, {spare->id}, *foe)) return false;
             target = foe->id;
-            pursue_tile = foe->tile;
-            pursue_tick = v.tick();
         } else {
             if (!mate || mate->tile.chebyshev_dist(spare->tile) <= 3) return false;
             Orders order;
@@ -406,11 +392,10 @@ bool CommanderBot::State::pursue(const BotView& v, GatedOrders& out, const std::
     if (mid_knock_flight) {
         const Tile stage = best_landing_stage(pack);
         if (stage.x >= 0) {
-            // Stage 1C: members already walking to this stage keep it; the rest are sent.
             std::vector<uint32_t> movers;
             for (const auto* a : fighters)
-                if (std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->tile.chebyshev_dist(prey_land) > 1 &&
-                    !walk_held(v, *a, prey, stage)) movers.push_back(a->id);
+                if (std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->tile.chebyshev_dist(prey_land) > 1)
+                    movers.push_back(a->id);
             return !movers.empty() && stage_to(movers, stage);
         }
         return false;
@@ -463,14 +448,10 @@ bool CommanderBot::State::combat(const BotView& v, GatedOrders& out) {
             if (!expanded_home && (e.tile.chebyshev_dist(home.raid) > 8 ||
                 (e.type != Type::Thief && lead.chebyshev_dist(e.tile) > 3))) continue;
             if (e.state == sim::UnitState::Knockback && (!params.peel_defense || lead.chebyshev_dist(e.tile) < 3)) continue;
-            if (fire_tile_blocked(v, lone, e.tile) || leash_bars(v, lone, e)) continue;   // Stage 1C: shun/leash (doorstep excepted)
-            // Stage 1C: the shared walk commit replaces the home-invasion chasing_other and same-target re-click checks.
-            if (walk_held(v, lone, &e)) continue;
+            if (fire_tile_blocked(v, lone, e.tile) || leash_bars(v, lone, e)) continue;
             if (target == e.id && lone.state == sim::UnitState::Attacking && lead.chebyshev_dist(e.tile) > 1) return false;
             if (chase(v, out, pack, e)) {
                 target = e.id;
-                pursue_tile = e.tile;
-                pursue_tick = v.tick();
                 return true;
             }
         }
@@ -515,12 +496,11 @@ bool CommanderBot::State::combat(const BotView& v, GatedOrders& out) {
         if (a->tile.chebyshev_dist(lead) > fight.contact) {
             if (phase != SquadPhase::Assemble || rally.x < 0) rally = lead;
             phase = SquadPhase::Assemble;
-            // Stage 1C (Assemble only): the anchors within 1 tile of the rally tile stay and a member on a committed
-            // walk keeps it; no rally move when no far member is free. (187 keeps whole-squad selections.)
+            // Stage 1C (Assemble only): anchors within 1 tile of the rally tile stay (AI68.4); gate filters committed walks.
             if (brawl) return move(rally, pack);
             std::vector<uint32_t> far;
             for (const auto* f : fighters)
-                if (f->tile.chebyshev_dist(rally) > 1 && !walk_held(v, *f, nullptr, rally)) far.push_back(f->id);
+                if (f->tile.chebyshev_dist(rally) > 1) far.push_back(f->id);
             return move(rally, far);
         }
     }
@@ -599,20 +579,15 @@ bool CommanderBot::State::combat(const BotView& v, GatedOrders& out) {
     for (const auto* a : fighters) {
         if (!a->takes_orders() || fire_tile_blocked(v, *a, victim->tile)) continue;
         if (!brawl && !approach_safe(v, *a, *victim)) continue;
-        // Stage 1C-R3: the opening strike asks the walk policy too (it pulled a defender off a doorstep Thief at once).
-        if (a->tile.chebyshev_dist(victim->tile) > 1 && walk_held(v, *a, victim)) continue;
         pack.push_back(a->id);
     }
     if (pack.empty() || (pack.size() == 1 && !duel)) return false;
     if (!brawl && base_backoff_active(v, victim->team, victim->tile, pack.size())) return false;
     Orders strike;
-    strike.attack(pack, victim->tile);
+    strike.attack(pack, victim->tile, Priority::Urgent, !brawl);
     if (!issue(v, out, strike.intents().front())) return false;
-    commit_walks(v, victim->id);   // Stage 1C: the squad's opening strike is a committed chase walk
     phase = SquadPhase::Engage;
     target = victim->id;
-    pursue_tile = victim->tile;
-    pursue_tick = v.tick();
     return true;
 }
 

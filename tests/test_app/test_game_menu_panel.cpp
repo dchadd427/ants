@@ -722,7 +722,7 @@ int test_menu_panel(int& checks) {
             check(version, "the Game section shows the version that the game says");
         }
         {   // compiled build/revision label in both 2D and 3D pause menus (full display + overlong right-well clamp)
-            const std::string compiled = ants::format_pause_build_label("v0.30.7", "r4-123456789", "Commander R4");
+            const std::string compiled = ants::format_pause_build_label("v0.30.7", "r5-123456789", "Commander R5");
             for (const bool mode3d : {false, true}) {
                 Rig rig;
                 rig.host.version_override = compiled;
@@ -759,7 +759,7 @@ int test_menu_panel(int& checks) {
             }
             {   // overlong build id is safely clipped with ellipsis instead of colliding with the Version label
                 Rig rig;
-                rig.host.version_override = ants::format_pause_build_label("v0.30.7", "r4-extremely-long-candidate-build-id-0123456789-abcdef0123456789-extra", "Commander R4");
+                rig.host.version_override = ants::format_pause_build_label("v0.30.7", "r5-extremely-long-candidate-build-id-0123456789-abcdef0123456789-extra", "Commander R5");
                 rig.panel.set_style_3d(true);
                 rig.tab(4);
                 rig.items();
@@ -769,7 +769,7 @@ int test_menu_panel(int& checks) {
                 rig.panel.render(spy, 0);
                 bool saw_clipped = false;
                 for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) {
-                    if (e.name.rfind("v0.30.7 | Commander R4", 0) == 0 && e.name.size() >= 3 && e.name.substr(e.name.size() - 3) == "...") {
+                    if (e.name.rfind("v0.30.7 | Commander R5", 0) == 0 && e.name.size() >= 3 && e.name.substr(e.name.size() - 3) == "...") {
                         saw_clipped = true;
                     }
                 }

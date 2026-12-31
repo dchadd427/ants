@@ -1,0 +1,59 @@
+{
+  "note": "Commander R5 single per-ant order-arbitration gate behavioral mutants (docs/BOT_TACTICS.md, 'Commander R5') for tools/mutate.py against test_ai AI69.1-AI69.8. Each mutant disables one exact arbitration invariant and compiles cleanly without errors; every mutant must be killed by its designated AI69 test. Run from a configured checkout: python3 tools/mutate.py tests/data/bot_order_gate_mutants.json --keep-going --jobs 1.",
+  "mutants": [
+    {
+      "id": "disable_admission_gate",
+      "file": "src/ants_ai/commander_bot.cpp",
+      "old": "const AdmitResult ar = admit_ant(v, *it, intent, foe, false);",
+      "new": "const AdmitResult ar{true, nullptr, InterruptReason::None, false, false};",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.3 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.3"
+    },
+    {
+      "id": "disable_same_victim_d2_hold",
+      "file": "src/ants_ai/commander_policy.cpp",
+      "old": "return AdmitResult{false, \"commit_same_victim\", InterruptReason::None, false, false};",
+      "new": "return AdmitResult{true, nullptr, InterruptReason::None, true, false};",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.2 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.2"
+    },
+    {
+      "id": "disable_special_commit_hold",
+      "file": "src/ants_ai/commander_policy.cpp",
+      "old": "return AdmitResult{false, same_special ? \"special_repeat\" : \"commit_special\", InterruptReason::None, false, false};",
+      "new": "(void)same_special; return AdmitResult{true, nullptr, InterruptReason::None, false, false};",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.1 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.1"
+    },
+    {
+      "id": "disable_survival_interrupt",
+      "file": "src/ants_ai/commander_policy.cpp",
+      "old": "if (is_survival) return AdmitResult{true, nullptr, InterruptReason::Survival, false, false};  // commit survival escape",
+      "new": "if (false && is_survival) return AdmitResult{true, nullptr, InterruptReason::Survival, false, false};  // commit survival escape",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.5 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.5"
+    },
+    {
+      "id": "disable_static_reject_backoff",
+      "file": "src/ants_ai/commander_policy.cpp",
+      "old": "return AdmitResult{false, \"blocked_backoff\", InterruptReason::None, false, false};",
+      "new": "return AdmitResult{true, nullptr, InterruptReason::None, false, false};",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.4 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.4"
+    },
+    {
+      "id": "disable_prior_commit_preserve",
+      "file": "src/ants_ai/commander_bot.cpp",
+      "old": "it->second.memory.has_pending_commit = false;",
+      "new": "it->second.memory.has_pending_commit = false; it->second.memory.commit = State::Commit{};",
+      "build": "test_ai",
+      "test": "timeout 900 env ANTS_TEST_FILTER='AI69.8 ' ./build/tests/test_ai/test_ai",
+      "expect": "AI69.8"
+    }
+  ]
+}

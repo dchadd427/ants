@@ -275,7 +275,7 @@ void run_commander_r5_tests() {
         const uint32_t f1 = sim.spawn_unit(0, sim::AntType::Combat, start1);
         const uint32_t f2 = sim.spawn_unit(0, sim::AntType::Combat, start2);
         const uint32_t victim = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{home.raid.x + 6, home.raid.y + 1});
-        const uint8_t hp0 = sim.get_unit(victim).hp;
+        const uint16_t hp0 = sim.get_unit(victim).hp;
         R5Match m(sim, 6902);
         ASSERT_TRUE(m.ok());
         // Victim steps 1-2 tiles every 10 ticks while staying ~2 tiles away from our walking Combat pair (1v1 t=2630..2765).
@@ -596,7 +596,9 @@ void run_commander_r5_tests() {
             m.run(4);
             sim.set_player_score(0, 300);
             m.run(4);
-            ASSERT_TRUE(sim.set_unit_hp_for_scenario(thief, 0));
+            sim.get_unit(thief).hp = 0;
+            sim.get_unit(thief).state = sim::UnitState::Dead;
+            sim.mark_world_state_dirty();
             m.run(200);
             if (std::getenv("R5_DBG")) {
                 std::fprintf(stderr, "AI69.6(c) special_repeats=%u special_commit_rejects=%llu\n",
@@ -607,22 +609,26 @@ void run_commander_r5_tests() {
     } TEST_END();
 
     TEST_CASE("AI69.7 Close Same-Victim Follow-Up: >= 3 Consecutive Damaging Hits Within <= 40t Cadence (HUD 1:15 Pattern + Prequeue)") {
+        // (a) Close same-victim beatdown (HUD 1:15 pattern): >= 3 consecutive damaging hits within <= 40t cadence!
         size_t best_streak = 0;
-        size_t prequeues = 0;
         for (const uint32_t seed : {6907u, 6917u, 6927u}) {
             sim::SimulationEngine sim;
             empty_field(sim, seed);
+            const HillInfo home = MapInfo(sim).hill(0);
+            sim.set_player_score(0, 400);
             add_pile(sim, 42, 42, 100, 10);
-            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 22});
-            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 23});
-            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Combat, TileCoord{22, 22});
+            // Two Workers beside a doorstep Thief (no 4-tile Combat knockback, ~22t Worker hit clip cadence as in HUD 1:15).
+            const TileCoord target_tile{home.raid.x + 2, home.raid.y + 1};
+            sim.spawn_unit(0, sim::AntType::Worker, TileCoord{target_tile.x - 1, target_tile.y});
+            sim.spawn_unit(0, sim::AntType::Worker, TileCoord{target_tile.x, target_tile.y + 1});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Thief, target_tile);
             R5Match m(sim, seed);
             ASSERT_TRUE(m.ok());
-            uint8_t prev_hp = sim.get_unit(foe).hp;
+            uint16_t prev_hp = sim.get_unit(foe).hp;
             std::vector<uint64_t> hit_ticks;
-            m.run(320, [&] {
+            m.run(220, [&] {
                 const auto* f = snapshot_of(sim, foe);
-                const uint8_t cur = f != nullptr ? f->hp : 0u;
+                const uint16_t cur = f != nullptr ? static_cast<uint16_t>(f->hp) : uint16_t{0};
                 if (cur < prev_hp) {
                     hit_ticks.push_back(sim.current_tick());
                     prev_hp = cur;
@@ -635,6 +641,27 @@ void run_commander_r5_tests() {
                 best_streak = std::max(best_streak, run_len);
             }
             best_streak = std::max(best_streak, run_len);
+            if (std::getenv("R5_DBG")) {
+                std::fprintf(stderr, "AI69.7(a) seed=%u hits(%zu):", seed, hit_ticks.size());
+                for (uint64_t ht : hit_ticks) std::fprintf(stderr, " %llu", (unsigned long long)ht);
+                std::fprintf(stderr, "\n");
+            }
+            ASSERT_EQ(m.seen().walk_reset_bursts, 0u);
+            ASSERT_EQ(m.seen().reaim_same_victim, 0u);
+        }
+        // (b) Open-field 2v1 knockback duel: prequeues fire cleanly, enemy is killed, zero bursts & zero reaim_same_victim!
+        size_t prequeues = 0;
+        for (const uint32_t seed : {6907u, 6917u, 6927u}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, seed);
+            add_pile(sim, 42, 42, 100, 10);
+            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 22});
+            sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 23});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Combat, TileCoord{22, 22});
+            R5Match m(sim, seed);
+            ASSERT_TRUE(m.ok());
+            m.run(320);
+            ASSERT_TRUE(snapshot_of(sim, foe) == nullptr);
             for (const R5Decision& d : m.decisions(true)) {
                 if (d.cmd != "attack" || !d.follow_up) continue;
                 const auto f_it = m.frames.find(d.tick);
@@ -668,7 +695,7 @@ void run_commander_r5_tests() {
             add_pile(sim, 26, 14, 100, 25);
             const uint32_t w = sim.spawn_unit(0, sim::AntType::Worker, TileCoord{home.origin.x + 6, home.origin.y + 2});
             const TileCoord hat{home.origin.x + 11, home.origin.y + 2};
-            sim.grid_mut().place_powerup(static_cast<uint32_t>(hat.x), static_cast<uint32_t>(hat.y), 2);
+            sim.grid_mut().place_powerup(hat.x, hat.y, 2);
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{48, 40});
             R5Match m(sim, 6908);
             ASSERT_TRUE(m.ok());
@@ -739,8 +766,10 @@ void run_commander_r5_tests() {
             // Deliver Fate::Filtered (NOT applied to engine!): live commitment to t1 MUST survive intact!
             bot->on_command(cmd2, Bot::Fate::Filtered, sim.current_tick());
 
-            // 3. Remove t_door and place a closer NON-doorstep, non-emergency Thief (t2) 5 tiles away from home.raid (closer to c1 than t1).
-            ASSERT_TRUE(sim.set_unit_hp_for_scenario(t_door, 0));
+            // 3. Remove t_door cleanly (set_unit_hp_for_scenario clamps hp >= 1) and place a closer NON-doorstep Thief (t2).
+            sim.get_unit(t_door).hp = 0;
+            sim.get_unit(t_door).state = sim::UnitState::Dead;
+            sim.mark_world_state_dirty();
             const TileCoord t2_tile{home.raid.x + 5, home.raid.y + 5};
             sim.spawn_unit(1, sim::AntType::Thief, t2_tile);
             for (int i = 0; i < 4; ++i) sim.tick();

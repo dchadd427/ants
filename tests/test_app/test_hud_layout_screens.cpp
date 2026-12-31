@@ -664,14 +664,14 @@ void test_corner_without_the_frame_rate() {
     check(with_fps.version_x < alone.version_x && with_fps.fps_x + 50 == plate.right_edge, "with the frame rate on, the row is as it was: the frame rate ends at the right edge and the version is left of the graph");
 
     // Compiled build/revision HUD and pause menu label formatting + 720p / 1080p zero-overlap layout
-    check(ants::ai::kCommanderRevision == "Commander R4" && std::string_view(ants::ai::commander_revision()) == "Commander R4",
-          "compiled commander revision stays Commander R4");
-    check(ants::format_hud_build_label("v0.30.7", "", "Commander R4") == "v0.30.7", "empty build id falls back cleanly to version alone");
-    check(ants::format_hud_build_label("v0.30.7", "unknown", "Commander R4") == "v0.30.7", "unknown build id falls back cleanly to version alone");
-    check(ants::format_pause_build_label("0.30.7", "unknown", "Commander R4") == "v0.30.7", "pause build label normalizes missing v prefix on fallback");
-    const std::string hud_lbl = ants::format_hud_build_label("v0.30.7", "r4-123456789", "Commander R4");
-    const std::string pause_lbl = ants::format_pause_build_label("v0.30.7", "r4-123456789", "Commander R4");
-    check(hud_lbl == "v0.30.7 | Commander R4 | r4-123456789", "HUD build label formats version, Commander revision, and build id cleanly");
+    check(ants::ai::kCommanderRevision == "Commander R5" && std::string_view(ants::ai::commander_revision()) == "Commander R5",
+          "compiled commander revision stays Commander R5");
+    check(ants::format_hud_build_label("v0.30.7", "", "Commander R5") == "v0.30.7", "empty build id falls back cleanly to version alone");
+    check(ants::format_hud_build_label("v0.30.7", "unknown", "Commander R5") == "v0.30.7", "unknown build id falls back cleanly to version alone");
+    check(ants::format_pause_build_label("0.30.7", "unknown", "Commander R5") == "v0.30.7", "pause build label normalizes missing v prefix on fallback");
+    const std::string hud_lbl = ants::format_hud_build_label("v0.30.7", "r5-123456789", "Commander R5");
+    const std::string pause_lbl = ants::format_pause_build_label("v0.30.7", "r5-123456789", "Commander R5");
+    check(hud_lbl == "v0.30.7 | Commander R5 | r5-123456789", "HUD build label formats version, Commander revision, and build id cleanly");
     check(pause_lbl == hud_lbl, "pause build label matches compiled HUD build label verbatim");
     bool ascii_only = !hud_lbl.empty();
     for (const char c : hud_lbl) {

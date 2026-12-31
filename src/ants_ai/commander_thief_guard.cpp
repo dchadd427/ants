@@ -134,7 +134,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, GatedOrders& out) {
         auto& mm = m.memory;
         if (post.x >= 0 && a.type == Type::Combat && v.tick() < mm.guard_until && mm.guard_post == post &&
             (a.tile.chebyshev_dist(post) <= 1 ||
-             (a.state == sim::UnitState::Walking && mm.walk_commit && mm.walk_goal == post))) {
+             (a.state == sim::UnitState::Walking && mm.commit.kind == CommitKind::Move && mm.commit.goal == post))) {
             mm.guard_until = m.retry = v.tick() + kGuardPostTicks;
             if (m.action == Action::Harvest) m.action = Action::Guard;
             continue;
@@ -182,8 +182,15 @@ bool CommanderBot::State::guard_hill(const BotView& v, GatedOrders& out) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
         if (d > reach || fire_tile_blocked(v, a, thief->tile) || !approach_safe(v, a, *thief)) continue;
         const auto& wm = members[a.id].memory;
-        const bool held = walk_held(v, a, thief, post);
-        if (held && (mound ? wm.walk_goal != post : wm.walk_victim != thief->id)) continue;
+        const bool at_post = mound && a.tile.chebyshev_dist(post) <= 1;
+        const bool same_commit = mound
+            ? (is_committed_to(v, a.id, CommitKind::Move, 0u, post) || at_post)
+            : is_committed_to(v, a.id, CommitKind::Attack, thief->id);
+        Orders guard_prop;
+        if (mound) guard_prop.move({a.id}, post, Priority::Urgent);
+        else guard_prop.attack({a.id}, thief->tile, Priority::Urgent, true);
+        const bool held = !can_admit(v, a, guard_prop.intents().front(), mound ? nullptr : thief);
+        if (held && !same_commit) continue;
         if (!mound && a.state == sim::UnitState::Attacking) {
             const bool chasing = wm.chase_target == thief->id || (wm.combo_target == thief->id && v.tick() < wm.combo_until);
             const auto other_adjacent = [&](const AntView& o) { return o.id != thief->id && a.tile.chebyshev_dist(o.tile) <= 1; };
@@ -276,11 +283,10 @@ bool CommanderBot::State::guard_hill(const BotView& v, GatedOrders& out) {
         Orders order;
         order.move(ids, post, Priority::Urgent);
         if (!issue(v, out, order.intents().front())) return false;
-        commit_walks(v, 0u);
     } else {
         pending_attack_anchor = home.raid;
         pending_attack_leash = 12;
-        if (!chase(v, out, ids, *thief, true, required_power)) return false;
+        if (!chase(v, out, ids, *thief, required_power)) return false;
     }
     size_t admitted_workers = 0;
     for (size_t i = 0; i < squad.size(); ++i) {
