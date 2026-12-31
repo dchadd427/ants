@@ -14,6 +14,7 @@
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/tactical_ping.hpp"
 #include "ants_sim/ant_unit.hpp"
+#include "ants_sim/group_special.hpp"
 #include "ants_sim/sim_engine.hpp"
 
 #include <array>
@@ -48,6 +49,10 @@ public:
     const char* harvest_order() const noexcept;
     const char* attack_order() const noexcept;
     const char* special_order() const noexcept;
+    const char* paint_drag() const noexcept;
+    const char* paint_box() const noexcept;
+    const char* paint_edit() const noexcept;
+    const char* paint_promote() const noexcept;
     std::string home_hill_key() const;
     std::string select_hill() const;
     std::string stop_order() const;
@@ -152,6 +157,7 @@ struct TutorialMarqueeGuide {
     int32_t max_tile_x{0};
     int32_t max_tile_y{0};
     std::string caption;
+    bool tile_paint{false};  // True for Right-Drag tile paint demo (sweeps tile-center to tile-center)
 };
 
 /// Immutable snapshot of tutorial state consumed by TutorialOverlay3D and Renderer3D.
@@ -192,6 +198,12 @@ struct TutorialSelectionView {
     std::vector<uint32_t> selected_ant_ids;
     int32_t selected_base_team_id{-1};
     bool is_multi_select{false};
+    // Live multi-tile special paint & queue telemetry (Bomber, Fire Ant, Swimmer):
+    bool special_painting{false};
+    sim::PaintShape special_paint_shape{sim::PaintShape::Path};
+    uint16_t special_paint_preview_count{0};
+    sim::GroupSpecialKind special_queue_kind{sim::GroupSpecialKind::None};
+    uint16_t special_queue_tile_count{0};
 };
 
 /// Pure headless state machine orchestrating Basic (9), Advanced (8), and Graduation Sandbox.
@@ -245,8 +257,20 @@ public:
     const TutorialHudSnapshot& snapshot() const noexcept { return snapshot_; }
     const std::vector<render3d::TutorialBeacon3D>& beacons() const noexcept { return snapshot_.beacons; }
     const TutorialHintFormatter& hints() const noexcept { return hints_; }
+    bool saw_multi_tile_paint() const noexcept { return saw_multi_tile_paint_; }
+    bool saw_multi_tile_box() const noexcept { return saw_multi_tile_box_; }
 
 private:
+    void evaluate_paint_step(sim::SimulationEngine& sim,
+                             const TutorialSelectionView& sel,
+                             sim::GroupSpecialKind expected_kind,
+                             int32_t placed_count,
+                             uint8_t target_mask,
+                             int32_t min_complete,
+                             int32_t box_cap,
+                             const char* path_queue_toast,
+                             const char* box_queue_toast,
+                             const char* single_tip_toast);
     void setup_lesson(sim::SimulationEngine& sim, TutorialLessonId id, bool snap_camera);
     void setup_current_step(sim::SimulationEngine& sim, bool show_reset_toast, const char* reset_msg);
     void clear_training_units_and_props(sim::SimulationEngine& sim);
@@ -332,6 +356,12 @@ private:
     bool saw_bomb_defused_{false};
     bool saw_bridge_completed_{false};
     bool saw_thief_stole_{false};
+    bool saw_multi_tile_paint_{false};
+    bool saw_multi_tile_box_{false};
+    bool saw_box_preview_{false};
+    bool warned_single_tile_paint_{false};
+    uint8_t paint_step_progress_{0};
+    uint8_t paint_target_mask_{0};
     sim::TileCoord lesson7_bridge_tile_{0, 0};
     uint8_t bridge_chain_progress_{0};  // 0..3 for Walk-Over PU1->PU2->PU3
 

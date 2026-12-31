@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/hotkeys.hpp"
+#include "ants_app/hud.hpp"
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu.hpp"
@@ -676,7 +678,7 @@ void test_director_basic_track_8_lessons_and_graduation() {
     ASSERT_TRUE(saw_holding_no_yank);
     ASSERT_TRUE((dir.completed_mask() & (1u << 3u)) != 0u);
 
-    // Basic 5: Bomber Ant (2-step: 5a plant Green bomb -> 5b detonation soft-lock recovery + genuine defuse).
+    // Basic 5: Bomber Ant (3-step: 5a plant Green bomb -> 5b detonation soft-lock recovery + genuine defuse -> 5c paint multiple bombs).
     tick_sim(sim, dir, sel, 40);
     ASSERT_EQ(dir.current_lesson(), TutorialLessonId::BomberAnt);
     const uint32_t bomber_id = dir.take_auto_select_ant_id();
@@ -689,7 +691,7 @@ void test_director_basic_track_8_lessons_and_graduation() {
     tick_sim(sim, dir, sel, 1);
     ASSERT_EQ(dir.current_step(), 1u);
 
-    // Detonation must restore Red bomb & NOT complete Lesson 5.
+    // Detonation must restore Red bomb & NOT advance Lesson 5.
     sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson5DefuseTarget.x, tmap::kLesson5DefuseTarget.y});
     sim.mark_world_state_dirty();
     sim::AudioEvent detonate{};
@@ -699,7 +701,7 @@ void test_director_basic_track_8_lessons_and_graduation() {
     ASSERT_EQ(dir.current_step(), 1u);
     ASSERT_TRUE(sim.grid().has_bomb_at(sim::TileCoord{tmap::kLesson5DefuseTarget.x, tmap::kLesson5DefuseTarget.y}));
 
-    // Genuine defusal completes Basic Lesson 5.
+    // Genuine defusal advances to Step 2 (multi-tile bomb painting).
     sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson5DefuseTarget.x, tmap::kLesson5DefuseTarget.y});
     sim.mark_world_state_dirty();
     sim::NewsEvent defused{};
@@ -707,9 +709,26 @@ void test_director_basic_track_8_lessons_and_graduation() {
     defused.string_id = sim::strings::kBombDefused;
     dir.observe_news_events({defused});
     tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.active);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.tile_paint);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 4u)) == 0u);
+
+    // Step 2: multi-tile paint queue completes Basic Lesson 5.
+    TutorialSelectionView bomb_paint_sel = sel;
+    bomb_paint_sel.special_queue_kind = sim::GroupSpecialKind::BomberPlant;
+    bomb_paint_sel.special_queue_tile_count = 4u;
+    tick_sim(sim, dir, bomb_paint_sel, 1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    ASSERT_FALSE(dir.snapshot().marquee_guide.active);
+    for (const auto& p : tmap::kLesson5PaintTargets) {
+        sim.grid_mut().place_bomb(static_cast<uint32_t>(p.x), static_cast<uint32_t>(p.y), tmap::kPlayerTeam);
+    }
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, sel, 1);
     ASSERT_TRUE((dir.completed_mask() & (1u << 4u)) != 0u);
 
-    // Basic 6: Fire Ant (ignite firewall -> extinguish enemy firewall).
+    // Basic 6: Fire Ant (3-step: ignite -> extinguish enemy firewall -> paint 3-tile firewall).
     tick_sim(sim, dir, sel, 40);
     ASSERT_EQ(dir.current_lesson(), TutorialLessonId::FireAnt);
     ASSERT_TRUE(sim.grid().has_fire_at(sim::TileCoord{tmap::kLesson6ExtinguishTarget.x, tmap::kLesson6ExtinguishTarget.y}));
@@ -723,9 +742,24 @@ void test_director_basic_track_8_lessons_and_graduation() {
     sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson6ExtinguishTarget.x, tmap::kLesson6ExtinguishTarget.y});
     sim.mark_world_state_dirty();
     tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.active);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.tile_paint);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 5u)) == 0u);
+
+    TutorialSelectionView fire_paint_sel = sel;
+    fire_paint_sel.special_queue_kind = sim::GroupSpecialKind::FireIgnite;
+    fire_paint_sel.special_queue_tile_count = 3u;
+    tick_sim(sim, dir, fire_paint_sel, 1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    for (const auto& p : tmap::kLesson6PaintTargets) {
+        sim.grid_mut().place_firewall(static_cast<uint32_t>(p.x), static_cast<uint32_t>(p.y), tmap::kPlayerTeam);
+    }
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, sel, 1);
     ASSERT_TRUE((dir.completed_mask() & (1u << 5u)) != 0u);
 
-    // Basic 7: Swimmer Island Rescue (swim -> build bridge -> rescue 2 Workers -> demolish bridge).
+    // Basic 7: Swimmer Island Rescue (5-step: swim -> build bridge -> rescue 2 Workers -> demolish bridge -> paint 2-tile bridge).
     tick_sim(sim, dir, sel, 40);
     ASSERT_EQ(dir.current_lesson(), TutorialLessonId::SwimmerAnt);
     const uint32_t swimmer_id = dir.take_auto_select_ant_id();
@@ -753,6 +787,21 @@ void test_director_basic_track_8_lessons_and_graduation() {
     ASSERT_EQ(dir.take_auto_select_ant_id(), swimmer_id);
 
     sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson7BridgeTarget.x, tmap::kLesson7BridgeTarget.y});
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 4u);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.active);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.tile_paint);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 6u)) == 0u);
+
+    TutorialSelectionView swim_paint_sel = sel;
+    swim_paint_sel.special_queue_kind = sim::GroupSpecialKind::SwimmerBuild;
+    swim_paint_sel.special_queue_tile_count = 2u;
+    tick_sim(sim, dir, swim_paint_sel, 1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    for (const auto& p : tmap::kLesson7PaintTargets) {
+        sim.set_bridge_at(sim::TileCoord{p.x, p.y}, 4, sim::LIFETIME_180S_TICKS);
+    }
     sim.mark_world_state_dirty();
     tick_sim(sim, dir, sel, 1);
     ASSERT_TRUE((dir.completed_mask() & (1u << 6u)) != 0u);
@@ -1836,6 +1885,283 @@ void test_tutorial_music_switches_from_intro_to_ingame() {
     fs::remove(tmp_ini, ec);
 }
 
+void test_director_multi_tile_paint_steps_and_hud_integration() {
+#if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+    constexpr uint16_t kTestModShift = SDL_KMOD_LSHIFT;
+#else
+    constexpr uint16_t kTestModShift = KMOD_LSHIFT;
+#endif
+    sim::SimulationEngine sim;
+    ASSERT_TRUE(load_tutorial_sim(sim));
+
+    TutorialDirector dir;
+    dir.start(sim, TutorialControlScheme::Authentic1998);
+    ASSERT_EQ(std::string(dir.hints().paint_drag()), "Hold Right-Drag");
+    ASSERT_EQ(std::string(dir.hints().paint_box()), "Shift + Right-Drag");
+    ASSERT_EQ(std::string(dir.hints().paint_edit()), "Ctrl + Right-Click/Drag");
+    ASSERT_EQ(std::string(dir.hints().paint_promote()), "Ctrl + Left-Click");
+
+    HUD hud;
+    hud.init(tmap::kPlayerTeam, false);
+    hud.set_sim_query(&sim);
+    ViewportCamera cam;
+    cam.set_view(hud.layout().view());
+
+    auto sync_selection_view = [&]() -> TutorialSelectionView {
+        TutorialSelectionView s{};
+        s.selected_ant_ids = hud.get_selected_ant_ids();
+        if (s.selected_ant_ids.empty() && hud.get_selected_ant_id() != 0u) {
+            s.selected_ant_ids.push_back(hud.get_selected_ant_id());
+        }
+        s.selected_base_team_id = hud.get_selected_base_team_id();
+        s.is_multi_select = hud.is_multi_select();
+        s.special_painting = hud.is_special_painting();
+        if (s.special_painting) {
+            s.special_paint_shape = hud.special_paint().shape();
+            s.special_paint_preview_count = static_cast<uint16_t>(
+                std::min<size_t>(hud.special_paint().preview_tiles().size(), 65535u));
+        }
+        for (const auto& job : hud.special_queue().jobs()) {
+            if (job.issuer != tmap::kPlayerTeam) continue;
+            size_t cnt = job.pending_tiles.size();
+            for (const auto& task : job.squad) {
+                if (task.dispatched) ++cnt;
+            }
+            if (cnt > s.special_queue_tile_count) {
+                s.special_queue_kind = job.kind;
+                s.special_queue_tile_count = static_cast<uint16_t>(std::min<size_t>(cnt, 65535u));
+            }
+        }
+        return s;
+    };
+
+    auto step_hud_sim = [&](int ticks, const std::function<bool()>& stop_pred = {}) {
+        for (int i = 0; i < ticks; ++i) {
+            if (stop_pred && stop_pred()) return;
+            sim.tick();
+            hud.update(sim.get_world_state(), 1u);
+            hud.tick_special_queue(sim);
+            dir.observe_audio_events(sim.poll_audio_events());
+            dir.observe_news_events(sim.poll_news_events());
+            dir.update(sim, sync_selection_view(), 0.05f);
+            if (dir.take_clear_selection_request()) hud.clear_selection();
+            if (const uint32_t sid = dir.take_auto_select_ant_id(); sid != 0u) hud.select_ant(sid);
+        }
+    };
+
+    auto tile_sx = [&](int32_t tx) { return hud.layout().view().x + (tx * TILE_SIZE + TILE_SIZE / 2 - cam.world_x); };
+    auto tile_sy = [&](int32_t ty) { return hud.layout().view().y + (ty * TILE_SIZE + TILE_SIZE / 2 - cam.world_y); };
+
+    // 1. Bomber Step 2: real HUD Shift+Right-Drag filled 2x2 box + detonation soft-lock reset!
+    dir.jump_to_lesson(sim, TutorialLessonId::BomberAnt, true);
+    if (const uint32_t id = dir.take_auto_select_ant_id(); id != 0u) hud.select_ant(id);
+    sim.grid_mut().place_bomb(static_cast<uint32_t>(tmap::kLesson5PlantTarget.x),
+                              static_cast<uint32_t>(tmap::kLesson5PlantTarget.y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 1u);
+    sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson5DefuseTarget.x, tmap::kLesson5DefuseTarget.y});
+    sim.mark_world_state_dirty();
+    sim::NewsEvent defused{};
+    defused.target_player = tmap::kPlayerTeam;
+    defused.string_id = sim::strings::kBombDefused;
+    dir.observe_news_events({defused});
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_EQ(dir.snapshot().step_count, 3u);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.active);
+    ASSERT_TRUE(dir.snapshot().marquee_guide.tile_paint);
+
+    // Detonation during Step 2 resets cleanly & clears Zone 4 without completing Lesson 5.
+    sim.grid_mut().place_bomb(static_cast<uint32_t>(tmap::kLesson5PaintTargets[0].x),
+                              static_cast<uint32_t>(tmap::kLesson5PaintTargets[0].y), tmap::kPlayerTeam);
+    sim::AudioEvent det{};
+    det.sound_id = sim::SoundID::BombDetonate;
+    dir.observe_audio_events({det});
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_FALSE(sim.grid().has_bomb_at(sim::TileCoord{tmap::kLesson5PaintTargets[0].x, tmap::kLesson5PaintTargets[0].y}));
+
+    // Shift + Right-Drag 2x2 bomb box through real HUD -> detects FilledRect, hides guide during drag, plants all 4 bombs!
+    cam.center_on(tmap::kLesson5CameraCenter.x * TILE_SIZE + 16,
+                  tmap::kLesson5CameraCenter.y * TILE_SIZE + 16,
+                  sim.grid().width(), sim.grid().height());
+    hud.handle_mouse_down(tile_sx(tmap::kLesson5PaintTargets[0].x), tile_sy(tmap::kLesson5PaintTargets[0].y),
+                          SDL_BUTTON_RIGHT, sim, cam, kTestModShift);
+    hud.handle_mouse_motion(tile_sx(tmap::kLesson5PaintTargets[3].x), tile_sy(tmap::kLesson5PaintTargets[3].y), sim, cam);
+    ASSERT_TRUE(hud.is_special_painting());
+    ASSERT_EQ(hud.special_paint().shape(), sim::PaintShape::FilledRect);
+    dir.update(sim, sync_selection_view(), 0.05f);
+    ASSERT_FALSE(dir.snapshot().marquee_guide.active);
+    hud.handle_mouse_up(tile_sx(tmap::kLesson5PaintTargets[3].x), tile_sy(tmap::kLesson5PaintTargets[3].y),
+                        SDL_BUTTON_RIGHT, sim, cam, kTestModShift);
+    step_hud_sim(1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    ASSERT_TRUE(dir.saw_multi_tile_box());
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("box") != std::string::npos);
+
+    step_hud_sim(800, [&]() { return (dir.completed_mask() & (1u << 4u)) != 0u; });
+    ASSERT_TRUE((dir.completed_mask() & (1u << 4u)) != 0u);
+    for (const auto& p : tmap::kLesson5PaintTargets) {
+        ASSERT_TRUE(sim.grid().has_bomb_at(sim::TileCoord{p.x, p.y}));
+    }
+
+    // 2. Fire Ant Step 2: real HUD Right-Drag 3-tile line -> detects Path multi-tile paint & lights all 3 flames!
+    dir.jump_to_lesson(sim, TutorialLessonId::FireAnt, true);
+    if (const uint32_t id = dir.take_auto_select_ant_id(); id != 0u) hud.select_ant(id);
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6IgniteTarget.x),
+                                  static_cast<uint32_t>(tmap::kLesson6IgniteTarget.y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 1u);
+    sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson6ExtinguishTarget.x, tmap::kLesson6ExtinguishTarget.y});
+    sim.mark_world_state_dirty();
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_EQ(dir.snapshot().step_count, 3u);
+
+    cam.center_on(tmap::kLesson6CameraCenter.x * TILE_SIZE + 16,
+                  tmap::kLesson6CameraCenter.y * TILE_SIZE + 16,
+                  sim.grid().width(), sim.grid().height());
+    hud.handle_mouse_down(tile_sx(tmap::kLesson6PaintTargets.front().x), tile_sy(tmap::kLesson6PaintTargets.front().y),
+                          SDL_BUTTON_RIGHT, sim, cam, 0u);
+    hud.handle_mouse_motion(tile_sx(tmap::kLesson6PaintTargets.back().x), tile_sy(tmap::kLesson6PaintTargets.back().y), sim, cam);
+    ASSERT_TRUE(hud.is_special_painting());
+    hud.handle_mouse_up(tile_sx(tmap::kLesson6PaintTargets.back().x), tile_sy(tmap::kLesson6PaintTargets.back().y),
+                        SDL_BUTTON_RIGHT, sim, cam, 0u);
+    step_hud_sim(1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    ASSERT_FALSE(dir.saw_multi_tile_box());
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+
+    step_hud_sim(800, [&]() { return (dir.completed_mask() & (1u << 5u)) != 0u; });
+    ASSERT_TRUE((dir.completed_mask() & (1u << 5u)) != 0u);
+    for (const auto& p : tmap::kLesson6PaintTargets) {
+        ASSERT_TRUE(sim.grid().has_fire_at(sim::TileCoord{p.x, p.y}));
+    }
+
+    // 3. Swimmer Step 4: real HUD Right-Drag 2-tile North water bridge -> builds shore-first & completes!
+    dir.jump_to_lesson(sim, TutorialLessonId::SwimmerAnt, true);
+    const uint32_t swimmer = dir.take_auto_select_ant_id();
+    ASSERT_TRUE(swimmer != 0u);
+    hud.select_ant(swimmer);
+    sim.reset_unit_for_scenario(swimmer, sim::AntType::Swimmer,
+                                sim::TileCoord{tmap::kLesson7SwimTarget.x, tmap::kLesson7SwimTarget.y});
+    step_hud_sim(1);
+    sim.set_bridge_at(sim::TileCoord{tmap::kLesson7BridgeTarget.x, tmap::kLesson7BridgeTarget.y}, 4, sim::LIFETIME_180S_TICKS);
+    sim.mark_world_state_dirty();
+    step_hud_sim(1);
+    std::vector<uint32_t> workers;
+    for (const auto& a : sim.get_world_state().ants) {
+        if (a.player_id == tmap::kPlayerTeam && a.type == sim::AntType::Worker) workers.push_back(a.id);
+    }
+    for (uint32_t wid : workers) {
+        sim.reset_unit_for_scenario(wid, sim::AntType::Worker,
+                                    sim::TileCoord{tmap::kLesson7RescueBeacon.x, tmap::kLesson7RescueBeacon.y});
+    }
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 3u);
+    sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson7BridgeTarget.x, tmap::kLesson7BridgeTarget.y});
+    sim.mark_world_state_dirty();
+    step_hud_sim(1);
+    ASSERT_EQ(dir.current_step(), 4u);
+    ASSERT_EQ(dir.snapshot().step_count, 5u);
+
+    cam.center_on(tmap::kLesson7CameraCenter.x * TILE_SIZE + 16,
+                  tmap::kLesson7CameraCenter.y * TILE_SIZE + 16,
+                  sim.grid().width(), sim.grid().height());
+    hud.handle_mouse_down(tile_sx(tmap::kLesson7PaintTargets[0].x), tile_sy(tmap::kLesson7PaintTargets[0].y),
+                          SDL_BUTTON_RIGHT, sim, cam, 0u);
+    hud.handle_mouse_motion(tile_sx(tmap::kLesson7PaintTargets[1].x), tile_sy(tmap::kLesson7PaintTargets[1].y), sim, cam);
+    ASSERT_TRUE(hud.is_special_painting());
+    hud.handle_mouse_up(tile_sx(tmap::kLesson7PaintTargets[1].x), tile_sy(tmap::kLesson7PaintTargets[1].y),
+                        SDL_BUTTON_RIGHT, sim, cam, 0u);
+    step_hud_sim(1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+
+    step_hud_sim(1200, [&]() { return (dir.completed_mask() & (1u << 6u)) != 0u; });
+    ASSERT_TRUE((dir.completed_mask() & (1u << 6u)) != 0u);
+    for (const auto& p : tmap::kLesson7PaintTargets) {
+        ASSERT_TRUE(sim.grid().get_cell(sim::TileCoord{p.x, p.y}).has_completed_bridge());
+    }
+
+    // 4. Single-tile placement fallback & modifier-click queue (special_painting=false, queue>=2):
+    //    tile #1 without multi-tile queue shows InfoGold drag-paint nudge, and continuing still completes cleanly (zero soft-lock)!
+    dir.restart_tutorial(sim);
+    dir.jump_to_lesson(sim, TutorialLessonId::FireAnt, true);
+    TutorialSelectionView plain_sel{};
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6IgniteTarget.x),
+                                  static_cast<uint32_t>(tmap::kLesson6IgniteTarget.y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, plain_sel, 1);
+    sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson6ExtinguishTarget.x, tmap::kLesson6ExtinguishTarget.y});
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, plain_sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6PaintTargets[0].x),
+                                  static_cast<uint32_t>(tmap::kLesson6PaintTargets[0].y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, plain_sel, 1);
+    ASSERT_FALSE(dir.saw_multi_tile_paint());
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::InfoGold);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("Hold Right-Click & Drag") != std::string::npos);
+
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6PaintTargets[1].x),
+                                  static_cast<uint32_t>(tmap::kLesson6PaintTargets[1].y), tmap::kPlayerTeam);
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6PaintTargets[2].x),
+                                  static_cast<uint32_t>(tmap::kLesson6PaintTargets[2].y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, plain_sel, 1);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 5u)) != 0u);
+
+    // Modifier-click queue (e.g. Ctrl+Right-Click adding tiles without drag-preview) also latches saw_multi_tile_paint.
+    dir.jump_to_lesson(sim, TutorialLessonId::BomberAnt, true);
+    sim.grid_mut().place_bomb(static_cast<uint32_t>(tmap::kLesson5PlantTarget.x),
+                              static_cast<uint32_t>(tmap::kLesson5PlantTarget.y), tmap::kPlayerTeam);
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, plain_sel, 1);
+    sim.clear_cell_interactive_silent(sim::TileCoord{tmap::kLesson5DefuseTarget.x, tmap::kLesson5DefuseTarget.y});
+    sim.mark_world_state_dirty();
+    dir.observe_news_events({defused});
+    tick_sim(sim, dir, plain_sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    TutorialSelectionView ctrl_click_sel{};
+    ctrl_click_sel.special_painting = false;
+    ctrl_click_sel.special_queue_kind = sim::GroupSpecialKind::BomberPlant;
+    ctrl_click_sel.special_queue_tile_count = 2u;
+    tick_sim(sim, dir, ctrl_click_sel, 1);
+    ASSERT_TRUE(dir.saw_multi_tile_paint());
+    ASSERT_FALSE(dir.saw_multi_tile_box());
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+
+    // 5. TutorialOverlay3D renders tile_paint drag guides cleanly across box, horizontal line, and vertical bridge shapes.
+    TutorialOverlay3D overlay;
+    MockOverlayRenderer mock;
+    const LayoutRect viewport{0, 0, 960, 540};
+    ViewportCamera ocam{};
+    ocam.set_view(viewport);
+    ocam.set_origin(0.0, 0.0, 56, 44);
+    TutorialHudSnapshot snap = dir.snapshot();
+    snap.active = true;
+    const TutorialMarqueeGuide shapes[3] = {
+        {true, 8, 23, 9, 24, "Hold Right-Drag or Shift+Right-Drag", true},
+        {true, 21, 23, 23, 23, "Hold Right-Click & Drag", true},
+        {true, 36, 23, 36, 24, "Hold Right-Click & Drag", true},
+    };
+    for (const auto& g : shapes) {
+        snap.marquee_guide = g;
+        ocam.center_on(g.min_tile_x * 32 + 16, g.min_tile_y * 32 + 16, 56, 44);
+        const int before = mock.fill_rects;
+        overlay.render(mock, viewport, ocam, snap, 0.90f);
+        overlay.render(mock, viewport, ocam, snap, 1.75f);
+        ASSERT_GT(mock.fill_rects, before);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -1846,6 +2172,7 @@ int main(int argc, char* argv[]) {
     run_test_case("beacons_3d_emitter", test_beacons_3d_emitter);
     run_test_case("overlay_3d_layout_and_interaction", test_overlay_3d_layout_and_interaction);
     run_test_case("director_basic_track_8_lessons_and_graduation", test_director_basic_track_8_lessons_and_graduation);
+    run_test_case("director_multi_tile_paint_steps_and_hud_integration", test_director_multi_tile_paint_steps_and_hud_integration);
     run_test_case("director_basic_lesson_9_tactical_pings", test_director_basic_lesson_9_tactical_pings);
     run_test_case("director_advanced_track_7_drills_and_graduation", test_director_advanced_track_7_drills_and_graduation);
     run_test_case("adv_ping_pong_strict_rules", test_adv_ping_pong_strict_rules);

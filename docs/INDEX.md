@@ -17,6 +17,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Lobby Fog of War badges](LOBBY_FOW.md): `FOW ON` / `FOW OFF` indicator pills on waiting and live lobby cards across all 15 themes
 - [View and HUD](VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
 - [Controls](CONTROLS.md): start menu, setup screen, options, mouse controls, tactical pings, and keyboard bindings
+- [Interactive tutorial](INTERACTIVE_TUTORIAL.md): offline Basic (9 lessons, including Bomber/Fire/Swimmer multi-tile painting) and Advanced Tech (8 pro drills) curriculum, Sandbox, and headless tests
 - [Cursor visibility sync](cursor-visibility-471.md): desktop 3D hardware/software cursor synchronization across menus, focus changes, and multi-match transitions
 - [The settings menu](GAME_MENU.md): in-match Esc menu, settings table, and browser panel parity
 - [Touch](TOUCH.md): playing on phones and tablets
