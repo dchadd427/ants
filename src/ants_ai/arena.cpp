@@ -786,6 +786,13 @@ ArenaResult play_match(const ArenaSpec& spec) {
         r.walk_reset_exempt = seen.walk_reset_exempt;
         r.stalls_40t = seen.stalls_40t;
         r.stalls_40t_ticks = seen.stalls_40t_ticks;
+        r.order_flips = seen.order_flips;
+        r.special_pingpong = seen.special_pingpong;
+        r.special_repeats = seen.special_repeats;
+        r.reaim_same_victim = seen.reaim_same_victim;
+        r.blocked_retry = spec.observe ? static_cast<uint32_t>(seen.blocked_retry + r.commander.blocked_retry) : 0u;
+        r.special_commit_rejects = spec.observe ? static_cast<uint32_t>(seen.special_commit_rejects + r.commander.special_commit_rejects) : 0u;
+        r.unreasoned_interrupts = spec.observe ? static_cast<uint32_t>(seen.unreasoned_interrupts + r.commander.unreasoned_interrupts) : 0u;
         r.food_banked = bank.food(b.seat);
         r.steal_banked = bank.steal(b.seat);
         r.steal_debt = bank.debt(b.seat);

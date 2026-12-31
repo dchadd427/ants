@@ -295,10 +295,12 @@ int run_observe_replay(const Options& o, FILE* out, FILE* err) {
         std::fprintf(out,
                      "%s{\"seat\": %u, \"score\": %d, \"banked\": %u, \"raided\": %u, \"walk_resets\": %u, \"walk_reset_events\": %u, \"walk_reset_warnings\": %u, \"walk_reset_bursts\": %u, "
                      "\"walk_reset_exempt\": %u, \"exempt\": {\"chain\": %u, \"melee\": %u, \"knockback\": %u, \"doorway\": %u, \"survival\": %u}, \"stalls_40t\": %u, \"stalls_40t_ticks\": %llu, "
+                     "\"order_flips\": %u, \"special_pingpong\": %u, \"special_repeats\": %u, \"reaim_same_victim\": %u, \"blocked_retry\": %u, \"special_commit_rejects\": %u, \"unreasoned_interrupts\": %u, "
                      "\"food_banked\": %u, \"steal_banked\": %u, \"steal_debt\": %u, \"bank_netted\": %u}",
                      first ? "" : ", ", static_cast<unsigned>(s), engine.get_player_score(s), ledger.banked(s), ledger.raided(s), seen.walk_resets, seen.walk_reset_events, seen.walk_reset_warnings,
                      seen.walk_reset_bursts, seen.walk_reset_exempt, seen.exempt_by[1], seen.exempt_by[2], seen.exempt_by[3], seen.exempt_by[4], seen.exempt_by[5], seen.stalls_40t,
-                     static_cast<unsigned long long>(seen.stalls_40t_ticks), bank.food(s), bank.steal(s), bank.debt(s), bank.netted(s));
+                     static_cast<unsigned long long>(seen.stalls_40t_ticks), seen.order_flips, seen.special_pingpong, seen.special_repeats, seen.reaim_same_victim, seen.blocked_retry,
+                     seen.special_commit_rejects, seen.unreasoned_interrupts, bank.food(s), bank.steal(s), bank.debt(s), bank.netted(s));
         first = false;
     }
     std::fprintf(out, "], \"walk_reset_episodes\": [");

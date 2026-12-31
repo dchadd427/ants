@@ -490,6 +490,96 @@ def check_spelling(root, files, skipped=SPELLING_SKIPPED, kept=None):
     return out
 
 
+COMMANDER_ORDER_ALLOWLIST = {
+    "src/ants_ai/commander_bot.cpp",
+    "src/ants_ai/commander_state.hpp",
+}
+COMMANDER_COMMIT_ALLOWLIST = {
+    "src/ants_ai/commander_bot.cpp",
+    "src/ants_ai/commander_policy.cpp",
+    "src/ants_ai/commander_state.hpp",
+}
+_DIRECT_OUT_MUTATION = re.compile(
+    r"\b(?:out|orders)\s*(?:\.|->)\s*(?:move|attack|special|pick_up|stop|chain|hatch|edit|push_unchecked)\s*\("
+)
+_PUSH_UNCHECKED = re.compile(r"\bpush_unchecked\s*\(")
+_DIRECT_MUD_HUMP_LIVE = re.compile(r"\bmud_hump\s*(?:\.|->)\s*apply\s*\([^;\n]*,\s*(?:orders|out)\b")
+_LEGACY_BYPASS = re.compile(r"\b(?:walk_held|commit_walks|chasing_other)\s*\(")
+_CHASE_COMMIT_FALSE = re.compile(r"\bchase\s*\([^;\n]*,\s*false\s*(?:,|\))")
+_RAW_ORDERS_OUT = re.compile(r"\bOrders\s*&\s*out\b")
+_DIRECT_COMMIT_WRITE = re.compile(r"\.commit(?:\.[a-zA-Z_]\w*)?\s*=(?!=)")
+
+
+def _strip_cpp_comments(text):
+    """Strip C++ // and /* */ comments while preserving newline count so line numbers stay exact."""
+    out = []
+    i, n = 0, len(text)
+    in_str = None
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = min(n, i + 2)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def check_commander_order_paths(root, files):
+    """Verify every CommanderBot order path routes through GatedOrders / State::issue() / admit_mud_hump()."""
+    out = []
+    for rel in files:
+        if not rel.startswith("src/ants_ai/commander_") or not rel.endswith((".cpp", ".hpp")):
+            continue
+        data = read_bytes(root, rel)
+        if looks_binary(data):
+            continue
+        stripped = _strip_cpp_comments(data.decode("utf-8", "replace"))
+        for lineno, line in enumerate(stripped.splitlines(), 1):
+            if _PUSH_UNCHECKED.search(line):
+                out.append("%s:%d: forbidden push_unchecked() in CommanderBot code (route through State::issue)" % (rel, lineno))
+            if _DIRECT_MUD_HUMP_LIVE.search(line):
+                out.append("%s:%d: direct mud_hump.apply() onto live orders (apply to scratch Orders and validate via admit_mud_hump)" % (rel, lineno))
+            if _LEGACY_BYPASS.search(line):
+                out.append("%s:%d: forbidden legacy walk_held/commit_walks/chasing_other bypass (use central order gate)" % (rel, lineno))
+            if _CHASE_COMMIT_FALSE.search(line):
+                out.append("%s:%d: forbidden chase(..., false) commit bypass (all chases commit centrally)" % (rel, lineno))
+            if rel not in COMMANDER_ORDER_ALLOWLIST:
+                if _DIRECT_OUT_MUTATION.search(line):
+                    out.append("%s:%d: direct live output mutation outside State::issue() (use GatedOrders via issue())" % (rel, lineno))
+                if _RAW_ORDERS_OUT.search(line):
+                    out.append("%s:%d: raw Orders& out parameter in Commander producer (use GatedOrders& out)" % (rel, lineno))
+            if rel not in COMMANDER_COMMIT_ALLOWLIST and _DIRECT_COMMIT_WRITE.search(line):
+                out.append("%s:%d: direct commitment field mutation outside gate files (update commits only in gate/policy)" % (rel, lineno))
+    return out
+
+
 def run_all(root):
     """(errors, warnings) of every check; a warning is (file, text, kind, percent)."""
     files = tracked_files(root)

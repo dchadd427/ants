@@ -462,6 +462,13 @@ struct ArenaSeatResult {
     uint32_t walk_reset_exempt{0};
     uint32_t stalls_40t{0};
     uint64_t stalls_40t_ticks{0};
+    uint32_t order_flips{0};
+    uint32_t special_pingpong{0};
+    uint32_t special_repeats{0};
+    uint32_t reaim_same_victim{0};
+    uint32_t blocked_retry{0};
+    uint32_t special_commit_rejects{0};
+    uint32_t unreasoned_interrupts{0};
     uint32_t food_banked{0};
     uint32_t steal_banked{0};
     uint32_t steal_debt{0};

@@ -604,6 +604,59 @@ class Spelling(Tree):
         self.assertEqual(bad, [])
 
 
+class CommanderOrderPaths(Tree):
+    def test_each_bypass_pattern_fails_individually(self):
+        cases = (
+            ("move", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.move({1}, {2, 3}); }\n"),
+            ("attack", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.attack({1}, {2, 3}); }\n"),
+            ("special", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.special(1, {2, 3}); }\n"),
+            ("stop", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.stop({1}); }\n"),
+            ("chain", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.chain(1, steps); }\n"),
+            ("edit", "src/ants_ai/commander_bad.cpp", "void f(GatedOrders& out) { out.edit().push_back(x); }\n"),
+            ("push_unchecked", "src/ants_ai/commander_bad.cpp", "void f(Orders& o) { o.push_unchecked(c, Priority::Normal, false); }\n"),
+            ("push_unchecked_allowlist", "src/ants_ai/commander_bot.cpp", "void f(Orders& o) { o.push_unchecked(c, Priority::Normal, false); }\n"),
+            ("mud_hump_live", "src/ants_ai/commander_bot.cpp", "void f() { s.mud_hump.apply(v, p, pr, l, orders, true); }\n"),
+            ("walk_held", "src/ants_ai/commander_squad.cpp", "void f() { if (walk_held(v, a, foe)) return; }\n"),
+            ("commit_walks", "src/ants_ai/commander_policy.cpp", "void f() { commit_walks(v, 1u); }\n"),
+            ("chasing_other", "src/ants_ai/commander_survival.cpp", "void f() { if (chasing_other(v, a, 2u)) return; }\n"),
+            ("commit_false", "src/ants_ai/commander_survival.cpp", "void f() { chase(v, out, pack, foe, false); }\n"),
+            ("raw_orders_out", "src/ants_ai/commander_squad.cpp", "bool f(const BotView& v, Orders& out) { return false; }\n"),
+            ("direct_commit_write", "src/ants_ai/commander_squad.cpp", "void f() { m.memory.commit.kind = CommitKind::Move; }\n"),
+        )
+        for label, rel, content in cases:
+            with self.subTest(label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, rel)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    findings = ch.check_commander_order_paths(tmp, ch.tracked_files(tmp))
+                    self.assertTrue(findings, "expected hygiene finding for bypass %s" % label)
+
+    def test_valid_scratch_proposals_and_comments_pass(self):
+        self.put(
+            "src/ants_ai/commander_good.cpp",
+            "// walk_held() and out.move() mentioned only in comments\n"
+            "/* chase(v, out, pack, foe, false); */\n"
+            "bool f(const BotView& v, GatedOrders& out) {\n"
+            "    Orders proposal;\n"
+            "    proposal.move({1}, {2, 3});\n"
+            "    auto& offers = proposal.edit();\n"
+            "    return issue(v, out, offers.front());\n"
+            "}\n",
+        )
+        self.put(
+            "src/ants_ai/commander_bot.cpp",
+            "void CommanderBot::think(const BotView& v, Orders& orders) {\n"
+            "    orders.accept(1);\n"
+            "    MudHump tmp = s.mud_hump;\n"
+            "    Orders scratch;\n"
+            "    tmp.apply(v, p, pr, l, scratch, true);\n"
+            "}\n",
+        )
+        self.assertEqual(ch.check_commander_order_paths(self.root, self.files()), [])
+
+
 class RealRepository(unittest.TestCase):
     def test_the_policy_files_are_there_and_say_what_they_should(self):
         with open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8") as f:

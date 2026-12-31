@@ -177,6 +177,7 @@ struct BotTraceDecision {
     uint32_t chain{0};
     bool pickup{false};
     const char* pickup_path{""};               // for a power-up click: "pickup", "claim_adjacent", "utility", "team_supplies", "grab_bomber", or the step that proposed it
+    const char* interrupt_reason{"none"};      // closed InterruptReason name when replacing an active commitment ("none" otherwise)
     bool detoured{false};
     uint64_t defend_until{0};
     bool defending{false};                     // tick < defend_until

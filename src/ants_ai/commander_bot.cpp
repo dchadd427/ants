@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include "ants_ai/bomb_detour.hpp"
@@ -175,9 +176,9 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
     if (detoured) *detoured = false;
     auto& c = intent.command;
     const auto reject = [&](const char* why) {
+        trace_reject = why;
         if (trace) {
             emit_bot_trace_suppress(*trace, v.tick(), v.seat(), why, c);
-            trace_reject = why;
         }
         return false;
     };
@@ -401,13 +402,31 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
     pending_attack_anchor = Tile{-1, -1};
     pending_attack_leash = 0;
     std::vector<uint32_t> proposed;                          // (Issue #794 provenance: copied only while tracing)
+    trace_reject = nullptr;
+    trace_interrupt_reason = "none";
     if (trace) {
         proposed = intent.command.ants;
-        trace_reject = nullptr;
     }
     const bool busy = !out.intents().empty();
     if (busy || !resolve_click(v, intent, &detoured)) {
-        if (trace) trace_decision(v, intent, proposed, busy ? "look_busy" : (trace_reject != nullptr ? trace_reject : "rejected"), detoured);
+        const char* why = busy ? "look_busy" : (trace_reject != nullptr ? trace_reject : "rejected");
+        if (!busy && why != nullptr &&
+            (std::strcmp(why, "fire_cage") == 0 || std::strcmp(why, "no_walk") == 0 ||
+             std::strcmp(why, "unreachable") == 0 || std::strcmp(why, "bomb_route") == 0)) {
+            const Tile goal{intent.command.tile_x, intent.command.tile_y};
+            for (const uint32_t aid : intent.command.ants) {
+                const auto ait = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
+                if (ait == v.mine().end()) continue;
+                auto& prev = static_reject_tel[aid];
+                if (prev.reason != nullptr && prev.type == intent.command.type && prev.goal == goal &&
+                    prev.ant_tile == ait->tile && std::strcmp(prev.reason, why) == 0 &&
+                    v.tick() >= prev.tick && v.tick() - prev.tick < 24u) {
+                    ++stats.blocked_retry;
+                }
+                prev = StaticRejectTel{v.tick(), intent.command.type, goal, ait->tile, why};
+            }
+        }
+        if (trace) trace_decision(v, intent, proposed, why, detoured);
         return false;
     }
     const auto& c = intent.command;
@@ -501,6 +520,7 @@ void CommanderBot::State::trace_decision(const BotView& v, const Intent& intent,
     d.chain = intent.chain;
     d.pickup = intent.pickup;
     d.pickup_path = intent.pickup ? (trace_pickup_path != nullptr ? trace_pickup_path : trace_step) : "";
+    d.interrupt_reason = trace_interrupt_reason != nullptr ? trace_interrupt_reason : "none";
     d.detoured = detoured;
     d.defend_until = defend_until;
     d.defending = v.tick() < defend_until;

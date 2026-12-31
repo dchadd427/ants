@@ -221,6 +221,8 @@ struct CommanderStats {
     // Phase 26 (#724): cage preventions/breaches, BombDetour waypoints emitted, chases recalled/stopped,
     // Score-mode rush peels, 4-tile self-drowning dodges, and island/emergency hatches.
     uint64_t cage_breaches{}, bomb_detour_emits{}, chase_leashes{}, rush_peels{}, drown_dodges{}, island_hatches{};
+    // Commander R5 order-gate telemetry (read-only counters).
+    uint64_t blocked_retry{}, special_commit_rejects{}, unreasoned_interrupts{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -232,7 +234,8 @@ struct CommanderStats {
                         raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
                         combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips,
                         torch_standbys, torch_relights, ring_refreshes, ring_lights, ally_ring_plans,
-                        cage_breaches, bomb_detour_emits, chase_leashes, rush_peels, drown_dodges, island_hatches);
+                        cage_breaches, bomb_detour_emits, chase_leashes, rush_peels, drown_dodges, island_hatches,
+                        blocked_retry, special_commit_rejects, unreasoned_interrupts);
     }
 };
 

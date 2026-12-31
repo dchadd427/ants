@@ -120,6 +120,16 @@ struct CommanderBot::State {
     const char* trace_step{"none"};
     const char* trace_pickup_path{nullptr};
     mutable const char* trace_reject{nullptr};
+    mutable const char* trace_interrupt_reason{"none"};
+    // Read-only static rejection telemetry (used by CommanderStats::blocked_retry; never read by decisions in C1/C2)
+    struct StaticRejectTel {
+        uint64_t tick{0};
+        sim::CommandType type{sim::CommandType::None};
+        Tile goal{-1, -1};
+        Tile ant_tile{-1, -1};
+        const char* reason{nullptr};
+    };
+    std::map<uint32_t, StaticRejectTel> static_reject_tel;
     void trace_decision(const BotView& v, const Intent& intent, const std::vector<uint32_t>& proposed, const char* reason, bool detoured) const;
     BotRng rng;
     struct Zone {

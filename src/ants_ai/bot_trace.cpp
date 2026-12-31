@@ -486,6 +486,8 @@ void emit_bot_trace_decision(BotTraceSink& sink, const BotTraceDecision& d) {
     out += d.pickup ? ",\"pickup\":true" : ",\"pickup\":false";
     out += ",\"pickup_path\":";
     append_json_string(out, d.pickup_path);
+    out += ",\"interrupt_reason\":";
+    append_json_string(out, d.interrupt_reason != nullptr ? d.interrupt_reason : "none");
     out += d.detoured ? ",\"detoured\":true" : ",\"detoured\":false";
     out += ",\"defend_until\":";
     out += std::to_string(d.defend_until);

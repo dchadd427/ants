@@ -1,9 +1,11 @@
 #include "ants_ai/arena_observer.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
+#include "ants_ai/bot_trace.hpp"
 #include "ants_sim/ant_unit.hpp"
 #include "ants_sim/movement_tables.hpp"
 
@@ -15,7 +17,37 @@ constexpr uint32_t kMaxAntId = 1u << 20;     // (the engine counts the ants from
 
 bool aimed(sim::CommandType t) noexcept { return t == sim::CommandType::GroupMove || t == sim::CommandType::GroupAttack; }
 
+bool aimed_ext(sim::CommandType t) noexcept {
+    return t == sim::CommandType::GroupMove || t == sim::CommandType::GroupAttack ||
+           t == sim::CommandType::GroupSpecial || t == sim::CommandType::Stop;
+}
+
 bool alive(const sim::AntSnapshot& a) noexcept { return a.hp > 0 && a.state != sim::UnitState::Dead && a.state != sim::UnitState::Drowning; }
+
+bool special_working(sim::UnitState s) noexcept {
+    switch (s) {
+        case sim::UnitState::PlantingBomb:
+        case sim::UnitState::DefusingBomb:
+        case sim::UnitState::PlacingFire:
+        case sim::UnitState::ExtinguishingFire:
+        case sim::UnitState::BuildingBridge:
+        case sim::UnitState::DemolishingBridge:
+        case sim::UnitState::Infiltrating: return true;
+        default: return false;
+    }
+}
+
+bool is_static_reject_reason(const char* r) noexcept {
+    if (r == nullptr) return false;
+    return std::strcmp(r, "fire_cage") == 0 || std::strcmp(r, "no_walk") == 0 ||
+           std::strcmp(r, "unreachable") == 0 || std::strcmp(r, "bomb_route") == 0;
+}
+
+bool is_special_commit_reject_reason(const char* r) noexcept {
+    if (r == nullptr) return false;
+    return std::strcmp(r, "commit_special") == 0 || std::strcmp(r, "special_held") == 0 ||
+           std::strcmp(r, "special_repeat") == 0;
+}
 
 /// Work that is progress (an attack, a bite, a deposit, a plant, a fire, a bridge, a pick-up, a raid)
 bool working(sim::UnitState s) noexcept {
@@ -57,18 +89,44 @@ MovementObserver::Track& MovementObserver::track(uint32_t id) {
 
 void MovementObserver::before_command(sim::SimulationEngine& sim, const sim::Command& c) {
     before_.clear();
-    if (!aimed(c.type)) return;                                                     // a Stop, a special, a hatch: no walk is reset
+    before_ext_.clear();
+    const bool is_aimed = aimed(c.type);
+    const bool is_ext = aimed_ext(c.type);
+    if (!is_aimed && !is_ext) return;
+    uint32_t target_victim = 0;
+    sim::UnitState target_state = sim::UnitState::Idle;
+    uint8_t world_mask = 0;
+    const sim::TileCoord target{c.tile_x, c.tile_y};
+    if (c.type == sim::CommandType::GroupAttack) {
+        for (const sim::AntSnapshot& snap : sim.get_ant_snapshots()) {
+            if (snap.player_id == c.issuer || !alive(snap)) continue;
+            if (snap.tile_x == target.x && snap.tile_y == target.y) {
+                target_victim = snap.id;
+                target_state = snap.state;
+                break;
+            }
+        }
+    } else if (c.type == sim::CommandType::GroupSpecial && sim.grid().in_bounds(target)) {
+        if (sim.has_fire_at(target)) world_mask = static_cast<uint8_t>(world_mask | 1u);
+        if (sim.grid().has_bomb_at(target)) world_mask = static_cast<uint8_t>(world_mask | 2u);
+        if (sim.grid().get_cell(target).has_any_bridge()) world_mask = static_cast<uint8_t>(world_mask | 4u);
+    }
     for (const uint32_t id : c.ants) {
         if (id == 0 || id > kMaxAntId) continue;
         try {
             const sim::AntUnit& u = sim.get_unit(id);
             const bool walking = u.hp > 0 && u.loco_action == sim::AntUnit::kActionWalk && !sim.has_pending_path(id);
-            before_.push_back(Before{id, walking, u.pos});
-            Track& t = track(id);                                                   // (the tile it entered since the last look: the arena applies orders before it looks)
-            if (!t.seen || t.tile != u.pos) {
-                t.tile = u.pos;
-                t.tile_since = sim.current_tick();
-                t.seen = true;
+            if (is_aimed) {
+                before_.push_back(Before{id, walking, u.pos});
+                Track& t = track(id);                                                   // (the tile it entered since the last look: the arena applies orders before it looks)
+                if (!t.seen || t.tile != u.pos) {
+                    t.tile = u.pos;
+                    t.tile_since = sim.current_tick();
+                    t.seen = true;
+                }
+            }
+            if (is_ext && u.hp > 0) {
+                before_ext_.push_back(BeforeExt{id, walking, u.pos, target_victim, target_state, world_mask});
             }
         } catch (const std::runtime_error&) {
         }
@@ -105,9 +163,72 @@ MovementObserver::Exempt MovementObserver::exemption(sim::SimulationEngine& sim,
 }
 
 void MovementObserver::after_command(sim::SimulationEngine& sim, const sim::Command& c) {
-    if (!aimed(c.type) || before_.empty()) return;
     const uint64_t now = sim.current_tick();
-    for (const Before& b : before_) {
+    if (aimed(c.type) && !before_.empty()) {
+        for (const Before& b : before_) {
+            const sim::AntUnit* unit = nullptr;
+            try {
+                unit = &sim.get_unit(b.id);
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+            const sim::AntUnit& u = *unit;
+            Track& t = track(b.id);
+            const bool had = t.has_order;
+            const uint64_t previous = t.last_order;
+            const sim::TileCoord previous_tile = t.order_tile;
+            t.has_order = true;
+            t.last_order = now;
+            t.order_tile = b.tile;
+            const bool reset = b.walking && u.loco_action != sim::AntUnit::kActionWalk && sim.has_pending_path(b.id);
+            if (!reset || u.player_id >= sim::MAX_PLAYERS) continue;
+            Seat& seat = seats_[u.player_id];
+            const Exempt why = exemption(sim, u, b.tile, t, c, now);
+            if (why != Exempt::None) {
+                ++seat.walk_reset_exempt;
+                ++seat.exempt_by[static_cast<size_t>(why)];
+                continue;
+            }
+            ++seat.walk_reset_events;
+            if (had && now - previous <= kRapidTicks && b.tile == previous_tile) ++seat.walk_resets;
+            if (!t.streak.empty() && (t.work || b.tile != t.streak_tile)) t.streak.clear();            // progress since the streak began: a new one
+            while (!t.streak.empty() && now - t.streak.front() > kWindowTicks) t.streak.erase(t.streak.begin());
+            if (t.streak.empty()) {
+                t.warned = false;
+                t.bursted = false;
+                t.episode = 0;
+                t.work = false;
+            }
+            t.streak.push_back(now);
+            t.streak_tile = b.tile;
+            if (t.episode != 0) {
+                Episode& e = episodes_[t.episode - 1];
+                e.last = now;
+                ++e.resets;
+            }
+            if (t.streak.size() >= kWarnResets && !t.warned) {
+                t.warned = true;
+                ++seat.walk_reset_warnings;
+                if (episodes_.size() < kMaxEpisodes) {
+                    episodes_.push_back(Episode{u.player_id, b.id, b.tile.x, b.tile.y, t.streak.front(), now, static_cast<uint32_t>(t.streak.size()), false});
+                    t.episode = episodes_.size();
+                }
+            }
+            if (t.streak.size() >= kBurstResets && !t.bursted) {
+                t.bursted = true;
+                ++seat.walk_reset_bursts;
+                if (t.episode != 0) episodes_[t.episode - 1].burst = true;
+            }
+        }
+    }
+    before_.clear();
+
+    if (!aimed_ext(c.type) || before_ext_.empty()) {
+        before_ext_.clear();
+        return;
+    }
+    const sim::TileCoord target{c.tile_x, c.tile_y};
+    for (const BeforeExt& b : before_ext_) {
         const sim::AntUnit* unit = nullptr;
         try {
             unit = &sim.get_unit(b.id);
@@ -115,54 +236,115 @@ void MovementObserver::after_command(sim::SimulationEngine& sim, const sim::Comm
             continue;
         }
         const sim::AntUnit& u = *unit;
+        if (u.player_id >= sim::MAX_PLAYERS) continue;
         Track& t = track(b.id);
-        const bool had = t.has_order;
-        const uint64_t previous = t.last_order;
-        const sim::TileCoord previous_tile = t.order_tile;
-        t.has_order = true;
-        t.last_order = now;
-        t.order_tile = b.tile;
-        const bool reset = b.walking && u.loco_action != sim::AntUnit::kActionWalk && sim.has_pending_path(b.id);
-        if (!reset || u.player_id >= sim::MAX_PLAYERS) continue;
         Seat& seat = seats_[u.player_id];
-        const Exempt why = exemption(sim, u, b.tile, t, c, now);
-        if (why != Exempt::None) {
-            ++seat.walk_reset_exempt;
-            ++seat.exempt_by[static_cast<size_t>(why)];
-            continue;
+        const Exempt why_ext = aimed(c.type) ? exemption(sim, u, b.tile, t, c, now) : Exempt::None;
+
+        // 1. reaim_same_victim: same-victim walking GroupAttack reset within 24t without valid continuation.
+        if (c.type == sim::CommandType::GroupAttack && b.victim_id != 0) {
+            const int32_t reach = b.tile.chebyshev_dist(target);
+            const bool valid_continuation =
+                reach <= 1 ||
+                b.victim_state == sim::UnitState::Knockback ||
+                b.victim_state == sim::UnitState::Flinch ||
+                why_ext == Exempt::Knockback ||
+                why_ext == Exempt::Survival;
+            if (b.walking && !valid_continuation && t.has_last_attack_cmd && t.last_attack_victim == b.victim_id &&
+                now >= t.last_attack_cmd && now - t.last_attack_cmd <= kReaimTicks &&
+                t.attack_work_seq == t.last_attack_work_seq) {
+                ++seat.reaim_same_victim;
+            }
+            t.has_last_attack_cmd = true;
+            t.last_attack_cmd = now;
+            t.last_attack_victim = b.victim_id;
+            t.last_attack_work_seq = t.attack_work_seq;
+        } else {
+            t.has_last_attack_cmd = false;
         }
-        ++seat.walk_reset_events;
-        if (had && now - previous <= kRapidTicks && b.tile == previous_tile) ++seat.walk_resets;
-        if (!t.streak.empty() && (t.work || b.tile != t.streak_tile)) t.streak.clear();            // progress since the streak began: a new one
-        while (!t.streak.empty() && now - t.streak.front() > kWindowTicks) t.streak.erase(t.streak.begin());
-        if (t.streak.empty()) {
-            t.warned = false;
-            t.bursted = false;
-            t.episode = 0;
-            t.work = false;
-        }
-        t.streak.push_back(now);
-        t.streak_tile = b.tile;
-        if (t.episode != 0) {
-            Episode& e = episodes_[t.episode - 1];
-            e.last = now;
-            ++e.resets;
-        }
-        if (t.streak.size() >= kWarnResets && !t.warned) {
-            t.warned = true;
-            ++seat.walk_reset_warnings;
-            if (episodes_.size() < kMaxEpisodes) {
-                episodes_.push_back(Episode{u.player_id, b.id, b.tile.x, b.tile.y, t.streak.front(), now, static_cast<uint32_t>(t.streak.size()), false});
-                t.episode = episodes_.size();
+
+        // 2. special_repeats and special_pingpong: unfinished GroupSpecial casts.
+        if (c.type == sim::CommandType::GroupSpecial) {
+            t.specials.erase(std::remove_if(t.specials.begin(), t.specials.end(), [&](const SpecialRec& rec) {
+                return rec.special_work_seq != t.special_work_seq || now < rec.tick || now - rec.tick > kSpecialWindowTicks;
+            }), t.specials.end());
+            const bool repeated = std::any_of(t.specials.begin(), t.specials.end(), [&](const SpecialRec& rec) {
+                return rec.tile == target && rec.world_mask == b.world_mask && now >= rec.tick && now - rec.tick <= kSpecialRepeatTicks;
+            });
+            if (repeated) ++seat.special_repeats;
+            t.specials.push_back(SpecialRec{now, target, b.world_mask, t.special_work_seq});
+            if (t.specials.size() >= 3u) {
+                bool multi_tile = false;
+                for (size_t i = 1; i < t.specials.size(); ++i) {
+                    if (t.specials[i].tile != t.specials[0].tile) {
+                        multi_tile = true;
+                        break;
+                    }
+                }
+                if (multi_tile) ++seat.special_pingpong;
             }
         }
-        if (t.streak.size() >= kBurstResets && !t.bursted) {
-            t.bursted = true;
-            ++seat.walk_reset_bursts;
-            if (t.episode != 0) episodes_[t.episode - 1].burst = true;
+
+        // 3. order_flips: A->B->A within 120t without meaningful progress.
+        const bool skip_flip = why_ext == Exempt::Chain || why_ext == Exempt::Doorway ||
+                               why_ext == Exempt::Survival || why_ext == Exempt::Knockback;
+        if (!skip_flip) {
+            t.order_hist.erase(std::remove_if(t.order_hist.begin(), t.order_hist.end(), [&](const OrderRec& rec) {
+                return rec.work_seq != t.work_seq || now < rec.tick || now - rec.tick > kFlipWindowTicks;
+            }), t.order_hist.end());
+            OrderKey cur;
+            cur.type = c.type;
+            if (c.type == sim::CommandType::GroupAttack && b.victim_id != 0) {
+                cur.victim = b.victim_id;
+            } else if (c.type != sim::CommandType::Stop) {
+                cur.x = target.x;
+                cur.y = target.y;
+            }
+            if (t.order_hist.empty() || t.order_hist.back().key != cur) {
+                if (t.order_hist.size() >= 2u) {
+                    for (size_t i = 0; i + 1u < t.order_hist.size(); ++i) {
+                        if (t.order_hist[i].key == cur && t.order_hist[i].work_seq == t.work_seq &&
+                            b.tile.chebyshev_dist(t.order_hist[i].ant_tile) <= 4) {
+                            ++seat.order_flips;
+                            break;
+                        }
+                    }
+                }
+                t.order_hist.push_back(OrderRec{now, cur, b.tile, t.work_seq});
+            } else {
+                t.order_hist.back().tick = now;
+            }
         }
     }
-    before_.clear();
+    before_ext_.clear();
+}
+
+void MovementObserver::observe_decision(const BotTraceDecision& d) {
+    if (d.seat >= sim::MAX_PLAYERS) return;
+    Seat& seat = seats_[d.seat];
+    if (d.outcome != nullptr && std::strcmp(d.outcome, "rejected") == 0) {
+        if (is_special_commit_reject_reason(d.reason)) {
+            ++seat.special_commit_rejects;
+            return;
+        }
+        if (is_static_reject_reason(d.reason)) {
+            for (const uint32_t id : d.proposed) {
+                if (id == 0 || id > kMaxAntId) continue;
+                Track& t = track(id);
+                const StaticRejectRec& prev = t.last_static_reject;
+                if (prev.valid && prev.type == d.type && prev.x == d.x && prev.y == d.y &&
+                    prev.reason != nullptr && std::strcmp(prev.reason, d.reason) == 0 &&
+                    d.tick >= prev.tick && d.tick - prev.tick < kBackoffWindowTicks) {
+                    ++seat.blocked_retry;
+                }
+                t.last_static_reject = StaticRejectRec{true, d.tick, d.type, d.x, d.y, d.reason};
+            }
+        }
+    } else if (d.outcome != nullptr && std::strcmp(d.outcome, "admitted") == 0) {
+        if (d.interrupt_reason != nullptr && std::strcmp(d.interrupt_reason, "unreasoned") == 0) {
+            ++seat.unreasoned_interrupts;
+        }
+    }
 }
 
 void MovementObserver::after_tick(const sim::SimulationEngine& sim) {
@@ -182,10 +364,15 @@ void MovementObserver::after_tick(const sim::SimulationEngine& sim) {
             continue;
         }
         const bool work = working(a.state);
-        if (work) t.work = true;
+        if (work) {
+            t.work = true;
+            ++t.work_seq;
+        }
+        if (special_working(a.state)) ++t.special_work_seq;
         if (a.state == sim::UnitState::Attacking) {
             t.attacked = true;
             t.last_attack = now;
+            ++t.attack_work_seq;
         }
         if (knocked(a.state)) {
             t.knocked = true;
