@@ -484,6 +484,9 @@ var lockedButtonsMask = 0;
 var lockAcquiredAt = 0;
 var lockLastMoveAt = 0;
 var lockCalmCount = 0;
+var lockLastDropAt = 0;
+var lockLastDropDx = 0;
+var lockLastDropDy = 0;
 
 function buttonBit(button) {
     return button === 0 ? 1 : (button === 1 ? 4 : (button === 2 ? 2 : (button === 3 ? 8 : (button === 4 ? 16 : 0))));
@@ -528,7 +531,36 @@ function releaseHeldLockedButtons(preferredPixel) {
     }
 }
 
-function isLockedMoveSpike(e, dx, dy, rect, now) {
+function readMovementDelta(ev) {
+    if (!ev) return { dx: 0, dy: 0 };
+    var dx = typeof ev.movementX === 'number' ? ev.movementX : (typeof ev.mozMovementX === 'number' ? ev.mozMovementX : (typeof ev.webkitMovementX === 'number' ? ev.webkitMovementX : 0));
+    var dy = typeof ev.movementY === 'number' ? ev.movementY : (typeof ev.mozMovementY === 'number' ? ev.mozMovementY : (typeof ev.webkitMovementY === 'number' ? ev.webkitMovementY : 0));
+    return { dx: isFinite(dx) ? dx : 0, dy: isFinite(dy) ? dy : 0 };
+}
+
+function coalescedLockedSamples(e, outerDx, outerDy) {
+    if (!e || typeof e.getCoalescedEvents !== 'function') return null;
+    var list = null;
+    try { list = e.getCoalescedEvents(); } catch (err) { return null; }
+    if (!list || !list.length) return null;
+    var samples = [];
+    var hasNonZero = false;
+    var sumX = 0, sumY = 0;
+    for (var i = 0; i < list.length; i++) {
+        var sub = list[i];
+        var d = readMovementDelta(sub);
+        if (d.dx !== 0 || d.dy !== 0) hasNonZero = true;
+        sumX += d.dx;
+        sumY += d.dy;
+        samples.push({ ev: sub, dx: d.dx, dy: d.dy });
+    }
+    if (!hasNonZero && (outerDx !== 0 || outerDy !== 0)) return null;
+    var tol = Math.max(4, samples.length * 2);
+    if (Math.abs(sumX - outerDx) > tol || Math.abs(sumY - outerDy) > tol) return null;
+    return samples;
+}
+
+function isLockedMoveSpike(e, dx, dy, rect, now, sampleCount) {
     var adx = Math.abs(dx), ady = Math.abs(dy), mag = Math.max(adx, ady);
     if (!(mag > 0)) return false;
     var w = rect && rect.width > 0 ? rect.width : 960;
@@ -538,10 +570,21 @@ function isLockedMoveSpike(e, dx, dy, rect, now) {
     var cy = e && typeof e.clientY === 'number' && isFinite(e.clientY) ? e.clientY : NaN;
     var warpToOrigin = isFinite(cx) && isFinite(cy) && Math.abs(dx + cx) <= 2 && Math.abs(dy + cy) <= 2;
     var sinceLock = lockAcquiredAt > 0 ? (now - lockAcquiredAt) : 1000;
-    if (sinceLock >= 0 && sinceLock < 350 && (mag > Math.max(Math.min(w, h) * 0.45, 280) || (warpToOrigin && mag >= 64))) return true;
+    var settleLimit = Math.min(Math.max(Math.min(w, h) * 0.45, 280), 420);
+    if (sinceLock >= 0 && sinceLock < 350 && (mag > settleLimit || (warpToOrigin && mag >= 64))) return true;
     if (warpToOrigin && mag >= 120 && Math.abs(cx) >= 16 && Math.abs(cy) >= 16) return true;
+    var spikeLimit = Math.min(Math.max(Math.min(w, h) * 0.45, 320), 420);
+    var sinceDrop = lockLastDropAt > 0 ? (now - lockLastDropAt) : 1000;
+    var pairedOpposite = sinceDrop >= 0 && sinceDrop <= 80 &&
+        ((dx * lockLastDropDx < 0 && adx >= 200) || (dy * lockLastDropDy < 0 && ady >= 200));
+    if (pairedOpposite) return true;
+    if ((sampleCount || 0) >= 2 && mag >= spikeLimit) return true;
+    var sameDirContinue = sinceDrop >= 0 && sinceDrop <= 80 &&
+        ((dx * lockLastDropDx > 0 && adx >= 160) || (dy * lockLastDropDy > 0 && ady >= 160));
     var dt = lockLastMoveAt > 0 ? (now - lockLastMoveAt) : 1000;
-    if (dt >= 0 && dt <= 50 && lockCalmCount >= 3 && mag >= Math.max(Math.min(w, h) * 0.45, 320)) return true;
+    var isCalmOutlier = dt >= 0 && dt < 100 && lockCalmCount >= 3 && mag >= spikeLimit;
+    var isIdleWakeSpike = dt >= 100 && mag >= spikeLimit;
+    if ((isCalmOutlier || isIdleWakeSpike) && !sameDirContinue) return true;
     return false;
 }
 
@@ -899,6 +942,7 @@ function resetLockedPointerState() {
     sawLockedPointerMove = false; sawLockedPointerDownButton = -1; sawLockedPointerUpButton = -1;
     swallowLockedCountdownMouseDown = false; barOwnsLockedPress = false;
     lockLastMoveAt = 0; lockCalmCount = 0;
+    lockLastDropAt = 0; lockLastDropDx = 0; lockLastDropDy = 0;
 }
 
 var lastLockChangeEvent = null;
@@ -1045,14 +1089,56 @@ function forwardLockedWheelEvent(e) {
 function moveLockedCursorFromEvent(e, rect) {
     var now = eventNowMs(e);
     if (!lockCursor) startLockedCursor(now);
-    var dx = typeof e.movementX === 'number' ? e.movementX : (typeof e.mozMovementX === 'number' ? e.mozMovementX : (typeof e.webkitMovementX === 'number' ? e.webkitMovementX : 0));
-    var dy = typeof e.movementY === 'number' ? e.movementY : (typeof e.mozMovementY === 'number' ? e.mozMovementY : (typeof e.webkitMovementY === 'number' ? e.webkitMovementY : 0));
-    if (isLockedMoveSpike(e, dx, dy, rect, now)) return;
+    var outer = readMovementDelta(e);
+    var samples = coalescedLockedSamples(e, outer.dx, outer.dy);
+    var dx = 0, dy = 0, accepted = 0, dropped = 0, dropDx = 0, dropDy = 0;
+    if (samples) {
+        for (var i = 0; i < samples.length; i++) {
+            var s = samples[i];
+            var subNow = (s.ev && typeof s.ev.timeStamp === 'number' && isFinite(s.ev.timeStamp) && s.ev.timeStamp > 0) ? s.ev.timeStamp : now;
+            if (isLockedMoveSpike(s.ev, s.dx, s.dy, rect, subNow, samples.length)) {
+                dropped++;
+                dropDx = s.dx;
+                dropDy = s.dy;
+                continue;
+            }
+            dx += s.dx;
+            dy += s.dy;
+            accepted++;
+        }
+    } else if (isLockedMoveSpike(e, outer.dx, outer.dy, rect, now, 1)) {
+        dropped = 1;
+        dropDx = outer.dx;
+        dropDy = outer.dy;
+    } else {
+        dx = outer.dx;
+        dy = outer.dy;
+        accepted = 1;
+    }
+    if (accepted === 0 || (dropped > 0 && dx === 0 && dy === 0)) {
+        if (dropped > 0) {
+            lockLastDropAt = now;
+            lockLastDropDx = dropDx;
+            lockLastDropDy = dropDy;
+        }
+        return;
+    }
     var mag = Math.max(Math.abs(dx), Math.abs(dy));
-    var dt = lockLastMoveAt > 0 ? (now - lockLastMoveAt) : 1000;
-    if (mag <= 80) lockCalmCount = (dt >= 0 && dt <= 50) ? Math.min(lockCalmCount + 1, 10) : 1;
-    else lockCalmCount = 0;
-    lockLastMoveAt = now;
+    if (mag > 0) {
+        var dt = lockLastMoveAt > 0 ? (now - lockLastMoveAt) : 1000;
+        if (mag <= 80) lockCalmCount = (dt >= 0 && dt <= 50) ? Math.min(lockCalmCount + 1, 10) : 1;
+        else lockCalmCount = 0;
+        lockLastMoveAt = now;
+        if (dropped === 0) {
+            lockLastDropAt = 0;
+            lockLastDropDx = 0;
+            lockLastDropDy = 0;
+        } else {
+            lockLastDropAt = now;
+            lockLastDropDx = dropDx;
+            lockLastDropDy = dropDy;
+        }
+    }
     lockCursor = ANTS_PAGE.moveLocked(lockCursor, dx, dy, rect.width, rect.height);
     lastCanvasPixel = { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) };
     if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);
