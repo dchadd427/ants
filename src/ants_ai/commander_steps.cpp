@@ -35,8 +35,37 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     ledger.release_all(reserved);
     breakouts.erase(std::remove_if(breakouts.begin(), breakouts.end(), [](const Breakout& r) { return !r.pilot; }), breakouts.end());
     for (const auto& job : breakouts) ledger.take(job.pilot, reserved);
+    while (!recent_losses.empty() && v.tick() > recent_losses.front() + 1800u) recent_losses.pop_front();
+    for (auto& dq : enemy_base_losses) {
+        while (!dq.empty() && v.tick() > dq.front() + 2400u) dq.pop_front();
+    }
     for (auto it = members.begin(); it != members.end();) {
         if (std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == it->first; })) {
+            if (v.tick() > 20u && v.game_mode() != sim::GameMode::Kills187) {
+                recent_losses.push_back(v.tick());
+                const auto ptit = previous_tiles.find(it->first);
+                if (ptit != previous_tiles.end() && v.map()) {
+                    const Tile died_at = ptit->second;
+                    const auto& home = v.map()->hill(v.seat());
+                    const int32_t d_own = home.present ? died_at.chebyshev_dist(home.entrance) : 1000;
+                    for (uint8_t et = 0; et < sim::MAX_PLAYERS; ++et) {
+                        if (et == v.seat() || et == v.ally() || !v.rows()[et].present || v.rows()[et].dropped) continue;
+                        const auto& eh = v.map()->hill(et);
+                        if (!eh.present) continue;
+                        const int32_t d_eh = died_at.chebyshev_dist(eh.entrance);
+                        if (d_eh <= 16 && d_eh < d_own) {
+                            enemy_base_losses[et].push_back(v.tick());
+                            if (it->second.memory.last_type == Type::Bomber) {
+                                base_hold_until = std::max(base_hold_until, v.tick() + 1800u);
+                            }
+                            if (enemy_base_losses[et].size() >= 2u) {
+                                enemy_base_backoff_until[et] = std::max(enemy_base_backoff_until[et], v.tick() + 1200u);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
             flights.erase(it->first);
             observed.erase(it->first);
             it = members.erase(it);
@@ -44,6 +73,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     for (const auto& a : v.mine()) {
         auto& member = members[a.id];
+        member.memory.last_type = a.type;
         if (connected && (a.holding || a.carried_points)) {
             member.waiting = false;
             if (!a.idle() || v.has_pending_path(a.id) || !member.idle_since) member.idle_since = v.tick();
@@ -62,6 +92,23 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             if (member.memory.attacking_since == 0) member.memory.attacking_since = v.tick();
         } else {
             member.memory.attacking_since = 0;
+        }
+        if (member.memory.recent_hits > 0 && v.tick() > member.memory.last_hit_tick + 80u) {
+            member.memory.recent_hits = 0;
+        }
+        bool holding_cager = false;
+        if (params.cage_breach && cage_alert && cage_caster != 0 && a.type == Type::Combat && v.has_grid()) {
+            for (const AntView* e : enemies(v)) {
+                if (e->id == cage_caster && v.grid().has_fire_at(e->tile) && a.tile.chebyshev_dist(e->tile) <= 1) {
+                    holding_cager = true;
+                    break;
+                }
+            }
+        }
+        if (holding_cager) {
+            if (member.memory.cage_hold_since == 0) member.memory.cage_hold_since = v.tick();
+        } else {
+            member.memory.cage_hold_since = 0;
         }
         if (a.idle() && !v.has_pending_path(a.id)) {
             member.memory.chase_target = 0;
@@ -133,6 +180,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         {"repair", &State::step_repair},
         {"ring", &State::step_ring},                         // Phase 25: keep our (or the ally's) hole ring alive
         {"reflexes", &State::step_reflexes},                 // retaliation, then (2v2) adjacent contact
+        {"rescue_ally", &State::step_rescue_ally},           // Phase 26.5: 2v1 collapse on attackers of any struck ally
         {"rush_peel", &State::step_rush_peel},               // Phase 26: Score-mode all-hands anti-rush peel & rally
         {"punish_rush", &State::step_punish_rush},
         {"guard_hill", &State::step_guard_hill},             // Phase 22: swarm a Thief closing on our hill
@@ -143,6 +191,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         {"breakout", &State::step_breakout},
         {"pilot_hold", &State::step_pilot_hold},             // a pilot owns the launch site: harvest only
         {"clear_bridge", &State::step_clear_bridge},
+        {"unplug_powerup", &State::step_unplug_powerup},     // Phase 26.5: legal power-up chokepoint crossing
         {"connected", &State::step_connected},               // bridged maps: kConnected owns the rest of the look
         {"team_supplies", &State::step_team_supplies},
         {"utility", &State::step_utility},
@@ -191,7 +240,7 @@ bool CommanderBot::State::step_heal(const BotView& v, Orders& out) {
         const bool finish_hit = !m.recovering && !escort_opening && any_enemy(v, [&](const AntView& e) {
             return e.hp <= 2 && a.tile.chebyshev_dist(e.tile) <= 1;
         });
-        const bool retreat = m.recovering || (a.hp <= effective_retreat_hp && !finish_hit);
+        const bool retreat = !m.memory.winning_engagement && (m.recovering || (a.hp <= effective_retreat_hp && !finish_hit));
         if (!retreat && m.action == Action::Heal) m.action = Action::Harvest;
         const bool is_team = v.ally() < sim::MAX_PLAYERS;
         const bool hurt_carrier = params.peel_defense && a.holding && a.hp <= effective_retreat_hp && !finish_hit &&

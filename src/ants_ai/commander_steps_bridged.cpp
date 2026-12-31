@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <set>
+#include <vector>
 
 namespace ants::ai {
 
@@ -18,6 +20,7 @@ bool CommanderBot::State::step_connected(const BotView& v, Orders& out) {
             {"swimmer_reinforce", &State::step_swimmer_reinforce},
             {"widen", &State::step_widen},
             {"extend_crossing", &State::step_extend_crossing},
+            {"unplug_powerup", &State::step_unplug_powerup},
             {"hatch", &State::step_hatch},
             {"cargo_guard", &State::step_cargo_guard},
             {"ferry", &State::step_ferry},
@@ -161,6 +164,148 @@ bool CommanderBot::State::step_cargo_guard(const BotView& v, Orders& out) {
 // Let long ferry trips repeat. Staging clicks cancel the return loop.
 bool CommanderBot::State::step_ferry(const BotView& v, Orders& out) {
     return haul(v, out) || reinforce(v, out) || dispatch_task(ferry, v, out) || island_orders(v, out);
+}
+
+// Phase 26.5: Legal power-up chokepoint crossing.
+// Runs PlugTask for home-touching plugs, plus a detached-island chokepoint check (e.g. a dropped hat sealing a
+// 1-tile bridge/corridor on ISLANDS) using the legal engine pick-up sequence (`Orders::pick_up`) while strictly
+// sparing intact island token-group Swimmer rows and enemy-camped hats.
+bool CommanderBot::State::step_unplug_powerup(const BotView& v, Orders& out) {
+    if (v.game_mode() == sim::GameMode::Kills187 || v.tick() < 60u || v.powerups().empty() || !v.has_grid() || !v.map()) return false;
+    if (dispatch_task(plugs, v, out)) return true;
+    const bool any_cantgo = std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+        return a.state == sim::UnitState::CantGo;
+    });
+    if (!any_cantgo && v.tick() < next_unplug_scan) return false;
+    next_unplug_scan = v.tick() + 60u;
+
+    const auto& grid = v.grid();
+    const int32_t w = static_cast<int32_t>(grid.width());
+    const int32_t h = static_cast<int32_t>(grid.height());
+    if (w <= 0 || h <= 0) return false;
+    const std::vector<uint8_t>& mask = v.walkable_mask(v.seat());
+    if (mask.size() != static_cast<size_t>(w) * static_cast<size_t>(h)) return false;
+
+    const auto idx = [w](Tile t) -> size_t {
+        return static_cast<size_t>(t.y) * static_cast<size_t>(w) + static_cast<size_t>(t.x);
+    };
+    std::vector<int32_t> label(mask.size(), -1);
+    int32_t next_comp = 0;
+    std::vector<int32_t> stack;
+    constexpr int32_t kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+    constexpr int32_t kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+    for (int32_t start = 0; start < w * h; ++start) {
+        if (mask[static_cast<size_t>(start)] == 0 || label[static_cast<size_t>(start)] >= 0) continue;
+        label[static_cast<size_t>(start)] = next_comp;
+        stack.push_back(start);
+        while (!stack.empty()) {
+            const int32_t cur = stack.back();
+            stack.pop_back();
+            const int32_t cx = cur % w;
+            const int32_t cy = cur / w;
+            for (int k = 0; k < 8; ++k) {
+                const int32_t nx = cx + kDx[k];
+                const int32_t ny = cy + kDy[k];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                const size_t ni = static_cast<size_t>(ny) * static_cast<size_t>(w) + static_cast<size_t>(nx);
+                if (mask[ni] == 0 || label[ni] >= 0) continue;
+                label[ni] = next_comp;
+                stack.push_back(static_cast<int32_t>(ni));
+            }
+        }
+        ++next_comp;
+    }
+    if (next_comp < 2) return false;
+
+    const auto parts_at = [&](Tile t, int32_t r) {
+        std::set<int32_t> s;
+        for (int32_t dy = -r; dy <= r; ++dy) {
+            for (int32_t dx = -r; dx <= r; ++dx) {
+                const Tile n{t.x + dx, t.y + dy};
+                if (!grid.in_bounds(n)) continue;
+                const int32_t l = label[idx(n)];
+                if (l >= 0) s.insert(l);
+            }
+        }
+        return s;
+    };
+
+    int32_t home_comp = -1;
+    const auto& hill = v.map()->hill(v.seat());
+    if (hill.present) {
+        for (int32_t dx = 0; dx <= 2 && home_comp < 0; ++dx) {
+            const Tile q{hill.origin.x + dx, hill.origin.y - 1};
+            if (grid.in_bounds(q)) home_comp = label[idx(q)];
+        }
+    }
+
+    std::map<int32_t, int> ants_in, piles_in;
+    for (const auto& a : v.mine()) {
+        if (grid.in_bounds(a.tile)) {
+            const int32_t l = label[idx(a.tile)];
+            if (l >= 0) ++ants_in[l];
+        }
+    }
+    for (const auto& p : v.piles()) {
+        for (const int32_t l : parts_at(p.anchor, 2)) ++piles_in[l];
+    }
+
+    // Never disturb an intact island corner token-group row (those belong to ExpeditionTask timed chains).
+    std::set<std::pair<int32_t, int32_t>> token_row_tiles;
+    for (const auto& grp : islands.token_groups()) {
+        for (const uint32_t mi : grp.members) {
+            if (mi < v.map()->powerups().size()) {
+                const Tile pt = v.map()->powerups()[mi].tile;
+                token_row_tiles.insert({pt.x, pt.y});
+            }
+        }
+    }
+
+    for (const auto& p : v.powerups()) {
+        if (p.standing_ant != 0 || token_row_tiles.count({p.tile.x, p.tile.y}) != 0) continue;
+        if (hat_camped(v, p.tile)) continue;
+        const std::set<int32_t> parts = parts_at(p.tile, 1);
+        if (parts.size() < 2u) continue;
+        bool has_ant_side = false;
+        bool has_goal_side = false;
+        for (const int32_t c : parts) {
+            if (ants_in[c] > 0) has_ant_side = true;
+            if (c == home_comp || piles_in[c] > 0) has_goal_side = true;
+        }
+        if (!has_ant_side || !has_goal_side) continue;
+
+        const std::vector<int32_t> field = MapInfo::cost_field_onto(grid, mask, v.seat(), p.tile, v.walk_context());
+        if (field.empty()) continue;
+        const AntView* best = nullptr;
+        int32_t best_rank = 1 << 28;
+        for (const auto& a : v.mine()) {
+            if (!grid.in_bounds(a.tile) || a.holding || a.carried_points > 0 || a.hp < 4) continue;
+            if (!a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id) || a.id == reset_ant) continue;
+            if (v.powerup_at(a.tile) != nullptr || sole_fire_vip(v, a)) continue;
+            const int32_t c = label[idx(a.tile)];
+            if (parts.count(c) == 0) continue;
+            const bool stuck_non_worker = a.type != Type::Worker && a.type != Type::Swimmer &&
+                (a.state == sim::UnitState::CantGo ||
+                 (a.idle() && members[a.id].idle_since != 0 && v.tick() >= members[a.id].idle_since + 60u)) &&
+                c != home_comp && piles_in[c] == 0;
+            if (a.type != Type::Worker && !stuck_non_worker) continue;
+            const int32_t cost = field[idx(a.tile)];
+            if (cost < 0 || MapInfo::walking_ticks(cost) > 1600) continue;
+            // Prefer stranded non-home ants (and CantGo ants) first, then nearest Worker.
+            const int32_t rank = (a.state == sim::UnitState::CantGo ? 0 : 10000) +
+                                 (c != home_comp ? 0 : 5000) +
+                                 (a.type == Type::Worker ? 0 : 2000) + cost;
+            if (rank < best_rank) {
+                best_rank = rank;
+                best = &a;
+            }
+        }
+        if (!best) continue;
+        Orders clear_plug;
+        clear_plug.pick_up(best->id, p.tile, Priority::Urgent);
+        if (issue(v, out, clear_plug.intents().front())) return true;
+    }
+    return false;
 }
 
 }  // namespace ants::ai

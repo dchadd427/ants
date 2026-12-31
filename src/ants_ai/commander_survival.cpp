@@ -441,11 +441,7 @@ bool CommanderBot::State::step_cage_breach(const BotView& v, Orders& out) {
                 if ((a.holding || a.carried_points) && !fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4) continue;
                 const int32_t d = a.tile.chebyshev_dist(caster->tile);
                 if (d > 12) continue;
-                if (params.shore_safety && a.type != Type::Swimmer && caster->hp > blow_damage(a.type)) {
-                    const Tile app = d <= 1 ? a.tile : Tile{caster->tile.x + sign_i32(a.tile.x - caster->tile.x),
-                                                            caster->tile.y + sign_i32(a.tile.y - caster->tile.y)};
-                    if (self_drown_exposed(v, a, app, 2)) continue;
-                }
+                if (!approach_safe(v, a, *caster)) continue;
                 if (a.state == sim::UnitState::Attacking && d <= 1) continue;
                 // Non-Fire ants cannot enter fire tiles to deal melee damage: only Combat Ants at d >= 2 approach to
                 // surround an active cager (so they strike the instant it steps off); never bounce Workers or d <= 1 ants.
@@ -467,7 +463,10 @@ bool CommanderBot::State::step_cage_breach(const BotView& v, Orders& out) {
                 pending_attack_leash = 10;
                 Orders strike;
                 strike.attack(pack, caster->tile, Priority::Urgent, true);
-                if (issue(v, out, strike.intents().front())) {
+                allow_cage_fire = v.grid().has_fire_at(caster->tile);
+                const bool sent = issue(v, out, strike.intents().front());
+                allow_cage_fire = false;
+                if (sent) {
                     cage_attack_after = v.tick() + 30;
                     target = caster->id;
                     ++stats.cage_breaches;
@@ -656,6 +655,36 @@ CommanderBot::State::Tile CommanderBot::State::safe_shore_tile(const BotView& v,
     return best;
 }
 
+bool CommanderBot::State::base_backoff_active(const BotView& v, uint8_t enemy_team, Tile target_tile,
+                                              size_t attacking_count) const {
+    if (!params.peel_defense || v.game_mode() == sim::GameMode::Kills187 || !v.map()) return false;
+    if (enemy_team >= sim::MAX_PLAYERS || v.tick() >= enemy_base_backoff_until[enemy_team]) return false;
+    const auto& map = *v.map();
+    const auto& eh = map.hill(enemy_team);
+    if (!eh.present) return false;
+    const auto& home = map.hill(v.seat());
+    const int32_t d_eh = target_tile.chebyshev_dist(eh.entrance);
+    const int32_t d_own = home.present ? target_tile.chebyshev_dist(home.entrance) : 1000;
+    if (d_eh > 16 || d_eh >= d_own) return false;
+    int64_t total_food = 0;
+    for (const auto& p : v.piles()) {
+        if (!p.lunchbox) total_food += static_cast<int64_t>(p.remaining) * static_cast<int64_t>(p.value);
+    }
+    if (total_food < 400) return false;
+    size_t grouped = attacking_count;
+    if (v.ally() < sim::MAX_PLAYERS) {
+        for (const auto& o : v.others()) {
+            if (o.team == v.ally() && o.hp > 0 && !o.holding && !o.carried_points &&
+                o.type == Type::Combat && o.tile.chebyshev_dist(target_tile) <= 10) {
+                ++grouped;
+            }
+        }
+    }
+    // Situational pivot: back off small piecemeal (1-2 ant) dives into a defended enemy base after repeated
+    // failed losses while open food remains; still attack decisively when >=3 grouped fighters commit together.
+    return grouped < 3u;
+}
+
 bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView& a, const AntView* foe) const {
     if (!v.map()) return false;
     if (a.type == Type::Thief || a.type == Type::Fire || a.type == Type::Bomber) return false;
@@ -663,8 +692,13 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
     const auto& home = map.hill(v.seat());
     const int32_t dist_own = home.present ? a.tile.chebyshev_dist(home.entrance) : 1000;
     const bool is_team = v.ally() < sim::MAX_PLAYERS;
-    const int32_t hill_r = is_team ? 5 : 7;
-    bool near_hill = false;
+    int32_t ours = power(a) + ally_strength(v, a.tile, 8);
+    for (const auto& m : v.mine()) {
+        if (m.id != a.id && !m.holding && m.tile.chebyshev_dist(a.tile) <= 8) ours += power(m);
+    }
+    const bool lone_diver = (ours == power(a));
+    const int32_t hill_r = lone_diver ? 10 : (is_team ? 5 : 7);
+    const HillInfo* eh_near = nullptr;
     for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
         if (t == v.seat() || t == v.ally() || !v.rows()[t].present || v.rows()[t].dropped) continue;
         const auto& eh = map.hill(t);
@@ -672,26 +706,23 @@ bool CommanderBot::State::near_enemy_hill_danger(const BotView& v, const AntView
         const Tile center{eh.origin.x + 1, eh.origin.y + 1};
         const int32_t da = std::min(a.tile.chebyshev_dist(eh.entrance), a.tile.chebyshev_dist(center));
         if (da <= hill_r && da < dist_own) {
-            near_hill = true;
+            eh_near = &eh;
             break;
         }
     }
-    if (!near_hill) return false;
-    int32_t ours = power(a) + ally_strength(v, a.tile, 8);
-    for (const auto& m : v.mine()) {
-        if (m.id != a.id && !m.holding && m.tile.chebyshev_dist(a.tile) <= 8) ours += power(m);
-    }
-    // Count only real hostile defenders (Combat Ants within 5 tiles, or non-carrying enemies within 3 tiles);
-    // never flee from distant harvesting/carrying enemy Workers!
+    if (!eh_near) return false;
+    // Count real hostile defenders (Combat Ants within 5 tiles, non-carrying enemies within 3 tiles, plus for a
+    // lone diver any non-carrying defender within 7 tiles of the enemy hill entrance — catches 0-Combat human bases).
     int32_t foes = 0;
     for (const AntView* e : enemies(v)) {
         if (e->holding || e->carried_points) continue;
         const int32_t de = e->tile.chebyshev_dist(a.tile);
-        if (e->type == Type::Combat ? de <= 5 : de <= 3) foes += power(*e);
+        const bool base_def = lone_diver && e->tile.chebyshev_dist(eh_near->entrance) <= 7;
+        if (base_def || (e->type == Type::Combat ? de <= 5 : de <= 3)) foes += power(*e);
     }
     if (foe && a.tile.chebyshev_dist(foe->tile) <= 1 && foe->hp <= blow_damage(a.type) && ours >= foes) return false;
-    // Only abort a dive into an enemy hill when clearly outnumbered by defenders or critically hurt.
-    const int32_t margin = is_team ? 30 : ((a.type == Type::Combat && a.hp >= 6) ? 20 : 15);
+    // Abort lone dives into a defended enemy base sooner; grouped pushes only abort when clearly outnumbered.
+    const int32_t margin = lone_diver ? 10 : (is_team ? 30 : ((a.type == Type::Combat && a.hp >= 6) ? 20 : 15));
     return foes >= ours + margin || (a.hp <= 3 && foes > 0);
 }
 
@@ -771,26 +802,63 @@ bool CommanderBot::State::hat_camped(const BotView& v, Tile t) const {
     return false;
 }
 
+bool CommanderBot::State::approach_safe(const BotView& v, const AntView& a, const AntView& foe) const {
+    const auto mit = members.find(a.id);
+    if (mit != members.end() && (params.peel_defense || params.chase_leash) &&
+        v.tick() < mit->second.memory.retreat_until) {
+        return false;
+    }
+    if (params.shore_safety && a.type != Type::Swimmer && foe.hp > blow_damage(a.type)) {
+        const int32_t d = a.tile.chebyshev_dist(foe.tile);
+        const Tile app = d <= 1 ? a.tile : Tile{foe.tile.x + sign_i32(a.tile.x - foe.tile.x),
+                                                foe.tile.y + sign_i32(a.tile.y - foe.tile.y)};
+        if (self_drown_exposed(v, a, app, 2)) return false;
+    }
+    return true;
+}
+
+CommanderBot::State::Tile CommanderBot::State::predicted_knock_land(const BotView& v, const AntView& e) const {
+    const auto it = enemy_flights.find(e.id);
+    if (it != enemy_flights.end() && it->second.land.x >= 0 && v.has_grid() && v.grid().in_bounds(it->second.land)) {
+        return it->second.land;
+    }
+    return e.tile;
+}
+
 bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
     if (v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
 
-    // 0b. Phase 26.3: park any trapped non-Fire ant bouncing in CantGo inside a dynamic fire cage.
-    if (params.cage_breach && fire_caged) {
-        for (const auto& a : v.mine()) {
-            if (a.state == sim::UnitState::CantGo && a.takes_orders() && !v.has_pending_path(a.id) &&
-                trapped_in_fire_cage(v, a)) {
-                Orders halt;
-                halt.stop({a.id}, Priority::Urgent);
-                if (issue(v, out, halt.intents().front())) return true;
-            }
-        }
-    }
-
     if (params.chase_leash) {
         for (const auto& a : v.mine()) {
-            if (!a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id) || a.id == reset_ant) continue;
             auto& m = members[a.id];
+            // 0. Universal submerged-target abandonment & CantGo refusal shun: never spam CantGo on an underwater or
+            // unreachable target; drop chase cleanly when target submerges so we re-acquire once it resurfaces.
+            if (m.memory.chase_target != 0 && !pilot(a.id) && a.id != reset_ant) {
+                if (a.state == sim::UnitState::CantGo) {
+                    m.memory.shun_enemy = m.memory.chase_target;
+                    m.memory.shun_until = v.tick() + 60u;
+                    m.memory.chase_target = 0;
+                    m.memory.combo_target = 0;
+                    continue;
+                }
+                const AntView* chased_foe = nullptr;
+                for (const AntView* e : enemies(v)) {
+                    if (e->id == m.memory.chase_target) { chased_foe = e; break; }
+                }
+                if (chased_foe && ant_submerged(v, *chased_foe)) {
+                    if (target == chased_foe->id) target = 0;
+                    m.memory.chase_target = 0;
+                    m.memory.combo_target = 0;
+                    if (a.state == sim::UnitState::Walking && a.takes_orders() && !v.has_pending_path(a.id)) {
+                        Orders halt;
+                        halt.stop({a.id}, Priority::Urgent);
+                        if (issue(v, out, halt.intents().front())) return true;
+                    }
+                    continue;
+                }
+            }
+            if (!a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id) || a.id == reset_ant) continue;
             if (v.tick() < m.memory.leash_until) continue;
 
             // 1. Tracked GroupAttack chases.
@@ -869,12 +937,13 @@ bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
                             recalled.assign(1, a.id);
                             issued_ok = issue_recall_or_stop(v, out, a, dest);
                         }
-                        if (issued_ok && (hill_danger || a.hp <= 5)) {
+                        if (issued_ok) {
                             for (const uint32_t rid : recalled) {
                                 const auto rit = std::find_if(v.mine().begin(), v.mine().end(),
                                                               [rid](const AntView& u) { return u.id == rid; });
                                 const bool low_hp = rit != v.mine().end() && rit->hp <= 5;
-                                members[rid].memory.retreat_until = v.tick() + (low_hp ? 40u : 50u);
+                                const uint64_t lock_ticks = hill_danger ? (low_hp ? 40u : 50u) : (low_hp ? 35u : 18u);
+                                members[rid].memory.retreat_until = v.tick() + lock_ticks;
                             }
                         }
                     } else {
@@ -1003,7 +1072,7 @@ bool CommanderBot::State::step_leash_chases(const BotView& v, Orders& out) {
             dodge.move({a.id}, safe, Priority::Urgent);
             if (issue(v, out, dodge.intents().front())) {
                 m.memory.retreat_until = v.tick() + 25;
-                shore_dodge_after = v.tick() + 20;
+                shore_dodge_after = v.tick() + 4;
                 ++stats.drown_dodges;
                 return true;
             }
@@ -1023,9 +1092,11 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
             return t.chebyshev_dist(p.anchor) <= 3;
         });
     };
-    const bool gate_sealed = std::all_of(east_tiles(home).begin(), east_tiles(home).end(), [&](Tile t) {
+    const auto east = east_tiles(home);
+    const bool gate_sealed = std::all_of(east.begin(), east.end(), [&](Tile t) {
         return v.grid().in_bounds(t) && v.grid().has_fire_at(t);
     });
+    (void)gate_sealed;
 
     // Count active hostile threats invading home: in 1v1 >=3 within 12 or >=2 within 7; in 2v2 require
     // genuine doorstep presence (<=8 / <=5) so two enemy colonies passing midfield never yank our harvesters.
@@ -1074,26 +1145,22 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         : (mass_threats.size() >= 3u || (damaged_near_home && close_threats.size() >= 2u) || any_dribbled);
     if (!active_invasion) {
         home_invasion_until = 0;
-        return rescue_ally(v, out);
-    }
-    if (gate_sealed && !damaged_near_home && mass_threats.size() < 3u) {
-        home_invasion_until = 0;
-        return rescue_ally(v, out);
+        return false;
     }
     const bool all_in_rush = !is_team && (mass_threats.size() >= 4u || close_threats.size() >= 3u);
-    home_invasion_until = all_in_rush ? (v.tick() + 20) : 0;
 
-    // Pick lowest-HP / highest-priority hostile threat within mass_r tiles of home.entrance to convert 5v6 -> 5v5 -> 5v4.
+    // Pick lowest-HP / highest-priority grounded hostile threat within mass_r tiles of home.entrance.
     const AntView* threat = nullptr;
     int32_t best_cost = 1 << 20;
     for (const AntView* e : enemies(v)) {
         if (!threat_ok(v, *e, kTargetable)) continue;
+        if (e->state == sim::UnitState::Knockback) continue;
         if (v.grid().terrain_class_at(e->tile) == sim::movement::kTerrainWater) continue;
         const int32_t dh = e->tile.chebyshev_dist(home.entrance);
         if (dh > mass_r) continue;
         bool hitting_us = false;
         bool hitting_vip = false;
-        for (const auto& hit : struck) {
+        for (const auto& hit : rescue_crises) {
             const uint32_t aid = hit.first;
             if (hit.second.enemy != e->id) continue;
             hitting_us = true;
@@ -1102,10 +1169,8 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         }
         const bool in_peel = std::find(peel_threats.begin(), peel_threats.end(), e) != peel_threats.end();
         if (!hitting_us && !in_peel) continue;
-        // Prefer targets that are already grounded/stunned over mid-flight Knockback targets (whose tile moves before release).
-        const int32_t knock_pen = e->state == sim::UnitState::Knockback ? 400 : 0;
         const int32_t sticky_pen = (target != 0 && e->id == target) ? -120 : 0;
-        const int32_t cost = 6 * dh + 35 * static_cast<int32_t>(e->hp) + knock_pen + sticky_pen - (e->hp < 10 ? 150 : 0) -
+        const int32_t cost = 6 * dh + 35 * static_cast<int32_t>(e->hp) + sticky_pen - (e->hp < 10 ? 150 : 0) -
                              (hitting_us ? 300 : 0) - (hitting_vip ? 120 : 0) -
                              (e->type == Type::Fire ? 200 : e->type == Type::Thief ? 180 : 0);
         if (cost < best_cost) {
@@ -1113,7 +1178,10 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
             threat = e;
         }
     }
-    if (!threat || threat->state == sim::UnitState::Knockback) return false;
+    if (!threat) {
+        home_invasion_until = 0;
+        return false;
+    }
 
     // If our Combat Ants already handle this home threat cleanly (at least 2 fighters OR clear superiority), leave it to combat/punish_rush!
     const int32_t foe_power = enemy_strength(v, threat->tile, 4);
@@ -1128,7 +1196,10 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
     }
     const bool need_workers = ready_combat_power < foe_power + 15 ||
         (all_in_rush && ready_combat_count < 2u);
-    if (!need_workers && !any_dribbled) return rescue_ally(v, out);
+    if (!need_workers && !any_dribbled) {
+        home_invasion_until = 0;
+        return false;
+    }
     std::vector<std::pair<int32_t, const AntView*>> defenders;
     int32_t ours_power = ally_engaged;
     size_t attacking_now = 0;
@@ -1186,8 +1257,19 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         for (const auto& [k, ant] : defenders) {
             (void)k;
             if (pack.size() >= profile.max_ants_per_command) break;
-            if (trapped_in_fire_cage(v, *ant) && ant->tile.chebyshev_dist(threat->tile) > 1 &&
-                EngineWalks(v).click(*ant, threat->tile) == EngineWalks::Walk::None) continue;
+            if (trapped_in_fire_cage(v, *ant) && ant->tile.chebyshev_dist(threat->tile) > 1) {
+                EngineWalks walks(v);
+                bool reach_adj = false;
+                for (int32_t dy = -1; dy <= 1 && !reach_adj; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy) continue;
+                        const Tile adj{threat->tile.x + dx, threat->tile.y + dy};
+                        if (!v.grid().in_bounds(adj) || v.grid().has_fire_at(adj)) continue;
+                        if (walks.click(*ant, adj) != EngineWalks::Walk::None) { reach_adj = true; break; }
+                    }
+                }
+                if (!reach_adj) continue;
+            }
             const auto& m = members[ant->id];
             const bool already_on_threat = ant->state == sim::UnitState::Walking &&
                 m.memory.chase_target == threat->id && v.tick() < m.memory.chase_started + 60;
@@ -1208,9 +1290,10 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         Orders strike;
         strike.attack(pack, threat->tile, Priority::Urgent, true);
         if (!issue(v, out, strike.intents().front())) return false;
+        home_invasion_until = all_in_rush ? (v.tick() + 20u) : 0;
         rush_peel_after = v.tick() + (all_in_rush ? 24u : 60u);
         rush_peel_chain_after = v.tick() + 10u;
-        for (const uint32_t id : pack) {
+        for (const uint32_t id : last_issued_ants) {
             if (members[id].memory.recent_hits >= 2) {
                 members[id].recovering = false;
                 members[id].memory.recent_hits = 0;
@@ -1242,11 +1325,15 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
     return true;
 }
 
-// Phase 26.4: Active friendly-ant rescue. When any own ant is actively being struck by an enemy, send 1-2 nearby
-// healthy teammates to collapse 2v1 on the attacker whenever local power matches or exceeds the threat.
+bool CommanderBot::State::step_rescue_ally(const BotView& v, Orders& out) {
+    return rescue_ally(v, out);
+}
+
+// Phase 26.4/26.5: Active friendly-ant rescue. Reads rescue_crises (which persists across victim retaliate/retreat)
+// and dispatches 1-2 nearby healthy teammates to collapse 2v1 on the attacker whenever local power outmatches it.
 bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
     if (!params.peel_defense || v.game_mode() == sim::GameMode::Kills187 || sealed || connected || minefield) return false;
-    if (struck.empty() || v.tick() < rescue_after || !v.map()) return false;
+    if (rescue_crises.empty() || v.tick() < rescue_after || !v.map()) return false;
     const auto& home = v.map()->hill(v.seat());
     const bool is_team = v.ally() < sim::MAX_PLAYERS;
 
@@ -1256,7 +1343,7 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
         int32_t priority{};
     };
     std::vector<Crisis> crises;
-    for (const auto& [aid, hit] : struck) {
+    for (const auto& [aid, hit] : rescue_crises) {
         const auto vit = std::find_if(v.mine().begin(), v.mine().end(), [aid](const AntView& a) { return a.id == aid; });
         if (vit == v.mine().end() || !vit->hp) continue;
         const AntView* foe = nullptr;
@@ -1290,9 +1377,6 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
         const bool combat_or_fire_vip = victim.type == Type::Combat || victim.type == Type::Fire;
         const bool vip_victim = combat_or_fire_vip || victim.holding || victim.carried_points > 0;
         const bool near_home = d_home <= 10;
-        // Combat Ants always rescue any struck teammate. Plain Workers only leave harvesting to peel when
-        // a Combat/Fire VIP is attacked, an enemy specialist attacks, or any ant is actively being beaten down
-        // (<=5 HP or >=2 hits) — never on a single 1-tap Worker-vs-Worker food-pile brush.
         const bool worker_rescue_ok = combat_or_fire_vip || victim.hp <= 5 || vm.memory.recent_hits >= 2 ||
                                       (foe.type != Type::Worker && (vip_victim || near_home));
         const bool skip_non_combat = !worker_rescue_ok ||
@@ -1305,14 +1389,18 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
             if (a.id == victim.id || !a.hp) continue;
             const auto& m = members[a.id];
             const int32_t df = a.tile.chebyshev_dist(foe.tile);
-            if ((a.state == sim::UnitState::Attacking && df <= 2) ||
-                (a.state == sim::UnitState::Walking && m.memory.chase_target == foe.id && df <= 10)) {
+            const bool swinging_on_foe = a.state == sim::UnitState::Attacking && df <= 1 &&
+                (m.memory.chase_target == foe.id || m.memory.combo_target == foe.id ||
+                 std::none_of(enemies(v).begin(), enemies(v).end(), [&](const AntView* o) {
+                     return o->id != foe.id && a.tile.chebyshev_dist(o->tile) <= 1;
+                 }));
+            if (swinging_on_foe || (a.state == sim::UnitState::Walking && m.memory.chase_target == foe.id && df <= 10)) {
                 ++already_engaging;
                 engaging_power += power(a);
                 continue;
             }
             if (!a.takes_orders() || v.has_pending_path(a.id) || pilot(a.id) || a.id == reset_ant) continue;
-            if (m.recovering || m.action == Action::Heal || v.tick() < m.memory.retreat_until) continue;
+            if (m.recovering || m.action == Action::Heal || !approach_safe(v, a, foe)) continue;
             if ((repairing && m.role == Role::Fire) || m.playbook || sole_fire_vip(v, a)) continue;
             const auto owner = assignment(a.id);
             if (owner == Role::Vault || owner == Role::Expedition || owner == Role::Ferry || owner == Role::Link) continue;
@@ -1320,11 +1408,6 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
             if (fire_tile_blocked(v, a, foe.tile)) continue;
             if (params.chase_leash && ((m.memory.shun_enemy == foe.id && v.tick() < m.memory.shun_until) ||
                                        near_enemy_hill_danger(v, a, &foe))) continue;
-            if (params.shore_safety && a.type != Type::Swimmer && foe.hp > blow_damage(a.type)) {
-                const Tile app = df <= 1 ? a.tile : Tile{foe.tile.x + sign_i32(a.tile.x - foe.tile.x),
-                                                         foe.tile.y + sign_i32(a.tile.y - foe.tile.y)};
-                if (self_drown_exposed(v, a, app, 2)) continue;
-            }
             const bool carrying = a.holding || a.carried_points > 0;
             const bool close_to_bank = home.present && !fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4;
             if (a.type == Type::Combat) {
@@ -1344,12 +1427,14 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
         if (helpers.empty()) continue;
 
         const int32_t foe_str = enemy_strength(v, foe.tile, 5);
-        // Only count the victim's strength if it can actually stand and fight alongside the rescuers (not fleeing/recovering).
-        const bool victim_can_fight = victim.hp >= 4 && !vm.recovering && vm.action != Action::Heal &&
-                                      v.tick() >= vm.memory.retreat_until &&
+        // Only count the victim's strength if it can actively stand and fight (not fleeing/flinching/knocked back/stunned).
+        const bool victim_incapacitated = victim.state == sim::UnitState::Flinch ||
+                                          victim.state == sim::UnitState::Knockback ||
+                                          victim.state == sim::UnitState::Stunned;
+        const bool victim_can_fight = victim.hp >= 4 && !victim_incapacitated && !vm.recovering &&
+                                      vm.action != Action::Heal && v.tick() >= vm.memory.retreat_until &&
                                       !(victim.holding && home.present && victim.tile.chebyshev_dist(home.entrance) <= 4);
         int32_t base_ours = (victim_can_fight ? power(victim) : 0) + ally_strength(v, foe.tile, 4) + engaging_power;
-        // Already have >=2 healthy rescuers actively collapsing with decisive superiority -> don't pull extra ants.
         if (already_engaging >= 2u && base_ours >= foe_str + 10) continue;
 
         std::stable_sort(helpers.begin(), helpers.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
@@ -1364,11 +1449,11 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
             if (pack.size() >= 1u && total_ours >= foe_str + 12 && already_engaging + pack.size() >= 2u) break;
         }
         if (pack.empty()) continue;
-        // Require genuine superiority (+4 power) so rescuers create winning 2v1 collapses instead of feeding coin-flips.
-        if (total_ours < foe_str + 4 && foe.hp > 4) continue;
+        // Require genuine superiority (+4 power, or >= even on <=4 HP foe) so Workers never suicide into guarded fights.
+        if (foe.hp > 4 ? (total_ours < foe_str + 4) : (total_ours < foe_str)) continue;
 
-        // If the victim itself is idle, healthy, and ready to strike back, include it in the same collapse click.
         if (victim.idle() && victim.takes_orders() && victim_can_fight && !v.has_pending_path(victim.id) &&
+            approach_safe(v, victim, foe) && !fire_tile_blocked(v, victim, foe.tile) &&
             (foe.state != sim::UnitState::Knockback || victim.tile.chebyshev_dist(foe.tile) >= 3) &&
             pack.size() < profile.max_ants_per_command) {
             pack.push_back(victim.id);
@@ -1379,15 +1464,20 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
         Orders rescue;
         rescue.attack(pack, foe.tile, Priority::Urgent, true);
         if (!issue(v, out, rescue.intents().front())) continue;
-        rescue_after = v.tick() + 16u;
-        for (const uint32_t id : pack) {
+        rescue_after = v.tick() + 8u;
+        bool has_combat = false;
+        for (const uint32_t id : last_issued_ants) {
             auto& mem = members[id].memory;
             mem.combo_target = foe.id;
             mem.combo_until = v.tick() + 40u;
+            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& u) { return u.id == id; });
+            if (it != v.mine().end() && it->type == Type::Combat) has_combat = true;
         }
-        target = foe.id;
-        pursue_tile = foe.tile;
-        pursue_tick = v.tick();
+        if (has_combat) {
+            target = foe.id;
+            pursue_tile = foe.tile;
+            pursue_tick = v.tick();
+        }
         ++stats.rush_peels;
         return true;
     }
@@ -1447,13 +1537,33 @@ bool CommanderBot::State::strategic_hatch(const BotView& v) const {
         return false;
     }
 
-    // Open maps: strategic replacement hatching down to 2400 ticks left when short-handed or needing a Fire replacement.
-    if (params.colony_hygiene && v.ticks_left() >= 2400u && hc.food_left >= 200) {
-        if (v.mine().size() <= 2u && (hc.own_score <= hc.best_rival || hc.own_score - kHatchCost > hc.best_rival)) {
+    // Situational open-map hatching (NO hard fixed hatch cap — comeback/near-wipe hatching stays alive,
+    // while reflexive hatch-and-feed spirals and unpayable late-game/lead-throwing hatches are prevented).
+    const int64_t all_eaters = static_cast<int64_t>(v.mine().size() + v.others().size()) + 1;
+    const int64_t adj_by_food = std::max<int64_t>(hc.food_left, 0) / std::max<int64_t>(all_eaters, 1);
+    const int64_t adj_return = std::min(hatch_return(hc), adj_by_food);
+    const bool leading = hc.own_score > hc.best_rival;
+    const bool comfortable_lead = !leading || hc.own_score - kHatchCost > hc.best_rival + 100;
+
+    // Anti-hatch-and-feed death spiral guard (ONLY when >=2 ants remain; NEVER blocks 0-1 ant comeback survival!).
+    if (params.colony_hygiene && !fire_caged && v.mine().size() >= 2u) {
+        const bool chain_feed = last_hatch_tick != 0 && v.tick() < last_hatch_tick + 1200u && recent_losses.size() >= 2u;
+        const bool late_bleed = recent_losses.size() >= 3u && v.ticks_left() < 6000u;
+        if (chain_feed || late_bleed) return false;
+    }
+
+    // Open maps: situational comeback & replacement hatching with realistic payback and lead safety.
+    if (params.colony_hygiene && v.ticks_left() >= 3600u && hc.food_left >= 200) {
+        // Near-wipe comeback (0-1 ants left): keep colony alive whenever food & time allow payback without throwing lead.
+        if (v.mine().size() <= 1u && hc.food_left >= 400 && lead_safe) {
             return true;
         }
-        if (v.mine().size() < cap && (thefts > 0 || maintain_wall) &&
-            (hc.own_score <= hc.best_rival || hc.own_score - kHatchCost > hc.best_rival)) {
+        // Short-handed (2 ants left): only hatch when team-adjusted return pays back the 200-pt egg cost.
+        if (v.mine().size() == 2u && adj_return > kHatchCost && lead_safe) {
+            return true;
+        }
+        // Fire replacement (only below 3 ants so we never burn 200 pts on a 4th ant for a Fire hat).
+        if (v.mine().size() < 3u && (thefts > 0 || maintain_wall) && comfortable_lead && adj_return > kHatchCost) {
             const bool no_fire = std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) {
                 return a.type == Type::Fire && a.hp > 0;
             });
@@ -1465,7 +1575,12 @@ bool CommanderBot::State::strategic_hatch(const BotView& v) const {
     }
 
     if (v.mine().size() >= cap) return false;
-    // Always preserve hatch_pays() (including its ants>=3 lead guard so 2v2 teams never throw away a lead on 4th ants).
+    // 4th-ant team guard: require ample time (>=5 min), solid team-adjusted return, and lead buffer so teams never
+    // throw away a mid/late lead on a 4th ant that cannot pay back 200 pts.
+    if (params.colony_hygiene && v.mine().size() >= 3u) {
+        if (v.ticks_left() < 6000u || adj_return <= kHatchCost + 100 || !comfortable_lead) return false;
+    }
+    // Always preserve hatch_pays() (including its ants>=3 lead guard).
     return hatch_pays(hc);
 }
 

@@ -40,6 +40,7 @@ CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const
         if (!their.present || their.starts.empty()) continue;
         // Phase 23.1: under fog a shrouded doorway may hide its guards; the Bomber never walks there blind.
         if (v.fog_of_war() && !v.is_tile_visible(their.entrance)) continue;
+        if (params.peel_defense && v.tick() < enemy_base_backoff_until[e]) continue;
         if (a.tile.chebyshev_dist(their.entrance) > static_cast<int32_t>(params.base_bomb_reach) || fighter_near(their.entrance)) continue;
         // Our Thief raids this hill: a mine at its door could throw it back onto our own bomb.
         if (std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& o) {
@@ -107,12 +108,16 @@ bool commander_pile_worked(const BotView& v, uint8_t team, Tile anchor) {
 
 bool commander_base_threat(const BotView& v, Tile t, int32_t guard) {
     int32_t crowd = 0;
+    int32_t wide_defenders = 0;
     for (const auto& o : v.others()) {
-        if (o.team == v.ally() || !o.hp || o.tile.chebyshev_dist(t) > guard) continue;
+        if (o.team == v.ally() || !o.hp) continue;
+        const int32_t d = o.tile.chebyshev_dist(t);
+        if (d <= guard + 3 && o.state != sim::UnitState::EnteringBase) ++wide_defenders;
+        if (d > guard) continue;
         if (o.type == sim::AntType::Combat || o.type == sim::AntType::Fire) return true;
         if (o.state != sim::UnitState::EnteringBase && !o.holding && !o.carried_points && ++crowd >= 3) return true;
     }
-    return false;
+    return wide_defenders >= 4;
 }
 
 // Phase 23.1: a threat to a base-mine walk at `t` (commander_base_threat within base_bomb_guard).

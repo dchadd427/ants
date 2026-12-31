@@ -291,7 +291,7 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
                 v.has_pending_path(a.id) || d > reach) continue;
             const auto& m = members[a.id];
             if (m.recovering || m.action == Action::Heal) continue;
-            if (params.peel_defense && v.tick() < m.memory.retreat_until) continue;
+            if (fire_tile_blocked(v, a, e.tile) || !approach_safe(v, a, e)) continue;
             if (params.chase_leash && ((m.memory.shun_enemy == e.id && v.tick() < m.memory.shun_until) ||
                                        near_enemy_hill_danger(v, a, &e))) continue;
             // Do not hijack a Combat Ant already walking closely at a different live combat target.
@@ -300,7 +300,19 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
             ours += power(a);
             if (a.state != sim::UnitState::Attacking && ids.size() < profile.max_ants_per_command) ids.push_back(a.id);
         }
-        if (ids.empty() || ours + ally_strength(v, e.tile, 3) < enemy_strength(v, e.tile, 3)) continue;
+        if (ids.empty()) continue;
+        const int32_t check_r = our_half ? 3 : 8;
+        if (ours + ally_strength(v, e.tile, check_r) < enemy_strength(v, e.tile, check_r)) continue;
+        if (!our_half && params.peel_defense) {
+            size_t ally_fighters = 0;
+            for (const auto& o : v.others()) {
+                if (o.team == v.ally() && o.hp > 0 && o.type == Type::Combat && o.tile.chebyshev_dist(e.tile) <= 10)
+                    ++ally_fighters;
+            }
+            // Never trickle a lone Combat Ant deep into the enemy's half/base to chase a Fire Ant.
+            if (ids.size() + ally_fighters < 2u) continue;
+            if (base_backoff_active(v, e.team, e.tile, ids.size())) continue;
+        }
         if (params.smart_clicks && std::all_of(ids.begin(), ids.end(), [&](uint32_t id) {
             const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& u) { return u.id == id; });
             return it != v.mine().end() && it->state == sim::UnitState::Walking &&

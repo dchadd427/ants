@@ -80,6 +80,21 @@ void CommanderBot::State::team_food(const BotView& v) {
         const auto it = limits.find(p.index);
         if (it == limits.end() || it->second) ++open;
     }
+    const auto& ally_hill = map.hill(mate);
+    const auto& own_hill = map.hill(v.seat());
+    bool ally_has_gatherers = !v.rows()[mate].dropped && ally_hill.present &&
+        (v.tick() < 200u || std::any_of(v.others().begin(), v.others().end(), [&](const AntView& a) {
+            return a.team == mate && a.hp > 0;
+        }));
+    if (ally_has_gatherers && !ally_hill.starts.empty() && v.has_grid()) {
+        size_t ally_cage_fires = 0;
+        for (const auto& f : v.fire_walls()) {
+            const auto east = east_tiles(ally_hill);
+            if (f.tile == east[0] || f.tile == east[1] || f.tile == east[2]) continue;
+            if (f.tile.chebyshev_dist(ally_hill.entrance) <= 4) ++ally_cage_fires;
+        }
+        if (ally_cage_fires >= 3u) ally_has_gatherers = false;
+    }
     for (const auto& p : v.piles()) {
         const auto* info = map.pile(p.index);
         if (!info || !p.remaining) continue;
@@ -88,23 +103,34 @@ void CommanderBot::State::team_food(const BotView& v) {
         if (!own.reachable() || !theirs.reachable()) continue;
         const auto it = limits.find(p.index);
         if (it != limits.end() && !it->second) continue;
-        // An enemy at the pile makes it a fight, not a share: both of us stay.
-        if (enemy_near(v, p.anchor, 5)) continue;   // mate is v.ally(): every other team's ant is an enemy
         int32_t workers = 0;
         for (const auto& a : v.others())
             if (a.team == mate && a.hp && a.tile.chebyshev_dist(p.anchor) <= 5) ++workers;
-        // Phase 26 (#724): exclude ally home piles (clearly closer to ally than us and safer than enemy)
-        // while other food remains, even before an ally Worker walks onto them.
+        // Phase 26/26.5 (#724): exclude ally home piles (right beside a living, uncaged ally's base) while other food
+        // remains, even before an ally Worker walks onto them and without letting a passing enemy scout break etiquette.
         bool ally_home_pile = false;
-        if (params.colony_hygiene && !v.rows()[mate].dropped &&
-            int64_t{theirs.cost} * 100 <= int64_t{own.cost} * 85) {
-            int32_t enemy_cost = 1 << 28;
-            for (uint8_t i = 0; i < sim::MAX_PLAYERS; ++i) {
-                if (i == v.seat() || i == mate || v.rows()[i].dropped || !map.hill(i).present) continue;
-                if (info->approach[i].reachable()) enemy_cost = std::min(enemy_cost, info->approach[i].cost);
+        if (params.colony_hygiene && ally_has_gatherers) {
+            const int32_t d_ally = p.anchor.chebyshev_dist(ally_hill.entrance);
+            const int32_t d_own = own_hill.present ? p.anchor.chebyshev_dist(own_hill.entrance) : 1000;
+            bool close_to_ally = (d_ally <= 10 && d_ally + 4 < d_own);
+            if (!close_to_ally && int64_t{theirs.cost} * 100 <= int64_t{own.cost} * 85) {
+                int32_t enemy_cost = 1 << 28;
+                for (uint8_t i = 0; i < sim::MAX_PLAYERS; ++i) {
+                    if (i == v.seat() || i == mate || v.rows()[i].dropped || !map.hill(i).present) continue;
+                    if (info->approach[i].reachable()) enemy_cost = std::min(enemy_cost, info->approach[i].cost);
+                }
+                close_to_ally = int64_t{theirs.cost} * 130 < int64_t{enemy_cost} * 100;
             }
-            ally_home_pile = int64_t{theirs.cost} * 130 < int64_t{enemy_cost} * 100;
+            if (close_to_ally) {
+                const bool enemy_raiding_pile = enemy_near(v, p.anchor, 3);
+                const bool ally_near_pile = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& a) {
+                    return a.team == mate && a.hp > 0 && a.tile.chebyshev_dist(p.anchor) <= 8;
+                });
+                ally_home_pile = !enemy_raiding_pile || ally_near_pile;
+            }
         }
+        // An enemy at a shared midfield pile makes it a fight, not a share: both of us stay.
+        if (!ally_home_pile && enemy_near(v, p.anchor, 5)) continue;
         if (!workers && !ally_home_pile) continue;
         const bool nearer = ally_home_pile || int64_t{theirs.cost} * 100 <= int64_t{own.cost} * params.team_yield_percent;
         if (nearer && open > 1) {
@@ -149,7 +175,7 @@ bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
         const auto& m = members[a.id];
         if ((a.type != Type::Combat && a.type != Type::Fire) || !a.takes_orders() || a.holding || a.carried_points ||
             a.hp < 4 || pilot(a.id) || m.recovering || m.action == Action::Heal || (repairing && m.role == Role::Fire) ||
-            (params.peel_defense && v.tick() < m.memory.retreat_until) ||
+            fire_tile_blocked(v, a, raider->tile) || !approach_safe(v, a, *raider) ||
             v.has_pending_path(a.id) || a.tile.chebyshev_dist(raider->tile) > radius ||
             responders.size() >= profile.max_ants_per_command) continue;
         const auto owner = assignment(a.id);

@@ -77,10 +77,12 @@ bool CommanderBot::State::step_sealed(const BotView& v, Orders& out) {
     const bool recruiting = crossing.active() && !islands.token_groups().empty();
     if (island_token_map && recruiting) {
         if (step_cargo_guard(v, out)) return true;
+        if (step_unplug_powerup(v, out)) return true;
         if (island_orders(v, out)) return true;
         if (dispatch_task(tokens, v, out)) return true;
         return true;
     }
+    if (step_unplug_powerup(v, out)) return true;
     if (island_orders(v, out)) return true;
     // Give the expedition first claim on pilots until the initial
     // ferry cycle is established. Then fly spare carriers to food.
@@ -151,6 +153,7 @@ bool CommanderBot::State::step_hatch(const BotView& v, Orders& out) {
         Orders hatch;
         hatch.hatch();
         if (issue(v, out, hatch.intents().front())) {
+            last_hatch_tick = v.tick();
             if (connected) ++stats.island_hatches;
             return true;
         }

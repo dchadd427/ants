@@ -35,29 +35,41 @@ CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, 
     if (pursuit && a.type == Type::Swimmer) return Owner::Pursuit;
     // Phase 26.3: trapped non-Fire ants inside a dynamic fire cage must not spam unreachable harvest clicks (CantGo loop).
     if (params.cage_breach && fire_caged && a.type != Type::Fire && trapped_in_fire_cage(v, a)) return Owner::Order;
-    // Phase 26.4: hold Combat Ants actively surrounding a fire-wall cager at d == 1 so they strike the instant it steps
-    // off instead of walking away to d == 2 and bouncing back onto the fire tile.
+    // Phase 26.4/26.5: hold Combat Ants actively surrounding a fire-wall cager at d == 1 for up to 60 ticks so they
+    // strike the instant it steps off, without parking indefinitely if the cager sits still or another enemy closes in.
     if (params.cage_breach && cage_alert && cage_caster != 0 && a.type == Type::Combat &&
-        !a.holding && !a.carried_points && a.hp > 2) {
-        for (const AntView* e : enemies(v)) {
-            if (e->id == cage_caster && v.grid().has_fire_at(e->tile) && a.tile.chebyshev_dist(e->tile) <= 1) {
-                return Owner::Order;
+        !a.holding && !a.carried_points && a.hp > 2 &&
+        (m.memory.cage_hold_since == 0 || v.tick() < m.memory.cage_hold_since + 60u)) {
+        const bool other_foe_close = any_enemy(v, [&](const AntView& o) {
+            return o.id != cage_caster && !v.grid().has_fire_at(o.tile) && a.tile.chebyshev_dist(o.tile) <= 6;
+        });
+        if (!other_foe_close) {
+            for (const AntView* e : enemies(v)) {
+                if (e->id == cage_caster && v.grid().has_fire_at(e->tile) && a.tile.chebyshev_dist(e->tile) <= 1) {
+                    return Owner::Order;
+                }
             }
         }
     }
-    // Phase 26.3/26.4: hold an active combo/rescue attacker off food while its target is still in range or recovering
+    // Phase 26.3/26.4/26.5: hold an active combo/rescue attacker off food while its target is still in range or recovering
     // from knockback/flinch/stun so HarvestTask never yanks fighters away mid-combo or mid-rescue.
-    // Non-Combat rescuers are held only while actively walking toward combo_target (once idle, they return to food).
+    // Non-Combat 1-HP fighters also keep a brief 1.0s post-hit hold at d <= 3 so Hit 2/Hit 3 follow-throughs fire.
     if (params.peel_defense && m.memory.combo_target != 0 && v.tick() < m.memory.combo_until &&
-        !a.holding && !a.carried_points &&
-        (a.type == Type::Combat || (a.state == sim::UnitState::Walking && m.memory.chase_target == m.memory.combo_target))) {
-        const int32_t hold_r = a.type == Type::Combat ? 6 : 8;
-        for (const AntView* e : enemies(v)) {
-            if (e->id == m.memory.combo_target && e->tile.chebyshev_dist(a.tile) <= hold_r &&
-                threat_ok(v, *e, kTargetable) &&
-                (a.type != Type::Combat || e->state == sim::UnitState::Knockback ||
-                 e->state == sim::UnitState::Flinch || e->state == sim::UnitState::Stunned || e->hp <= 6)) {
-                return Owner::Order;
+        !a.holding && !a.carried_points) {
+        const bool walking_on = a.state == sim::UnitState::Walking && m.memory.chase_target == m.memory.combo_target;
+        const bool fresh_1hp_follow = a.type != Type::Combat &&
+            (a.type == Type::Worker || a.type == Type::Fire || a.type == Type::Bomber || a.type == Type::Thief) &&
+            v.tick() + 40u >= m.memory.combo_until && a.hp > m.retreat_hp && !sole_fire_vip(v, a);
+        if (a.type == Type::Combat || walking_on || fresh_1hp_follow) {
+            const int32_t hold_r = a.type == Type::Combat ? 6 : (walking_on ? 8 : 3);
+            for (const AntView* e : enemies(v)) {
+                if (e->id == m.memory.combo_target && e->tile.chebyshev_dist(a.tile) <= hold_r &&
+                    threat_ok(v, *e, kTargetable) &&
+                    !(fresh_1hp_follow && !walking_on && (e->hp >= 10 || (params.chase_leash && near_enemy_hill_danger(v, a, e)))) &&
+                    (a.type != Type::Combat || e->state == sim::UnitState::Knockback ||
+                     e->state == sim::UnitState::Flinch || e->state == sim::UnitState::Stunned || e->hp <= 6)) {
+                    return Owner::Order;
+                }
             }
         }
     }
@@ -68,9 +80,12 @@ CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, 
         (a.type == Type::Worker || a.type == Type::Combat)) {
         return Owner::Squad;
     }
-    // Phase 23 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting.
-    const bool squad_hold = m.role == Role::Assault && (contested || defend_until > v.tick());
-    if (squad_hold && !(m.action == Action::Harvest && squad_free(v, a))) return Owner::Squad;
+    // Phase 23/26.5 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting
+    // (and even during a lingering defend_until window, keep eating when our hill is quiet and no foe is on our leash).
+    const bool home_quiet = params.colony_hygiene && v.map() && v.map()->hill(v.seat()).present &&
+        !enemy_near(v, v.map()->hill(v.seat()).entrance, 12, kTargetable);
+    const bool squad_hold = m.role == Role::Assault && (contested || (defend_until > v.tick() && !home_quiet));
+    if (squad_hold && !(m.action == Action::Harvest && (squad_free(v, a) || (home_quiet && leash_on(v) && !leashed(v, a))))) return Owner::Squad;
     if (m.role == Role::Escort) return Owner::Escort;
     if (m.action != Action::Harvest) return Owner::Order;
     if ((long_haul || crossing.active()) && v.tick() < m.retry) return Owner::Fetch;

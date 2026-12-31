@@ -60,6 +60,18 @@ int32_t CommanderBot::State::contest_pile(const BotView& v, const AntView& a) co
         if (limit != limits.end() && !limit->second) continue;   // conceded to an army, or left to the ally
         const int64_t trip = MapInfo::trip_ticks_for_cost(info->approach[v.seat()].cost);
         if (trip < 0 || trip + 200 > static_cast<int64_t>(v.ticks_left())) continue;
+        // Phase 26.5: avoid marching a Combat Ant across the entire map (>22t) just to contest a distant pile
+        // while closer open food is available for harvesting.
+        if (params.colony_hygiene && a.tile.chebyshev_dist(p.anchor) > 22) {
+            const bool closer_food = std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& op) {
+                const auto* oi = map.pile(op.index);
+                if (!oi || !op.remaining || !oi->approach[v.seat()].reachable()) return false;
+                const auto ol = limits.find(op.index);
+                if (ol != limits.end() && !ol->second) return false;
+                return a.tile.chebyshev_dist(op.anchor) <= 16;
+            });
+            if (closer_food) continue;
+        }
         // Phase 24: the same count as midfield_hot, so a pile Workers leave to the Combat Ants is one they contest.
         const auto forces = pile_forces(v, p.anchor, radius, a.id);
         if (!forces.prey || forces.guards > forces.ours + 1) continue;   // (+1: this Combat Ant)

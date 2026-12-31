@@ -20,6 +20,14 @@ bool planted(const AntView& e) {
         e.state != S::Swimming && e.state != S::DivingInWater && e.state != S::ExitingWater;
 }
 
+// Phase 26.5: an adjacent enemy (including one Walking along a shoreline) can be shoved into water right now.
+bool shoveable_now(const AntView& e) {
+    using S = sim::UnitState;
+    return e.hp && e.type != sim::AntType::Swimmer && e.state != S::Knockback &&
+        e.state != S::Drowning && e.state != S::Dead && e.state != S::EnteringBase && e.state != S::Infiltrating &&
+        e.state != S::Swimming && e.state != S::DivingInWater && e.state != S::ExitingWater;
+}
+
 bool drowns(const sim::Grid& grid, const AntView& e, sim::TileCoord stand, sim::AntType striker) {
     const auto shot = kill_shot(grid, e.tile, e.hp, e.type, stand, striker);
     return shot.kind == KillKind::Water && !grid.get_cell(shot.land).has_completed_bridge();
@@ -71,12 +79,15 @@ bool CommanderBot::State::drown(const BotView& v, Orders& out, const std::vector
     int best = 1 << 30;
     for (const auto* a : fighters) {
         if (!a->takes_orders() || a->holding || a->carried_points) continue;
+        if ((params.peel_defense || params.chase_leash) && v.tick() < members[a->id].memory.retreat_until) continue;
         for (const AntView* hostile : enemies(v)) {
             const auto& e = *hostile;
-            if (!planted(e) || !threat_ok(v, e, kSkipHats | kSkipMound)) continue;
+            if (!threat_ok(v, e, kSkipHats | kSkipMound)) continue;
+            if (fire_tile_blocked(v, *a, e.tile)) continue;
             const int d = a->tile.chebyshev_dist(e.tile);
             if (d > 6) continue;
-            if (d == 1 && drowns(grid, e, a->tile, a->type)) {
+            const bool can_instant_shove = params.shore_safety ? shoveable_now(e) : planted(e);
+            if (d == 1 && can_instant_shove && drowns(grid, e, a->tile, a->type)) {
                 Orders blow;
                 blow.attack({a->id}, e.tile, Priority::Urgent);
                 if (!issue(v, out, blow.intents().front())) continue;
@@ -85,10 +96,15 @@ bool CommanderBot::State::drown(const BotView& v, Orders& out, const std::vector
                 ++stats.drown_strikes;
                 return true;
             }
+            if (!planted(e)) continue;
             const Tile s = drown_stand(v, *a, e);
-            // Only a one-step correction: longer walks rarely arrive before the
-            // victim moves and cost the squad its click (Phase 16, 187 duels).
-            if (s.x < 0 || a->tile.chebyshev_dist(s) > static_cast<int>(params.drown_aim_tiles)) continue;
+            // Combat Ants (4-tile knockback) deliberately step up to 2 tiles onto the land side of a shoreline foe
+            // when shore_safety is enabled; non-Combat ants keep the 1-tile aim cap.
+            const int aim_limit = (params.shore_safety && a->type == Type::Combat && params.drown_aim_tiles > 0)
+                                      ? std::max<int>(static_cast<int>(params.drown_aim_tiles), 2)
+                                      : static_cast<int>(params.drown_aim_tiles);
+            if (s.x < 0 || a->tile.chebyshev_dist(s) > aim_limit) continue;
+            if (params.shore_safety && a->type != Type::Swimmer && self_drown_exposed(v, *a, s, 2)) continue;
             const int cost = 10 * a->tile.chebyshev_dist(s) + e.hp - (e.holding ? 5 : 0);
             if (cost >= best) continue;
             best = cost;

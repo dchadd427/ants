@@ -6,6 +6,8 @@
 // "first match" and every tie stays exactly what the old loops chose.
 #include "commander_state.hpp"
 
+#include "ants_ai/hazard_safety.hpp"
+
 namespace ants::ai {
 
 void CommanderBot::State::look_threats(const BotView& v) const {
@@ -31,6 +33,7 @@ bool CommanderBot::State::threat_ok(const BotView& v, const AntView& e, uint8_t 
     if ((filter & kSkipEntering) && e.state == sim::UnitState::EnteringBase) return false;
     if ((filter & kSkipMound) && on_mound(v.grid(), e.tile)) return false;
     if ((filter & kSkipHats) && v.powerup_at(e.tile)) return false;
+    if ((filter & (kSkipHats | kSkipMound | kSkipEntering)) != 0 && ant_submerged(v, e)) return false;
     return true;
 }
 
