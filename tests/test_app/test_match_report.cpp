@@ -1198,15 +1198,15 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(previous > Application::potg_focus(play, 440).x + 60.0);
     } TEST_END();
 
-    TEST_CASE("POTG uses a fixed 2.2x close-up and centers the clear view even with a viewport inset") {
+    TEST_CASE("POTG uses a fixed 1.65x broadcast zoom and centers the clear view even with a viewport inset") {
         ViewportCamera view;
         view.set_view({0, 20, 960, 520});
         view.zoom = zoom::series(-2);
         const auto banner_bottom = ui_3d::compute_potg_overlay_layout(960, 540).banner.bottom();
         const auto shot = Application::potg_camera(view, {960, 960}, banner_bottom, 60, 60);
         ASSERT_EQ(shot.zoom, Application::kPotgZoom);
-        ASSERT_NEAR(shot.zoom, 2.2f, 1e-4f);
-        ASSERT_TRUE(shot.visible_w() > 400);  // wider framing than old 2.8x (343 px) keeps clusters in frame
+        ASSERT_NEAR(shot.zoom, 1.65f, 1e-4f);
+        ASSERT_TRUE(shot.visible_w() > 550);  // wider 1.65x framing (~582 px) keeps full combat/raid theater in frame
         ASSERT_EQ(shot.viewport_h, view.viewport_h);
         ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
         ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(view.viewport_h + banner_bottom - view.view_y) / 2) <= 1);
@@ -1261,7 +1261,7 @@ int main(int argc, char* argv[]) {
             prev_spd = cur_spd;
         }
 
-        // Live airborne knockback / drowning physics near the zoomed focus triggers 0.50x slow-mo on the fly!
+        // Live airborne knockback / drowning / death animations near focus trigger 0.50x slow-mo on the fly!
         sim::WorldState world;
         sim::AntSnapshot flyer{};
         flyer.id = 7;
@@ -1273,6 +1273,60 @@ int main(int argc, char* argv[]) {
         world.ants.push_back(flyer);
         ASSERT_TRUE(Application::potg_world_has_drama(world, {336.0, 336.0}));
         ASSERT_FALSE(Application::potg_world_has_drama(world, {1200.0, 1200.0}));
+        sim::WorldState dying_world;
+        sim::AntSnapshot dying{};
+        dying.id = 8;
+        dying.player_id = 0;
+        dying.px = 350;
+        dying.py = 340;
+        dying.hp = 0;
+        dying.action = sim::AntUnit::kActionDeath;
+        dying_world.ants.push_back(dying);
+        ASSERT_TRUE(Application::potg_world_has_drama(dying_world, {336.0, 336.0}));
+
+        // Live hero Thief raid/infiltration animation triggers 0.75x slow-mo and 1.0s post-animation hold!
+        sim::WorldState raid_world;
+        sim::AntSnapshot raider{};
+        raider.id = 9;
+        raider.player_id = 1;
+        raider.type = sim::AntType::Thief;
+        raider.px = 340;
+        raider.py = 340;
+        raider.hp = 10;
+        raider.action = sim::AntUnit::kActionRaid;
+        raider.state = sim::UnitState::Infiltrating;
+        raid_world.ants.push_back(raider);
+        ASSERT_TRUE(Application::potg_world_has_hero_raid(raid_world, 1u, {336.0, 336.0}));
+        ASSERT_FALSE(Application::potg_world_has_hero_raid(raid_world, 0u, {336.0, 336.0}));
+        ASSERT_FALSE(Application::potg_world_has_hero_raid(raid_world, 1u, {1200.0, 1200.0}));
+
+        // Animation-driven trailing hold: keeps 0.75x during Thief dive-in and holds 0.75x for 1.0s (20t)
+        // after emergence before smoothly easing back up to 8.0x fast-forward!
+        double hold_until = 0.0;
+        float hold_spd = 1.0f;
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1050.0, 8.0f, false, true, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(hold_until, 1070.0, 1e-4);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1070.0, 8.0f, false, true, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(hold_until, 1090.0, 1e-4);
+        // Thief just emerged (live_raid=false): holds 0.75x for the full 20-turn (1.0s) trailing hold!
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1071.0, 8.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1090.0, 8.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        const float mid_release = Application::potg_apply_anim_hold(1094.0, 8.0f, false, false, hold_until, hold_spd);
+        ASSERT_TRUE(mid_release > 1.5f && mid_release < 7.0f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(1098.0, 8.0f, false, false, hold_until, hold_spd), 8.0f, 1e-4f);
+
+        // Death animation hold: 0.50x while dying, smoothly eases 0.50x -> 0.75x and holds 1.0s after death ends!
+        hold_until = 0.0;
+        hold_spd = 1.0f;
+        ASSERT_NEAR(Application::potg_apply_anim_hold(500.0, 6.0f, true, false, hold_until, hold_spd), 0.50f, 1e-4f);
+        ASSERT_NEAR(hold_until, 520.0, 1e-4);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(500.0, 6.0f, false, false, hold_until, hold_spd), 0.50f, 1e-4f);
+        const float post_death_3 = Application::potg_apply_anim_hold(503.0, 6.0f, false, false, hold_until, hold_spd);
+        ASSERT_TRUE(post_death_3 > 0.50f && post_death_3 < 0.75f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(512.0, 6.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(520.0, 6.0f, false, false, hold_until, hold_spd), 0.75f, 1e-4f);
+        ASSERT_NEAR(Application::potg_apply_anim_hold(528.0, 6.0f, false, false, hold_until, hold_spd), 6.0f, 1e-4f);
+
         MatchReport::Play calm;
         calm.turn = calm.peak_turn = calm.end_turn = 100;
         ASSERT_NEAR(Application::potg_speed(90, calm, true), 0.50f, 1e-4f);
@@ -1444,7 +1498,7 @@ int main(int argc, char* argv[]) {
         // Issue #782 camera stabilization + fast-forward travel catch-up:
         // spatial deadzone holds still on small shifts (<= 36 px at 1x, <= 80 px at >= 6x),
         // small excess damps heavily to reject jitter, and large cross-map excess scales pan speed
-        // up with fast-forward speed so the hero/beat never slips out of the 2.2x frame.
+        // up with fast-forward speed so the hero/beat never slips out of the 1.65x broadcast frame.
         const AutoCamera::Point cam{336.0, 336.0};
         const AutoCamera::Point small_shift{366.0, 344.0};  // ~31 px (< 36 px slow-mo deadzone)
         const AutoCamera::Point med_shift{406.0, 356.0};    // ~72.8 px (< 80 px fast-forward deadzone, > 36 px 1x)
@@ -1522,11 +1576,11 @@ int main(int argc, char* argv[]) {
         st.kills.back().turn = 2900;
         ASSERT_EQ(report_of(st, seat_wins(1)).play.kills, 4u);
 
-        // Pure Thief heist reserves 88 trailing turns (4.4s) so the full 70-turn infiltrate + emergence plays out
+        // Pure Thief heist reserves 92 trailing turns (4.6s) so the full 70-turn infiltrate + 1.1s emergence hold plays out
         MatchStats heist = empty_stats();
         add_raid(heist, raid_of(1000, 1, 0, 100, 20, 20, true));
         const auto heist_clip = Application::potg_clip(report_of(heist, seat_wins(1)).play, 4000);
-        ASSERT_TRUE(heist_clip.start == 942 && heist_clip.end == 1088);
+        ASSERT_TRUE(heist_clip.start == 942 && heist_clip.end == 1092);
     } TEST_END();
 
     TEST_CASE("MR1.8b Sustained hill defense rewards each raider stopped across opposing seats") {

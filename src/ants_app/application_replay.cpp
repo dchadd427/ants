@@ -62,7 +62,7 @@ public:
 // while Thief raid turns fire at the start of the 70-turn infiltrate/emerge clip (atcr501).
 constexpr uint32_t kPotgPreRollTurns = 58u;               // 2.90 s approach before first beat
 constexpr uint32_t kPotgOutroTurns = 42u;                 // 2.10 s hold after final kill/blast beat
-constexpr uint32_t kPotgHeistOutroTurns = 88u;            // 4.40 s for pure Thief heist (full 70t dive + emerge)
+constexpr uint32_t kPotgHeistOutroTurns = 92u;            // 4.60 s for pure Thief heist (full 70t dive + 1.1s emerge hold)
 constexpr uint32_t kPotgMaxClipTurns = 128u * MatchReport::kTurnsPerSecond;
 constexpr double kPotgBeatPreTurns = 30.0;                // 1.50 s before beat (see swing, hit, flight, and death)
 constexpr double kPotgBeatPostTurns = 38.0;               // 1.90 s after beat (see full death / thief dive-emerge)
@@ -70,71 +70,11 @@ constexpr double kPotgRampTurns = 8.0;                    // 0.40 s smooth cubic
 constexpr double kPotgDramaticPreTurns = 20.0;            // 1.00 s before dramatic beat locked at 0.50x
 constexpr double kPotgDramaticPostHold = 16.0;            // 0.80 s (1.60 s wall) dramatic 0.50x hold after beat
 constexpr double kPotgStandardPostHold = 22.0;            // 1.10 s (1.47 s wall) standard 0.75x hold after beat
+constexpr double kPotgLiveAnimRadiusPx = 12.0 * 32.0;     // 12-tile radius matching the 1.65x broadcast frame
 
 double potg_smoothstep(double x) noexcept {
     const double u = std::clamp(x, 0.0, 1.0);
     return u * u * (3.0 - 2.0 * u);
-}
-
-// Keep a featured-seat Thief raid readable through the full 70-turn infiltrate/emerge animation
-// and initial loot carry without ever snapping back to 6x-12x while the Thief is still underground.
-float potg_thief_raid_speed_cap(const MatchReport::Play& play,
-                                const sim::WorldState& world,
-                                double turn,
-                                float base_speed,
-                                bool& still_raiding) noexcept {
-    still_raiding = false;
-    if (play.raids == 0u || world.ants.empty()) return base_speed;
-    const uint8_t hero_seat = play.seat & 3u;
-    constexpr double kRaidHoldEndTurns = 94.0;
-    constexpr double kRaidCoreTurns = 84.0;
-    constexpr double kRaidActiveRadiusPx = 8.0 * 32.0;
-    constexpr double kLootHoldRadiusPx = 2.0 * 32.0;
-    constexpr double kLootEaseRadiusPx = 3.5 * 32.0;
-
-    auto eval_against_beat = [&](double beat_turn, double bx, double by, double& cap_out) {
-        const double dt_ev = turn - beat_turn;
-        if (dt_ev < 0.0 || dt_ev > kRaidHoldEndTurns) return;
-        for (const sim::AntSnapshot& ant : world.ants) {
-            if (ant.player_id != hero_seat || ant.hp == 0u || ant.state == sim::UnitState::Dead || ant.frozen) {
-                continue;
-            }
-            const double dist = std::hypot(static_cast<double>(ant.px) - bx, static_cast<double>(ant.py) - by);
-            const bool infiltrating =
-                ant.action == sim::AntUnit::kActionRaid || ant.state == sim::UnitState::Infiltrating;
-            if (infiltrating && dist <= kRaidActiveRadiusPx) {
-                cap_out = std::min(cap_out, 1.0);
-                still_raiding = true;
-                return;
-            }
-            const bool carrying_loot =
-                ant.type == sim::AntType::Thief && (ant.is_holding || ant.carried_points > 0);
-            if (carrying_loot && dist <= kLootEaseRadiusPx) {
-                const double dist_u = potg_smoothstep((dist - kLootHoldRadiusPx) / (kLootEaseRadiusPx - kLootHoldRadiusPx));
-                const double time_u = potg_smoothstep((dt_ev - kRaidCoreTurns) / (kRaidHoldEndTurns - kRaidCoreTurns));
-                const double release_u = std::max(dist_u, time_u);
-                const double cap = 1.0 + (static_cast<double>(base_speed) - 1.0) * release_u;
-                cap_out = std::min(cap_out, cap);
-                if (release_u < 0.99) still_raiding = true;
-            }
-        }
-    };
-
-    double best_cap = static_cast<double>(base_speed);
-    if (play.focus.empty()) {
-        eval_against_beat(static_cast<double>(play.peak_turn),
-                          32.0 * static_cast<double>(play.tile_x) + 16.0,
-                          32.0 * static_cast<double>(play.tile_y) + 16.0,
-                          best_cap);
-    } else {
-        for (const auto& ev : play.focus) {
-            eval_against_beat(static_cast<double>(ev.turn),
-                              32.0 * static_cast<double>(ev.x) + 16.0,
-                              32.0 * static_cast<double>(ev.y) + 16.0,
-                              best_cap);
-        }
-    }
-    return static_cast<float>(best_cap);
 }
 
 /// The centre of each seat's hill, by seat: where a base alarm is
@@ -790,6 +730,8 @@ void Application::run_replay(float dt) {
                 potg_overlay_.loading = false;
                 potg_overlay_.load_progress = 1.0f;
                 potg_overlay_.anim_time_sec = 0.0f;
+                potg_anim_hold_until_turn_ = 0.0;
+                potg_anim_hold_speed_ = 1.0f;
                 const double start_turn = static_cast<double>(turn_of(sim_));
                 const float start_speed = potg_speed(start_turn, watched_report_.play);
                 potg_cam_focus_ = potg_live_focus(watched_report_.play, sim_.get_world_state(), start_turn, start_speed);
@@ -805,15 +747,19 @@ void Application::run_replay(float dt) {
         return;
     }
     float speed = replay_speed_;
-    bool potg_raid_active = false;
+    bool potg_live_drama = false;
+    bool potg_live_raid = false;
     if (potg_active_) {
         const double turn = static_cast<double>(turn_of(sim_)) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
         const AutoCamera::Point drama_center = potg_cam_focus_valid_
             ? potg_cam_focus_
             : potg_focus(watched_report_.play, turn);
-        const bool live_drama = potg_world_has_drama(sim_.get_world_state(), drama_center);
-        speed = potg_speed(turn, watched_report_.play, live_drama);
-        speed = potg_thief_raid_speed_cap(watched_report_.play, sim_.get_world_state(), turn, speed, potg_raid_active);
+        const sim::WorldState& world_now = sim_.get_world_state();
+        potg_live_drama = potg_world_has_drama(world_now, drama_center);
+        potg_live_raid = potg_world_has_hero_raid(world_now, watched_report_.play.seat & 3u, drama_center);
+        const float base_speed = potg_speed(turn, watched_report_.play, potg_live_drama);
+        speed = potg_apply_anim_hold(turn, base_speed, potg_live_drama, potg_live_raid,
+                                     potg_anim_hold_until_turn_, potg_anim_hold_speed_);
         potg_overlay_.loading = false;
         potg_overlay_.playback_speed = speed;
         potg_overlay_.slow_motion = speed < 0.90f;
@@ -840,9 +786,11 @@ void Application::run_replay(float dt) {
         const uint32_t span = (potg_clip_.end > potg_clip_.start) ? (potg_clip_.end - potg_clip_.start) : 1u;
         const uint32_t done = (cur > potg_clip_.start) ? (cur - potg_clip_.start) : 0u;
         potg_overlay_.progress = std::clamp(static_cast<float>(done) / static_cast<float>(span), 0.0f, 1.0f);
-        constexpr uint32_t kPotgRaidOutroGraceTurns = 48u;
-        const bool hold_for_thief_emerge = potg_raid_active && cur < potg_clip_.end + kPotgRaidOutroGraceTurns;
-        if ((cur >= potg_clip_.end && !hold_for_thief_emerge) || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
+        constexpr uint32_t kPotgAnimOutroGraceTurns = 60u;
+        const bool anim_hold_active = potg_live_drama || potg_live_raid ||
+            (potg_anim_hold_until_turn_ > 0.0 && cur_turn < potg_anim_hold_until_turn_ + 4.0);
+        const bool hold_for_anim = anim_hold_active && cur < potg_clip_.end + kPotgAnimOutroGraceTurns;
+        if ((cur >= potg_clip_.end && !hold_for_anim) || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
             finish_potg_to_scorecard();
             return;
         }
@@ -1125,25 +1073,86 @@ Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint
 }
 
 bool Application::potg_world_has_drama(const sim::WorldState& world, AutoCamera::Point focus) noexcept {
-    // Detect airborne knockback flights, bomb blasts, and water drownings right inside the zoomed frame
-    // so live physics impacts smoothly trigger 0.5x slow-motion.
-    constexpr double kDramaRadiusPx = 10.0 * 32.0;
+    // Detect airborne knockback flights, bomb blasts, water drownings, and live death animations
+    // inside the zoomed frame so live impacts & deaths drive dramatic 0.5x slow-motion directly.
     for (const sim::AntSnapshot& ant : world.ants) {
         if (ant.frozen) continue;
-        const bool physics_drama =
+        const bool physics_or_death =
             ant.state == sim::UnitState::Knockback ||
             ant.state == sim::UnitState::Drowning ||
             ant.state == sim::UnitState::Burn ||
+            ant.state == sim::UnitState::Dead ||
             ant.action == sim::AntUnit::kActionBlast ||
             ant.action == sim::AntUnit::kActionBlown ||
             ant.action == sim::AntUnit::kActionDrown ||
+            ant.action == sim::AntUnit::kActionDeath ||
             ant.is_drowning;
-        if (!physics_drama) continue;
-        if (std::hypot(static_cast<double>(ant.px) - focus.x, static_cast<double>(ant.py) - focus.y) <= kDramaRadiusPx) {
+        if (!physics_or_death) continue;
+        if (std::hypot(static_cast<double>(ant.px) - focus.x, static_cast<double>(ant.py) - focus.y) <= kPotgLiveAnimRadiusPx) {
             return true;
         }
     }
     return false;
+}
+
+bool Application::potg_world_has_hero_raid(const sim::WorldState& world, uint8_t hero_seat, AutoCamera::Point focus) noexcept {
+    // Detect the featured player's Thief actively diving into / raiding an enemy anthill inside
+    // the zoomed frame so slow-mo never speeds up mid-raid before the Thief emerges with points.
+    const uint8_t seat = hero_seat & 3u;
+    for (const sim::AntSnapshot& ant : world.ants) {
+        if (ant.player_id != seat || ant.hp == 0u || ant.state == sim::UnitState::Dead || ant.frozen) {
+            continue;
+        }
+        const bool raiding =
+            ant.action == sim::AntUnit::kActionRaid || ant.state == sim::UnitState::Infiltrating;
+        if (!raiding) continue;
+        if (std::hypot(static_cast<double>(ant.px) - focus.x, static_cast<double>(ant.py) - focus.y) <= kPotgLiveAnimRadiusPx) {
+            return true;
+        }
+    }
+    return false;
+}
+
+float Application::potg_apply_anim_hold(double turn, float base_speed, bool live_drama, bool live_raid,
+                                        double& hold_until_turn, float& hold_speed) noexcept {
+    // Animation-driven slow-mo + 1.0s (20-turn) post-animation hold:
+    //   - Live knockback/blast/drown/death animations lock dramatic 0.50x slow-mo.
+    //   - Live hero Thief raid/infiltration animations lock crisp 0.75x slow-mo through full dive-in.
+    //   - After the animation finishes, hold crisp 0.75x slow-mo for a full 1.0s (20 turns, easing
+    //     smoothly from 0.50x -> 0.75x over the first 6 turns when leaving dramatic drama) and then
+    //     ease smoothly back to base_speed over 8 turns so playback never snaps mid-death or mid-emerge.
+    constexpr double kPostAnimHoldTurns = 20.0;
+    constexpr double kDramaToHoldEaseTurns = 6.0;
+    constexpr double kPostAnimReleaseTurns = 8.0;
+    constexpr float kDramaSpeed = 0.50f;
+    constexpr float kRaidSpeed = 0.75f;
+    constexpr float kTrailingHoldSpeed = 0.75f;
+
+    if (live_drama) {
+        hold_until_turn = std::max(hold_until_turn, turn + kPostAnimHoldTurns);
+        hold_speed = kDramaSpeed;
+        return std::min(base_speed, kDramaSpeed);
+    }
+    if (live_raid) {
+        hold_until_turn = std::max(hold_until_turn, turn + kPostAnimHoldTurns);
+        hold_speed = kRaidSpeed;
+        return std::min(base_speed, kRaidSpeed);
+    }
+    if (hold_until_turn <= 0.0 || turn >= hold_until_turn + kPostAnimReleaseTurns) {
+        return base_speed;
+    }
+    const double base_d = static_cast<double>(base_speed);
+    const double start_hold = static_cast<double>(std::clamp(hold_speed, kDramaSpeed, kTrailingHoldSpeed));
+    const double tail_hold = static_cast<double>(kTrailingHoldSpeed);
+    if (turn <= hold_until_turn) {
+        const double elapsed = kPostAnimHoldTurns - (hold_until_turn - turn);
+        const double ease_u = potg_smoothstep(elapsed / kDramaToHoldEaseTurns);
+        const double cap = start_hold + (tail_hold - start_hold) * ease_u;
+        return static_cast<float>(std::min(base_d, cap));
+    }
+    const double release_u = potg_smoothstep((turn - hold_until_turn) / kPostAnimReleaseTurns);
+    const double cap = tail_hold + (base_d - tail_hold) * release_u;
+    return static_cast<float>(std::min(base_d, cap));
 }
 
 float Application::potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama) noexcept {
@@ -1410,7 +1419,7 @@ AutoCamera::Point Application::potg_live_focus(const MatchReport::Play& play,
     if (sum_w <= 0.0) return in_beat_impact ? beat_pt : anchor;
 
     // Frame nearby enemies actively fighting, flying from a 4-tile punch/blast, drowning, or dying
-    // within 6 tiles of the hero ant so both combatants remain centered inside the 2.2x close-up.
+    // within 6 tiles of the hero ant so both combatants remain centered inside the 1.65x broadcast frame.
     double combat_x = sum_x;
     double combat_y = sum_y;
     double combat_w = sum_w;
@@ -1457,7 +1466,7 @@ AutoCamera::Point Application::potg_smooth_focus(AutoCamera::Point current, Auto
     // Stabilize sped-up segments (> 1.5x): widen the spatial deadzone and keep gentle damping
     // for small offsets so fast-forward ant oscillation never shakes the camera, while smoothly
     // scaling catch-up stiffness and max pan velocity on genuine cross-map travel (large excess)
-    // so the hero/beat never slips out of the 2.2x close-up frame during 6x-12x bridges.
+    // so the hero/beat never slips out of the 1.65x broadcast frame during 6x-12x bridges.
     const double ff_u = std::clamp((spd - 1.5) / 4.5, 0.0, 1.0);
     const double deadzone = 36.0 + 44.0 * ff_u;  // 1.125 tiles at <= 1.5x -> 2.50 tiles at >= 6x
 
@@ -1526,6 +1535,8 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     potg_clip_ = clip;
     watched_report_.play = play;
     potg_cam_focus_valid_ = false;
+    potg_anim_hold_until_turn_ = 0.0;
+    potg_anim_hold_speed_ = 1.0f;
     potg_overlay_ = ui_3d::PotgOverlayState{};
     potg_overlay_.active = true;
     potg_overlay_.auto_triggered = auto_triggered;
@@ -1574,6 +1585,8 @@ void Application::finish_potg_to_scorecard() {
     potg_active_ = false;
     potg_auto_triggered_ = false;
     potg_cam_focus_valid_ = false;
+    potg_anim_hold_until_turn_ = 0.0;
+    potg_anim_hold_speed_ = 1.0f;
     potg_overlay_.active = false;
     potg_overlay_.loading = false;
     potg_overlay_.skip_hovered = false;
@@ -1602,6 +1615,8 @@ void Application::reset_potg_and_replay_watch() {
     potg_clip_ = {};
     potg_cam_focus_ = {};
     potg_cam_focus_valid_ = false;
+    potg_anim_hold_until_turn_ = 0.0;
+    potg_anim_hold_speed_ = 1.0f;
     potg_overlay_ = ui_3d::PotgOverlayState{};
     if (watching_own_match_) {
         watching_own_match_ = false;

@@ -413,10 +413,13 @@ public:
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
     struct PotgClip { uint32_t start, end; };
-    static constexpr float kPotgZoom = 2.2f;
+    static constexpr float kPotgZoom = 1.65f;
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
     static float potg_speed(double turn, const MatchReport::Play& play, bool live_physics_drama = false) noexcept;
     static bool potg_world_has_drama(const sim::WorldState& world, AutoCamera::Point focus) noexcept;
+    static bool potg_world_has_hero_raid(const sim::WorldState& world, uint8_t hero_seat, AutoCamera::Point focus) noexcept;
+    static float potg_apply_anim_hold(double turn, float base_speed, bool live_drama, bool live_raid,
+                                      double& hold_until_turn, float& hold_speed) noexcept;
     static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                       uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
     static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
@@ -1035,6 +1038,8 @@ private:
     ui_3d::PotgOverlayLayout potg_layout_{};
     AutoCamera::Point potg_cam_focus_{};
     bool potg_cam_focus_valid_{false};
+    double potg_anim_hold_until_turn_{0.0};               // live animation trailing slow-mo hold (+1.0s after death/physics/raid ends)
+    float potg_anim_hold_speed_{1.0f};                    // speed floor of active/trailing animation hold (0.50x drama or 0.75x raid)
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
     bool replay_jumping_{false};
     uint32_t replay_jump_target_{0};
