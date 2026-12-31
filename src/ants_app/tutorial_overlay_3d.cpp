@@ -213,20 +213,26 @@ void render_marquee_demo(IRenderer& renderer,
     if (sx1 < sx0) std::swap(sx0, sx1);
     if (sy1 < sy0) std::swap(sy0, sy1);
 
-    constexpr int32_t kPad = 18;
-    int32_t x0 = sx0 - kPad;
-    int32_t y0 = sy0 - kPad;
-    int32_t x1 = sx1 + kPad;
-    int32_t y1 = sy1 + kPad;
-    if (x1 - x0 < 56) {
-        const int32_t cx = (x0 + x1) / 2;
-        x0 = cx - 28;
-        x1 = cx + 28;
-    }
-    if (y1 - y0 < 48) {
-        const int32_t cy = (y0 + y1) / 2;
-        y0 = cy - 24;
-        y1 = cy + 24;
+    int32_t x0 = sx0;
+    int32_t y0 = sy0;
+    int32_t x1 = sx1;
+    int32_t y1 = sy1;
+    if (!g.tile_paint) {
+        constexpr int32_t kPad = 18;
+        x0 = sx0 - kPad;
+        y0 = sy0 - kPad;
+        x1 = sx1 + kPad;
+        y1 = sy1 + kPad;
+        if (x1 - x0 < 56) {
+            const int32_t cx = (x0 + x1) / 2;
+            x0 = cx - 28;
+            x1 = cx + 28;
+        }
+        if (y1 - y0 < 48) {
+            const int32_t cy = (y0 + y1) / 2;
+            y0 = cy - 24;
+            y1 = cy + 24;
+        }
     }
     if (x1 < viewport.x + 8 || x0 > viewport.right() - 8 ||
         y1 < viewport.y + 8 || y0 > viewport.bottom() - 8) {
@@ -252,31 +258,53 @@ void render_marquee_demo(IRenderer& renderer,
         alpha = std::clamp((1.0f - cycle) / 0.16f, 0.0f, 1.0f);
     }
 
-    const int32_t cur_x = x0 + static_cast<int32_t>(std::lround(static_cast<float>(x1 - x0) * sweep));
-    const int32_t cur_y = y0 + static_cast<int32_t>(std::lround(static_cast<float>(y1 - y0) * sweep));
-    const int32_t bw = cur_x - x0;
-    const int32_t bh = cur_y - y0;
+    int32_t anchor_x = x0;
+    int32_t anchor_y = y0;
+    int32_t cur_x = x0 + static_cast<int32_t>(std::lround(static_cast<float>(x1 - x0) * sweep));
+    int32_t cur_y = y0 + static_cast<int32_t>(std::lround(static_cast<float>(y1 - y0) * sweep));
+    int32_t box_x0 = x0;
+    int32_t box_y0 = y0;
+    int32_t box_x1 = cur_x;
+    int32_t box_y1 = cur_y;
+    if (g.tile_paint) {
+        const int32_t cols = std::max<int32_t>(1, (g.max_tile_x - g.min_tile_x) + 1);
+        const int32_t rows = std::max<int32_t>(1, (g.max_tile_y - g.min_tile_y) + 1);
+        const int32_t tile_w = std::max<int32_t>(8, (sx1 - sx0) / cols);
+        const int32_t tile_h = std::max<int32_t>(8, (sy1 - sy0) / rows);
+        anchor_x = sx0 + tile_w / 2;
+        anchor_y = sy0 + tile_h / 2;
+        const int32_t end_x = sx1 - tile_w / 2;
+        const int32_t end_y = sy1 - tile_h / 2;
+        cur_x = anchor_x + static_cast<int32_t>(std::lround(static_cast<float>(end_x - anchor_x) * sweep));
+        cur_y = anchor_y + static_cast<int32_t>(std::lround(static_cast<float>(end_y - anchor_y) * sweep));
+        box_x0 = sx0 + 2;
+        box_y0 = sy0 + 2;
+        box_x1 = std::min(sx1 - 2, std::max(sx0 + tile_w - 2, cur_x + tile_w / 2));
+        box_y1 = std::min(sy1 - 2, std::max(sy0 + tile_h - 2, cur_y + tile_h / 2));
+    }
+    const int32_t bw = box_x1 - box_x0;
+    const int32_t bh = box_y1 - box_y0;
 
     const ColorRGBA accent = release_flash ? kEmeraldRim : kGoldBright;
     const uint8_t box_a = static_cast<uint8_t>(std::clamp(std::lround(225.0f * alpha), 0l, 255l));
     const uint8_t fill_a = static_cast<uint8_t>(std::clamp(std::lround((release_flash ? 38.0f : 26.0f) * alpha), 0l, 255l));
 
     if (bw >= 4 && bh >= 4) {
-        renderer.fill_rect(x0, y0, bw, bh, with_alpha(accent, fill_a));
-        draw_dashed_rect(renderer, x0, y0, bw, bh, with_alpha(accent, box_a));
+        renderer.fill_rect(box_x0, box_y0, bw, bh, with_alpha(accent, fill_a));
+        draw_dashed_rect(renderer, box_x0, box_y0, bw, bh, with_alpha(accent, box_a));
         if (release_flash) {
             const ColorRGBA c = with_alpha(kEmeraldRim, box_a);
-            renderer.fill_rect(x0 - 1, y0 - 1, 8, 2, c);
-            renderer.fill_rect(x0 - 1, y0 - 1, 2, 8, c);
-            renderer.fill_rect(cur_x - 7, cur_y - 1, 8, 2, c);
-            renderer.fill_rect(cur_x - 1, cur_y - 7, 2, 8, c);
+            renderer.fill_rect(box_x0 - 1, box_y0 - 1, 8, 2, c);
+            renderer.fill_rect(box_x0 - 1, box_y0 - 1, 2, 8, c);
+            renderer.fill_rect(box_x1 - 7, box_y1 - 1, 8, 2, c);
+            renderer.fill_rect(box_x1 - 1, box_y1 - 7, 2, 8, c);
         }
     }
 
     const float pulse = 0.5f + 0.5f * std::sin(time_sec * 8.0f);
     const int32_t ring_r = 4 + static_cast<int32_t>(std::lround(pulse * 2.0f));
-    renderer.draw_rect(x0 - ring_r, y0 - ring_r, ring_r * 2 + 1, ring_r * 2 + 1, with_alpha(kGoldAccent, box_a));
-    renderer.fill_rect(x0 - 2, y0 - 2, 5, 5, with_alpha(kGoldBright, box_a));
+    renderer.draw_rect(anchor_x - ring_r, anchor_y - ring_r, ring_r * 2 + 1, ring_r * 2 + 1, with_alpha(kGoldAccent, box_a));
+    renderer.fill_rect(anchor_x - 2, anchor_y - 2, 5, 5, with_alpha(kGoldBright, box_a));
     draw_drag_cursor_tip(renderer, cur_x, cur_y, with_alpha(kTextPrimary, box_a), with_alpha(kObsidianDeep, box_a));
 
     const std::string text = release_flash ? std::string("Release!") : g.caption;

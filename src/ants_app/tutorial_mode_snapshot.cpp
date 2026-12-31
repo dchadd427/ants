@@ -3,6 +3,7 @@
 
 #include "ants_app/tutorial_mode.hpp"
 
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/tutorial_map_layout.hpp"
 
 #include <algorithm>
@@ -63,6 +64,126 @@ render3d::TutorialBeacon3D make_beacon(tmap::TilePos p,
 }
 
 }  // namespace
+
+// ============================================================================
+// TutorialHintFormatter & Lesson Catalog
+// ============================================================================
+
+const char* TutorialHintFormatter::select_unit() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Left-Click";
+    }
+    return "Left-Click";
+}
+
+const char* TutorialHintFormatter::box_select() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Left-Drag";
+    }
+    return "Left-Drag";
+}
+
+const char* TutorialHintFormatter::move_order() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Left / Right-Click";
+    }
+    return "Left / Right-Click";
+}
+
+const char* TutorialHintFormatter::harvest_order() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Left-Click Food";
+    }
+    return "Left-Click Food";
+}
+
+const char* TutorialHintFormatter::attack_order() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Left / Right-Click";
+    }
+    return "Left / Right-Click";
+}
+
+const char* TutorialHintFormatter::special_order() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Right-Click";
+    }
+    return "Right-Click";
+}
+
+const char* TutorialHintFormatter::paint_drag() const noexcept { return "Hold Right-Drag"; }
+const char* TutorialHintFormatter::paint_box() const noexcept { return "Shift + Right-Drag"; }
+const char* TutorialHintFormatter::paint_edit() const noexcept { return "Ctrl + Right-Click/Drag"; }
+const char* TutorialHintFormatter::paint_promote() const noexcept { return "Ctrl + Left-Click"; }
+
+std::string TutorialHintFormatter::home_hill_key() const {
+    const HotkeyMap& hk = (hotkeys_ != nullptr) ? *hotkeys_ : HotkeyMap::defaults();
+    return hk.formatted(HotkeyAction::HomeHill);
+}
+
+std::string TutorialHintFormatter::select_hill() const {
+    return std::string("Click Hill / ") + home_hill_key();
+}
+
+std::string TutorialHintFormatter::stop_order() const {
+    const HotkeyMap& hk = (hotkeys_ != nullptr) ? *hotkeys_ : HotkeyMap::defaults();
+    return hk.formatted(HotkeyAction::Stop);
+}
+
+std::string TutorialHintFormatter::health_marks_key() const {
+    const HotkeyMap& hk = (hotkeys_ != nullptr) ? *hotkeys_ : HotkeyMap::defaults();
+    return hk.formatted(HotkeyAction::HealthMarks);
+}
+
+std::string TutorialHintFormatter::quick_ping_key() const {
+    const HotkeyMap& hk = (hotkeys_ != nullptr) ? *hotkeys_ : HotkeyMap::defaults();
+    return hk.formatted(HotkeyAction::QuickPing);
+}
+
+std::string TutorialHintFormatter::ping_wheel_key() const {
+    return std::string("Alt / ") + quick_ping_key() + " + Click";
+}
+
+const char* TutorialHintFormatter::deselect_key() const noexcept {
+    switch (scheme_) {
+        case TutorialControlScheme::Authentic1998: return "Esc";
+    }
+    return "Esc";
+}
+
+const std::array<TutorialLessonMeta, kTutorialLessonCount>& tutorial_lesson_catalog() noexcept {
+    static const std::array<TutorialLessonMeta, kTutorialLessonCount> kCatalog = {{
+        // Basic Track (9 core lessons)
+        {TutorialLessonId::SelectAndMove,     TutorialTrack::Basic,    0u, "1. Select & Move",        "Click, waypoint, drag-box squad"},
+        {TutorialLessonId::FoodAndHatching,   TutorialTrack::Basic,    1u, "2. Food, Hatch & Heal",   "Harvest, hatch & anthill healing"},
+        {TutorialLessonId::PowerUpMastery,    TutorialTrack::Basic,    2u, "3. Pick Up Power-Ups",    "Morph Worker into Combat Ant"},
+        {TutorialLessonId::CombatShowcase,    TutorialTrack::Basic,    3u, "4. Combat & Dropped Food","1-punch pier KO & dropped lunchbox"},
+        {TutorialLessonId::BomberAnt,         TutorialTrack::Basic,    4u, "5. Bomber Ant",           "Plant, defuse & paint bomb fields"},
+        {TutorialLessonId::FireAnt,           TutorialTrack::Basic,    5u, "6. Fire Ant",             "Ignite, extinguish & paint walls"},
+        {TutorialLessonId::SwimmerAnt,        TutorialTrack::Basic,    6u, "7. Swimmer Rescue",       "Swim, bridge, rescue & paint bridges"},
+        {TutorialLessonId::ThiefHeist,        TutorialTrack::Basic,    7u, "8. Thief Heist",          "Raid enemy anthill for +50 pts"},
+        {TutorialLessonId::TacticalPings,     TutorialTrack::Basic,    8u, "9. Teammate Pings",       "Danger, Assist & Attack wheel"},
+        // Advanced Tech Track (8 pro 1998 drills)
+        {TutorialLessonId::AdvWalkOverPowerUp,TutorialTrack::Advanced, 0u, "1. Walk Over Power-Ups",  "Chain clicks across 3 mud PUs"},
+        {TutorialLessonId::AdvStandOnPowerUp, TutorialTrack::Advanced, 1u, "2. Stand On Power-Up",    "Lock a PU via unreachable click"},
+        {TutorialLessonId::AdvGuideEating,    TutorialTrack::Advanced, 2u, "3. Guide Ants to Eat",    "3v3 doorstep-guiding race to 300"},
+        {TutorialLessonId::AdvLunchboxDup,    TutorialTrack::Advanced, 3u, "4. Lunchbox Duplication", "Line up 4 ants & grab together"},
+        {TutorialLessonId::AdvBombJumpFood,   TutorialTrack::Advanced, 4u, "5. Islands Bomb-Jump",    "Shift-Drag food round-trip & duds"},
+        {TutorialLessonId::AdvWorkerPingPong, TutorialTrack::Advanced, 5u, "6. 2v1 Worker Ping-Pong", "10-hit bounce volley KO"},
+        {TutorialLessonId::AdvMudHumping,     TutorialTrack::Advanced, 6u, "7. Mud Humping",          "Thief alternating-click mud chase"},
+        {TutorialLessonId::AdvFireEnemyBase,  TutorialTrack::Advanced, 7u, "8. Fire In Enemy Base",   "Seal 8-tile gate ring + SW corner"},
+        // Free-Practice Sandbox
+        {TutorialLessonId::GraduationSandbox, TutorialTrack::Sandbox,  0u, "Free-Practice Sandbox",   "All 6 classes + Immortal Dummy"},
+    }};
+    return kCatalog;
+}
+
+TutorialTrack tutorial_lesson_track(TutorialLessonId id) noexcept {
+    const uint8_t idx = static_cast<uint8_t>(id);
+    if (idx < kBasicLessonCount) return TutorialTrack::Basic;
+    if (idx < kAdvancedFirstIndex + kAdvancedLessonCount) return TutorialTrack::Advanced;
+    return TutorialTrack::Sandbox;
+}
 
 void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
     using render3d::TutorialBeaconStyle;
@@ -275,43 +396,99 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
         }
 
         case TutorialLessonId::BomberAnt: {
-            s.step_count = 2u;
+            s.step_count = 3u;
             s.title = "Bomber Ant";
             if (step_ == 0u) {
                 s.objective = "Right-Click the Demolition Pad with your lone Bomber to plant a Green bomb.";
                 s.chips.push_back({hints_.special_order(), "Plant bomb on pad"});
                 s.beacons.push_back(make_beacon(tmap::kLesson5PlantTarget, TutorialBeaconStyle::PrimaryGold, 0.72f, true, 1u, "Plant Bomb"));
                 set_primary(tmap::kLesson5PlantTarget);
-            } else {
+            } else if (step_ == 1u) {
                 s.objective = "Click or Right-Click the enemy Red bomb with your lone Bomber to defuse it safely.";
                 s.tip = "Lone Bombers defuse bombs safely; Advanced teaches Shift-Drag bomb-jumping over water!";
                 s.chips.push_back({hints_.special_order(), "Defuse Red bomb"});
                 s.beacons.push_back(make_beacon(tmap::kLesson5DefuseTarget, TutorialBeaconStyle::AlertCrimson, 0.74f, true, 2u, "Defuse"));
                 set_primary(tmap::kLesson5DefuseTarget);
+            } else {
+                const bool queued = saw_multi_tile_paint_ || last_selection_.special_queue_tile_count >= 2u;
+                if (queued) {
+                    s.objective = "Bomb field queued (" + std::to_string(static_cast<int>(paint_step_progress_)) +
+                                  " planted)! Try " + hints_.paint_edit() + " to add/erase or " +
+                                  hints_.paint_promote() + " to promote next.";
+                } else {
+                    s.objective = "Hold Right-Click & Drag across the glowing pads to paint bombs, or Shift+Right-Drag a 2x2 box (" +
+                                  std::to_string(static_cast<int>(paint_step_progress_)) + "/3+)!";
+                }
+                s.tip = "Ctrl+Right adds/erases tiles; Ctrl+Left promotes next (works with squads too!).";
+                s.chips.push_back({hints_.paint_box(), "Box / Right-Drag"});
+                if (!s.celebrating && !last_selection_.special_painting &&
+                    last_selection_.special_queue_tile_count < 2u && paint_step_progress_ == 0u) {
+                    s.marquee_guide = TutorialMarqueeGuide{
+                        true,
+                        tmap::kLesson5PaintTargets[0].x, tmap::kLesson5PaintTargets[0].y,
+                        tmap::kLesson5PaintTargets[3].x, tmap::kLesson5PaintTargets[3].y,
+                        "Hold Right-Drag or Shift+Right-Drag", true};
+                }
+                for (size_t i = 0; i < tmap::kLesson5PaintTargets.size(); ++i) {
+                    const bool done_tile = ((paint_target_mask_ >> i) & 1u) != 0u;
+                    s.beacons.push_back(make_beacon(
+                        tmap::kLesson5PaintTargets[i],
+                        done_tile ? TutorialBeaconStyle::CompleteEmerald : TutorialBeaconStyle::PrimaryGold,
+                        0.56f, !done_tile && i == 0u, 0u, i == 0u ? "Paint Bombs" : ""));
+                }
+                set_primary(tmap::kLesson5PaintTargets[0], "Paint Bombs");
             }
             break;
         }
 
         case TutorialLessonId::FireAnt: {
-            s.step_count = 2u;
+            s.step_count = 3u;
             s.title = "Fire Ant";
             if (step_ == 0u) {
                 s.objective = "Right-Click the glowing pad with your Fire Ant to ignite a blocking firewall.";
                 s.chips.push_back({hints_.special_order(), "Ignite firewall"});
                 s.beacons.push_back(make_beacon(tmap::kLesson6IgniteTarget, TutorialBeaconStyle::PrimaryGold, 0.72f, true, 1u, "Ignite"));
                 set_primary(tmap::kLesson6IgniteTarget);
-            } else {
+            } else if (step_ == 1u) {
                 s.objective = "Now Right-Click the highlighted flame tile to extinguish the firewall.";
                 s.tip = "Firewalls block enemy lanes for 3 minutes unless a Fire Ant puts them out.";
                 s.chips.push_back({hints_.special_order(), "Extinguish flame"});
                 s.beacons.push_back(make_beacon(tmap::kLesson6ExtinguishTarget, TutorialBeaconStyle::AlertCrimson, 0.74f, true, 2u, "Extinguish"));
                 set_primary(tmap::kLesson6ExtinguishTarget);
+            } else {
+                const bool queued = saw_multi_tile_paint_ || last_selection_.special_queue_tile_count >= 2u;
+                if (queued) {
+                    s.objective = "Firewall queued (" + std::to_string(static_cast<int>(paint_step_progress_)) +
+                                  "/3 lit)! Use " + hints_.paint_edit() + " to add/erase or " +
+                                  hints_.paint_promote() + " to promote next.";
+                } else {
+                    s.objective = "Hold Right-Click & Drag across the 3 glowing pads to paint a firewall line (" +
+                                  std::to_string(static_cast<int>(paint_step_progress_)) + "/3)!";
+                }
+                s.tip = "Shift+Right-Drag fills a box; Right-Drag over flames extinguishes them too!";
+                s.chips.push_back({hints_.paint_drag(), "Paint wall (Shift=box)"});
+                if (!s.celebrating && !last_selection_.special_painting &&
+                    last_selection_.special_queue_tile_count < 2u && paint_step_progress_ == 0u) {
+                    s.marquee_guide = TutorialMarqueeGuide{
+                        true,
+                        tmap::kLesson6PaintTargets.front().x, tmap::kLesson6PaintTargets.front().y,
+                        tmap::kLesson6PaintTargets.back().x, tmap::kLesson6PaintTargets.back().y,
+                        "Hold Right-Click & Drag", true};
+                }
+                for (size_t i = 0; i < tmap::kLesson6PaintTargets.size(); ++i) {
+                    const bool done_tile = ((paint_target_mask_ >> i) & 1u) != 0u;
+                    s.beacons.push_back(make_beacon(
+                        tmap::kLesson6PaintTargets[i],
+                        done_tile ? TutorialBeaconStyle::CompleteEmerald : TutorialBeaconStyle::PrimaryGold,
+                        0.56f, !done_tile && i == 0u, 0u, i == 0u ? "Paint Fire" : ""));
+                }
+                set_primary(tmap::kLesson6PaintTargets[1], "Paint Fire");
             }
             break;
         }
 
         case TutorialLessonId::SwimmerAnt: {
-            s.step_count = 4u;
+            s.step_count = 5u;
             s.title = "Swimmer Rescue";
             if (step_ == 0u) {
                 s.objective = "Two Workers are stranded! Click the island to swim across the pond.";
@@ -353,12 +530,40 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
                 }
                 s.beacons.push_back(make_beacon(tmap::kLesson7RescueBeacon, TutorialBeaconStyle::CompleteEmerald, 1.10f, true, 2u, "Safety"));
                 set_primary(tmap::kLesson7RescueBeacon);
-            } else {
+            } else if (step_ == 3u) {
                 const tmap::TilePos bridge_pos{lesson7_bridge_tile_.x, lesson7_bridge_tile_.y};
                 s.objective = "All safe! Right-Click your bridge with your Swimmer to demolish it behind them.";
                 s.chips.push_back({hints_.special_order(), "Demolish bridge"});
                 s.beacons.push_back(make_beacon(bridge_pos, TutorialBeaconStyle::AlertCrimson, 0.72f, true, 4u, "Demolish"));
                 set_primary(bridge_pos);
+            } else {
+                const bool queued = saw_multi_tile_paint_ || last_selection_.special_queue_tile_count >= 2u;
+                if (queued) {
+                    s.objective = "Multi-tile bridge queued (" + std::to_string(static_cast<int>(paint_step_progress_)) +
+                                  "/2 built)! Swimmers automatically build shore-first across water.";
+                } else {
+                    s.objective = "Hold Right-Click & Drag across the 2 North water tiles to paint a multi-tile bridge (" +
+                                  std::to_string(static_cast<int>(paint_step_progress_)) + "/2)!";
+                }
+                s.tip = "Shift+Right-Drag fills a box; Ctrl+Right adds/erases; Ctrl+Left promotes.";
+                s.chips.push_back({hints_.paint_drag(), "Paint bridge (Shift=box)"});
+                if (!s.celebrating && !last_selection_.special_painting &&
+                    last_selection_.special_queue_tile_count < 2u && paint_step_progress_ == 0u) {
+                    const int32_t min_x = std::min(tmap::kLesson7PaintTargets[0].x, tmap::kLesson7PaintTargets[1].x);
+                    const int32_t min_y = std::min(tmap::kLesson7PaintTargets[0].y, tmap::kLesson7PaintTargets[1].y);
+                    const int32_t max_x = std::max(tmap::kLesson7PaintTargets[0].x, tmap::kLesson7PaintTargets[1].x);
+                    const int32_t max_y = std::max(tmap::kLesson7PaintTargets[0].y, tmap::kLesson7PaintTargets[1].y);
+                    s.marquee_guide = TutorialMarqueeGuide{
+                        true, min_x, min_y, max_x, max_y, "Hold Right-Click & Drag", true};
+                }
+                for (size_t i = 0; i < tmap::kLesson7PaintTargets.size(); ++i) {
+                    const bool done_tile = ((paint_target_mask_ >> i) & 1u) != 0u;
+                    s.beacons.push_back(make_beacon(
+                        tmap::kLesson7PaintTargets[i],
+                        done_tile ? TutorialBeaconStyle::CompleteEmerald : TutorialBeaconStyle::PrimaryGold,
+                        0.58f, !done_tile && i == 0u, 0u, i == 0u ? "Paint Bridge" : ""));
+                }
+                set_primary(tmap::kLesson7PaintTargets[0], "Paint Bridge");
             }
             break;
         }

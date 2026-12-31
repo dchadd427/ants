@@ -164,7 +164,7 @@ inline constexpr int32_t  kLesson4bLunchboxPoints    = 50;
 inline constexpr TilePos  kLesson4bCameraCenter      {21, 18};
 
 // -----------------------------------------------------------------------------
-// Zone 4: SW Demolition Yard — Lesson 5 (Plant, Defuse, Shift-Drag Self-Bomb)
+// Zone 4: SW Demolition Yard — Lesson 5 (Plant, Defuse, Multi-Tile Paint)
 // -----------------------------------------------------------------------------
 inline constexpr TileRect kZone4ArenaRect       { 3, 21, 15, 29};
 inline constexpr TilePos  kLesson5BomberSpawn   { 6, 25};
@@ -172,19 +172,27 @@ inline constexpr TilePos  kLesson5PlantTarget   { 9, 25};
 inline constexpr TilePos  kLesson5DefuseTarget  {12, 25}; // Pre-placed Red enemy bomb (129)
 inline constexpr TilePos  kLesson5SelfBombSpawn { 7, 25}; // Open grass West for 4-tile backward blast jump
 inline constexpr TilePos  kLesson5SelfBombTarget{ 9, 25};
+inline constexpr std::array<TilePos, 4> kLesson5PaintTargets {{
+    TilePos{8, 23}, TilePos{9, 23}, TilePos{8, 24}, TilePos{9, 24} // 2x2 open grass pad for Right-Drag / Shift-Box paint
+}};
+inline constexpr int32_t  kLesson5PaintMinBombs = 3;
 inline constexpr TilePos  kLesson5CameraCenter  { 9, 25};
 
 // -----------------------------------------------------------------------------
-// Zone 5: South Ember Ridge — Lesson 6 (Fire Ant Ignite & Extinguish)
+// Zone 5: South Ember Ridge — Lesson 6 (Fire Ant Ignite, Extinguish & Multi-Tile Paint)
 // -----------------------------------------------------------------------------
 inline constexpr TileRect kZone5ArenaRect          {16, 21, 29, 29};
 inline constexpr TilePos  kLesson6FireSpawn        {19, 25};
 inline constexpr TilePos  kLesson6IgniteTarget     {22, 25};
 inline constexpr TilePos  kLesson6ExtinguishTarget {25, 25}; // Pre-lit Fire wall (134)
+inline constexpr std::array<TilePos, 3> kLesson6PaintTargets {{
+    TilePos{21, 23}, TilePos{22, 23}, TilePos{23, 23}        // 3-tile horizontal firewall line for Right-Drag / modifier paint
+}};
+inline constexpr int32_t  kLesson6PaintMinFires    = 3;
 inline constexpr TilePos  kLesson6CameraCenter     {22, 25};
 
 // -----------------------------------------------------------------------------
-// Zone 6: SE Pond Island Rescue — Lesson 7 (Swimmer Swim, Bridge, Rescue, Demolish)
+// Zone 6: SE Pond Island Rescue — Lesson 7 (Swimmer Swim, Bridge, Rescue, Demolish & Multi-Tile Paint)
 // -----------------------------------------------------------------------------
 inline constexpr TileRect kZone6PondRect        {34, 23, 41, 30}; // 8x8 water pond
 inline constexpr TileRect kZone6IslandRect      {35, 25, 37, 27}; // 3x3 grass island (1-tile West gap at x=34)
@@ -195,6 +203,10 @@ inline constexpr std::array<TilePos, 2> kLesson7StrandedSpawns {{
     TilePos{36, 25}, TilePos{36, 27}                      // 2 stranded Green Workers on island
 }};
 inline constexpr TilePos  kLesson7BridgeTarget  {34, 26}; // 1-tile West water channel -> West mainland (33, 26)
+inline constexpr std::array<TilePos, 2> kLesson7PaintTargets {{
+    TilePos{36, 24}, TilePos{36, 23}                      // 2-tile North water channel -> North mainland (36, 22)
+}};
+inline constexpr int32_t  kLesson7PaintMinBridges = 2;
 inline constexpr TilePos  kLesson7RescueBeacon  {31, 26}; // West mainland rally beacon (x <= 33)
 inline constexpr int32_t  kLesson7RescueRadius  = 2;
 inline constexpr TilePos  kLesson7CameraCenter  {37, 26};

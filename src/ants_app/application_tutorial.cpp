@@ -369,6 +369,23 @@ void Application::update_tutorial(float dt) {
     }
     sel.selected_base_team_id = hud_.get_selected_base_team_id();
     sel.is_multi_select = hud_.is_multi_select();
+    sel.special_painting = hud_.is_special_painting();
+    if (sel.special_painting) {
+        sel.special_paint_shape = hud_.special_paint().shape();
+        sel.special_paint_preview_count = static_cast<uint16_t>(
+            std::min<size_t>(hud_.special_paint().preview_tiles().size(), 65535u));
+    }
+    for (const auto& job : hud_.special_queue().jobs()) {
+        if (job.issuer != local_player_id_) continue;
+        size_t job_tiles = job.pending_tiles.size();
+        for (const auto& task : job.squad) {
+            if (task.dispatched) ++job_tiles;
+        }
+        if (job_tiles > sel.special_queue_tile_count) {
+            sel.special_queue_kind = job.kind;
+            sel.special_queue_tile_count = static_cast<uint16_t>(std::min<size_t>(job_tiles, 65535u));
+        }
+    }
 
     tutorial_->update(sim_, sel, dt);
 
