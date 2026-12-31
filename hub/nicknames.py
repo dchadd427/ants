@@ -280,6 +280,11 @@ class Nicknames:
             return False, field(False, "busy")
         if conflict is not None:
             return False, field(False, "taken" if conflict == nick.casefold() else "lookalike")
+        try:
+            from .bot_challenge import sync_player_name
+            sync_player_name(store, account, nickrules.shown(nick, tag))
+        except StoreError:
+            pass
         return True, nick_field
 
     def changed(self, account):

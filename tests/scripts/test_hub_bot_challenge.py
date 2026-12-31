@@ -201,3 +201,31 @@ class Challenges(unittest.TestCase):
             self.assertIn("bot_challenge=1", fetch.call_args.args[2])
             self.assertNotIn("result=decided", fetch.call_args.args[2])
             self.assertIn("offset=1", fetch.call_args.args[2])
+
+    def test_leaderboard_display_name_syncs_on_remember_name_and_nick_update(self):
+        # Lazy storage: sync_player_name must not create challenge tables on a fresh DB.
+        fresh = Store(":memory:")
+        self.addCleanup(fresh.close)
+        challenge.sync_player_name(fresh, "acct-1", "[ANT] MapleHero")
+        self.assertIsNone(
+            fresh.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='challenge_players'").fetchone()
+        )
+
+        # Existing leaderboard row updates immediately when remember_name or sync_player_name runs.
+        challenge.remember_name(self.store, "acct-1", "maple_user", 100)
+        m1 = dict(duel("m-old-name", True), seats=[dict(bot="Hard", winner=False), dict(name="maple_user", bot="", winner=True)])
+        self.assertTrue(challenge.record(self.store, m1))
+        self.assertEqual(challenge.leaderboard(self.store)["players"][0]["name"], "maple_user")
+
+        challenge.sync_player_name(self.store, "acct-1", "[ANT] MapleHero")
+        self.assertEqual(challenge.leaderboard(self.store)["players"][0]["name"], "[ANT] MapleHero")
+
+        challenge.remember_name(self.store, "acct-1", "MapleHero", 150)
+        self.assertEqual(challenge.leaderboard(self.store)["players"][0]["name"], "MapleHero")
+
+        # Delayed replay under old login name keeps the account's active nickname instead of reverting.
+        self.assertIsNone(self.store.nick_put("acct-1", "MapleHero", "maplehero", "maplehero", 160, "ANT", 9999))
+        m2 = dict(duel("m-delayed", True), ended=250, seats=[dict(bot="Hard", winner=False), dict(name="maple_user", bot="", winner=True)])
+        self.assertTrue(challenge.record(self.store, m2))
+        player = challenge.leaderboard(self.store)["players"][0]
+        self.assertEqual((player["name"], player["wins"]), ("[ANT] MapleHero", 2))

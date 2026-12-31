@@ -5,7 +5,7 @@ import json
 import logging
 import sqlite3
 
-from . import http
+from . import http, nickrules
 from .store import StoreError
 from .store.mariadb_conn import map_db_errors
 
@@ -37,6 +37,27 @@ def transaction(store):
             yield query
 
 
+def _has_table(store, name):
+    pool = getattr(store, "_pool", None)
+    if pool is not None:
+        with pool.transaction() as conn:
+            with contextlib.closing(conn.cursor()) as cur:
+                cur.execute("SHOW TABLES")
+                return name.lower() in {str(r[0]).lower() for r in cur.fetchall()}
+    return store.db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def _preferred_display_name(query, has_nicknames, account, fallback):
+    if not has_nicknames:
+        return fallback
+    row = query("SELECT nick, tag FROM nicknames WHERE account = ?", account).fetchone()
+    if row:
+        return nickrules.shown(row[0], row[1] or "")
+    return fallback
+
+
 @map_db_errors
 def remember_name(store, account, name, now):
     # Bind the exact signed game name (including a clan tag) at issue time.
@@ -45,6 +66,20 @@ def remember_name(store, account, name, now):
         row = query("SELECT account FROM challenge_names WHERE name = ? FOR UPDATE", name).fetchone()
         if not row or row[0] != account:
             query("REPLACE INTO challenge_names (name, account, issued) VALUES (?, ?, ?)", name, account, now)
+        player = query("SELECT name FROM challenge_players WHERE account = ? FOR UPDATE", account).fetchone()
+        if player and player[0] != name:
+            query("UPDATE challenge_players SET name = ? WHERE account = ?", name, account)
+
+
+@map_db_errors
+def sync_player_name(store, account, name):
+    """Update an existing Bot Challenge leaderboard display name without eagerly creating challenge tables."""
+    if not name or not _has_table(store, "challenge_players"):
+        return
+    with transaction(store) as query:
+        player = query("SELECT name FROM challenge_players WHERE account = ? FOR UPDATE", account).fetchone()
+        if player and player[0] != name:
+            query("UPDATE challenge_players SET name = ? WHERE account = ?", name, account)
 
 
 def _challenge_format_and_valid(seats, rows, won):
@@ -115,6 +150,7 @@ def record(store, match):
     fmt = _challenge_format_and_valid(seats, match.get("rows", []), won)
     if fmt not in OPPONENTS or match.get("format") != fmt:
         return False
+    has_nicknames = _has_table(store, "nicknames")
     with transaction(store) as query:
         if query("SELECT 1 FROM challenge_matches WHERE match_id = ?", match["id"]).fetchone():
             return False
@@ -129,7 +165,8 @@ def record(store, match):
               "VALUES (?, ?, ?, ?, ?, ?, ?)", match["id"], match["bot_tier"], match["map"], match["mode"],
               int(won), match["ended"], fmt)
         for account, name in sorted(players.items()):
-            update_rating(query, account, name, won, OPPONENTS[fmt], fmt, match["map"])
+            shown_name = _preferred_display_name(query, has_nicknames, account, name)
+            update_rating(query, account, shown_name, won, OPPONENTS[fmt], fmt, match["map"])
         return True
 
 
