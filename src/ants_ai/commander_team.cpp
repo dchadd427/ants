@@ -149,6 +149,7 @@ bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
         const auto& m = members[a.id];
         if ((a.type != Type::Combat && a.type != Type::Fire) || !a.takes_orders() || a.holding || a.carried_points ||
             a.hp < 4 || pilot(a.id) || m.recovering || m.action == Action::Heal || (repairing && m.role == Role::Fire) ||
+            (params.peel_defense && v.tick() < m.memory.retreat_until) ||
             v.has_pending_path(a.id) || a.tile.chebyshev_dist(raider->tile) > radius ||
             responders.size() >= profile.max_ants_per_command) continue;
         const auto owner = assignment(a.id);
@@ -366,9 +367,12 @@ bool CommanderBot::State::punish_rush(const BotView& v, Orders& out) {
             const bool fighter = a.type == Type::Combat && d <= 8;
             const bool bystander = a.type != Type::Combat && e.type == Type::Thief && d <= 1;
             if ((!fighter && !bystander) || !a.takes_orders() || a.holding || a.carried_points || m.recovering ||
-                m.action == Action::Heal || pilot(a.id) || m.playbook || pack.size() >= profile.max_ants_per_command) continue;
-            // An ant already walking at this rusher keeps its order: a fresh click only restarts the walk.
-            if (!a.idle() && target == e.id) continue;
+                m.action == Action::Heal || pilot(a.id) || m.playbook ||
+                (params.peel_defense && v.tick() < m.memory.retreat_until) ||
+                fire_tile_blocked(v, a, e.tile) ||
+                pack.size() >= profile.max_ants_per_command) continue;
+            // An ant already walking at this rusher (or mid-chase on another close target) keeps its order.
+            if (!a.idle() && (target == e.id || (e.type != Type::Thief && d > 1 && chasing_other(v, a, e.id)))) continue;
             pack.push_back(a.id);
             odds += power(a);
         }

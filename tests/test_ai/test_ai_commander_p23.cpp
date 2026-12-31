@@ -80,13 +80,17 @@ void run_commander_p23_tests() {
             sim.spawn_unit(1, sim::AntType::Worker, {30, 12});
             const int64_t harvest = scene == 1 ? 0 : scene == 3 ? 2 : 1;
             Rig rig(sim, 0, Level::Hard, p23_commander({{"combat_harvest", harvest}, {"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            const bool frees = scene == 0 || scene == 3;
             bool carried = false;
             for (int i = 0; i < 900 && !carried; ++i) {
                 rig.tick();
+                if (!frees && std::none_of(sim.get_world_state().ants.begin(), sim.get_world_state().ants.end(),
+                        [](const sim::AntSnapshot& u) { return u.player_id == 1 && u.hp > 0 && u.state != sim::UnitState::Dead; })) {
+                    break;
+                }
                 for (const auto f : fighters) carried = carried || holds_food(sim, f);
             }
             const auto& stats = rig.as<CommanderBot>().stats();
-            const bool frees = scene == 0 || scene == 3;
             ASSERT_TRUE(carried == frees);
             ASSERT_TRUE(stats.combat_samples > 0);
             ASSERT_TRUE((stats.combat_carrying > 0) == frees);

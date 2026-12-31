@@ -84,6 +84,7 @@ struct CommanderBot::State {
             uint64_t ordered_move_until{}; // tick until which Walking is an explicit GroupMove, not an engine 0x0F auto-engage
             uint32_t combo_target{};       // Phase 26.3: victim being combo-chased across knockback/stun
             uint64_t combo_until{};        // expiry tick for holding combo_target off economy()
+            uint64_t attacking_since{};    // first look tick this ant was seen in UnitState::Attacking (0 = not attacking)
         } memory;
     };
     struct Budget {
@@ -238,6 +239,8 @@ struct CommanderBot::State {
     SquadPhase phase{SquadPhase::Assemble};
     uint64_t march_again{};
     uint32_t target{};
+    Tile pursue_tile{-1, -1};
+    uint64_t pursue_tick{};
     uint32_t solo_actor{}, solo_target{};
     uint64_t solo_tick{};
     std::map<Type, uint64_t> pickup_after;
@@ -521,18 +524,33 @@ struct CommanderBot::State {
     int32_t pending_attack_leash{};                              // optional caller-supplied chase leash
     uint64_t rush_peel_after{};                                  // brief anti-spam throttle on rally moves
     uint64_t rush_peel_chain_after{};                            // Phase 26.3: fast chain-hit anti-spam guard
+    uint64_t rescue_after{};                                     // Phase 26.4: anti-spam throttle on friendly-ant rescue clicks
     uint64_t home_invasion_until{};                              // Phase 26.3: suppress economy stealing home rush defenders
     uint64_t shore_dodge_after{};                                // brief anti-spam throttle on shoreline dodges
     uint64_t cage_attack_after{};                                // brief anti-spam throttle on cage-alert focus-fire
     bool hat_camped(const BotView& v, Tile t) const;
     bool trapped_in_fire_cage(const BotView& v, const AntView& a) const;
     bool has_walkable_neighbor(const BotView& v, Tile t) const;
+    bool fire_tile_blocked(const BotView& v, const AntView& a, Tile t) const {
+        return a.type != Type::Fire && v.has_grid() && v.grid().in_bounds(t) && v.grid().has_fire_at(t);
+    }
+    bool chasing_other(const BotView& v, const AntView& a, uint32_t enemy_id) const {
+        if (!params.smart_clicks || a.state != sim::UnitState::Walking) return false;
+        const auto it = members.find(a.id);
+        if (it == members.end()) return false;
+        const uint32_t ct = it->second.memory.chase_target;
+        if (ct == 0 || ct == enemy_id || v.tick() >= it->second.memory.chase_started + 35u) return false;
+        return std::any_of(v.others().begin(), v.others().end(), [ct](const AntView& e) {
+            return e.id == ct && e.hp > 0 && e.state != sim::UnitState::Dead && e.state != sim::UnitState::Drowning;
+        });
+    }
     bool can_reach_home(const BotView& v, const AntView& a) const;
     bool has_tight_home_fire_cage(const BotView& v) const;
     void update_fire_cage(const BotView& v);
     bool step_cage_breach(const BotView& v, Orders& out);
     bool step_leash_chases(const BotView& v, Orders& out);
     bool step_rush_peel(const BotView& v, Orders& out);
+    bool rescue_ally(const BotView& v, Orders& out);
     bool self_drown_exposed(const BotView& v, const AntView& a, Tile pos, int32_t enemy_radius = 4) const;
     Tile safe_shore_tile(const BotView& v, const AntView& a) const;
     bool near_enemy_hill_danger(const BotView& v, const AntView& a, const AntView* foe) const;

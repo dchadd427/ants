@@ -58,6 +58,11 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             member.retry = 0;
             member.waiting = false;
         }
+        if (a.state == sim::UnitState::Attacking) {
+            if (member.memory.attacking_since == 0) member.memory.attacking_since = v.tick();
+        } else {
+            member.memory.attacking_since = 0;
+        }
         if (a.idle() && !v.has_pending_path(a.id)) {
             member.memory.chase_target = 0;
         } else if (params.chase_leash && member.memory.chase_target != 0) {

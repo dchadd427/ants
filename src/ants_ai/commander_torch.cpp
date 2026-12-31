@@ -286,17 +286,32 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
         std::vector<uint32_t> ids;
         int32_t ours = 0;
         for (const auto& a : v.mine()) {
+            const int32_t d = a.tile.chebyshev_dist(e.tile);
             if (a.type != Type::Combat || a.hp < 4 || !a.takes_orders() || a.holding || a.carried_points ||
-                v.has_pending_path(a.id) || a.tile.chebyshev_dist(e.tile) > reach) continue;
+                v.has_pending_path(a.id) || d > reach) continue;
             const auto& m = members[a.id];
             if (m.recovering || m.action == Action::Heal) continue;
+            if (params.peel_defense && v.tick() < m.memory.retreat_until) continue;
+            if (params.chase_leash && ((m.memory.shun_enemy == e.id && v.tick() < m.memory.shun_until) ||
+                                       near_enemy_hill_danger(v, a, &e))) continue;
+            // Do not hijack a Combat Ant already walking closely at a different live combat target.
+            if (params.smart_clicks && a.state == sim::UnitState::Walking && m.memory.chase_target != 0 &&
+                m.memory.chase_target != e.id && d > 2) continue;
             ours += power(a);
             if (a.state != sim::UnitState::Attacking && ids.size() < profile.max_ants_per_command) ids.push_back(a.id);
         }
         if (ids.empty() || ours + ally_strength(v, e.tile, 3) < enemy_strength(v, e.tile, 3)) continue;
+        if (params.smart_clicks && std::all_of(ids.begin(), ids.end(), [&](uint32_t id) {
+            const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& u) { return u.id == id; });
+            return it != v.mine().end() && it->state == sim::UnitState::Walking &&
+                   members[id].memory.chase_target == e.id && v.tick() < members[id].memory.chase_started + 40u;
+        })) continue;
         Orders strike;
         strike.attack(ids, e.tile, Priority::Urgent, params.peel_defense != 0);
         if (!issue(v, out, strike.intents().front())) continue;
+        target = e.id;
+        pursue_tile = e.tile;
+        pursue_tick = v.tick();
         ++stats.torch_hunts;
         torch_hunt_after = v.tick() + 40;
         return true;

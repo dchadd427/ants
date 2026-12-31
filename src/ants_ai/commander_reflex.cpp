@@ -112,7 +112,7 @@ bool CommanderBot::State::retaliate(const BotView& v, Orders& out) {
             const bool deep_retreat = (v.ally() < sim::MAX_PLAYERS)
                 ? (a.hp <= 4)
                 : (a.type != Type::Combat || a.hp <= 6);
-            if (!hill_bad && (counter_dribble || (odds >= 0 && !shore_bad)) && !on_mound(v.grid(), e.tile) && !v.powerup_at(e.tile)) {
+            if (!hill_bad && !fire_tile_blocked(v, a, e.tile) && (counter_dribble || (odds >= 0 && !shore_bad)) && !on_mound(v.grid(), e.tile) && !v.powerup_at(e.tile)) {
                 reply.attack({a.id}, e.tile, Priority::Urgent);
             } else {
                 retreating = true;
@@ -164,6 +164,7 @@ bool CommanderBot::State::contact(const BotView& v, Orders& out) {
         for (const auto& a : v.mine()) {
             if (members[a.id].role != Role::Economy || a.tile.chebyshev_dist(e->tile) > 1 || a.holding || a.carried_points ||
                 ledger.rank(ledger.owner(a.id)) > 1 || !a.idle() || v.has_pending_path(a.id)) continue;
+            if (fire_tile_blocked(v, a, e->tile)) continue;
             if (params.chase_leash && members[a.id].memory.shun_enemy == e->id && v.tick() < members[a.id].memory.shun_until) continue;
             if (ids.size() >= profile.max_ants_per_command) break;
             ids.push_back(a.id);
@@ -244,10 +245,14 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
         bool adjacent = false;
         for (const auto& a : v.mine()) {
             const auto d = a.tile.chebyshev_dist(e.tile);
+            const bool knock_ok = e.state != sim::UnitState::Knockback || d >= 3;
             const bool combo_follow = params.peel_defense && a.type == Type::Combat && a.idle() &&
                 members[a.id].memory.combo_target == e.id && v.tick() < members[a.id].memory.combo_until &&
-                e.state != sim::UnitState::Knockback && e.hp <= 4 && d <= 5 &&
-                !(params.chase_leash && near_enemy_hill_danger(v, a, &e));
+                knock_ok && (e.hp <= 6 || e.state == sim::UnitState::Knockback || e.state == sim::UnitState::Flinch) &&
+                d <= 6 && !(params.chase_leash && near_enemy_hill_danger(v, a, &e));
+            if (e.state == sim::UnitState::Knockback && (!params.peel_defense || d < 3)) continue;
+            if (fire_tile_blocked(v, a, e.tile)) continue;
+            if (d > 1 && chasing_other(v, a, e.id)) continue;
             if (d > 1 && !combo_follow && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
             if (d > 1 && !combo_follow && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
                 d > (stranded ? 8 : a.type == Type::Combat ? combat_reach : 1))) continue;
@@ -280,8 +285,29 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
         const bool joint = team_on(v) && ally_strength(v, e.tile, 1) > 0;
         if (team_on(v)) friendly += ally_strength(v, e.tile, static_cast<int32_t>(params.team_focus_radius));
         if (!adjacent && friendly < enemy) continue;
+        // Phase 26.4: avoid lone even coin-flip dives away from home when another friendly Combat Ant is close enough
+        // to regroup for a 2v1 (unless finishing a wounded foe, intercepting a carrier, or rescuing a struck ally).
+        if (params.peel_defense && !adjacent && ready.size() == 1 && friendly <= enemy && e.hp > 4 && !e.holding) {
+            const auto& home = map.hill(v.seat());
+            const bool near_home = home.present && e.tile.chebyshev_dist(home.entrance) <= 10;
+            const bool rescuing = std::any_of(struck.begin(), struck.end(), [&](const auto& kv) {
+                return kv.second.enemy == e.id;
+            });
+            const AntView* lone = ready.front();
+            const bool mate_near = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& m) {
+                if (m.id == lone->id || m.type != Type::Combat || m.hp < 5 || members[m.id].recovering) return false;
+                const int32_t dm = m.tile.chebyshev_dist(lone->tile);
+                return dm >= 3 && dm <= 10;
+            });
+            if (!near_home && !rescuing && mate_near) continue;
+        }
+        const bool sticky_combo = params.peel_defense && (e.id == target ||
+            std::any_of(ready.begin(), ready.end(), [&](const AntView* a) {
+                return members[a->id].memory.combo_target == e.id && v.tick() < members[a->id].memory.combo_until;
+            }));
         const int cost = 10 * centroid(ready).chebyshev_dist(e.tile) + 30 * e.hp -
-            (adjacent ? 500 : 0) - (stranded && e.type == Type::Thief ? 60 : 0) - (joint ? 40 : 0);
+            (adjacent ? 500 : 0) - (stranded && e.type == Type::Thief ? 60 : 0) - (joint ? 40 : 0) -
+            (sticky_combo ? 120 : 0);
         if (cost >= best) continue;
         best = cost;
         prey = &e;

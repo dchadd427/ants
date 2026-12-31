@@ -133,6 +133,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         const auto& m = members[a.id];
         if (!a.takes_orders() || a.holding || a.carried_points || pilot(a.id) || a.id == reset_ant || m.recovering ||
             m.action == Action::Heal || m.playbook || (repairing && m.role == Role::Fire) || v.has_pending_path(a.id)) return false;
+        if (params.peel_defense && v.tick() < m.memory.retreat_until) return false;
         const auto owner = assignment(a.id);
         return owner != Role::Vault && owner != Role::Expedition && owner != Role::Ferry && owner != Role::Link;
     };
@@ -144,7 +145,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         !gate_closed && workers_ok && (my_bank >= 50 || loot);
     for (const auto& a : v.mine()) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
-        if (d > reach) continue;
+        if (d > reach || fire_tile_blocked(v, a, thief->tile)) continue;
         if (free_ant(a)) {
             if (a.type == Type::Combat) {
                 if (a.hp >= 4) fighters.emplace_back(d, &a);
@@ -194,9 +195,12 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     for (const auto* a : squad) ours += power(*a);
     const bool doorstep_desperation = emergency_peel && thief_d_raid <= 3;
     if (!doorstep_desperation && ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
-    // Every guard already striking this Thief keeps its order.
+    // Every guard already striking or actively chasing this Thief keeps its order.
     if (std::all_of(squad.begin(), squad.end(), [&](const AntView* a) {
-        return a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1;
+        if (a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1) return true;
+        const auto& m = members[a->id].memory;
+        return params.smart_clicks && a->state == sim::UnitState::Walking &&
+               m.chase_target == thief->id && v.tick() < m.chase_started + 40u;
     })) return false;
     std::vector<uint32_t> ids;
     for (const auto* a : squad) ids.push_back(a->id);
