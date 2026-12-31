@@ -63,7 +63,7 @@
     {
       "id": "lookup_for_a_member_when_roles_are_on",
       "file": "hub/pictures.py",
-      "old": "            if getattr(roles, \"on\", False) is True and not (roles.owner and account == roles.owner):\n                return\n            self.ask(account)",
+      "old": "            if self._roles_will_check(roles, account) and not (self._roles_fresh_skip(roles, account) and not self.store.has_picture(account)):\n                return\n            self.ask(account)",
       "new": "            pass\n            self.ask(account)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheRolesCheckRefreshes"
     },

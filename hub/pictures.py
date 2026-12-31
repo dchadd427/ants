@@ -263,12 +263,23 @@ class Pictures:
         except Exception as e:
             self.tell("bug", error=type(e).__name__)
 
+    def _roles_will_check(self, roles, account):
+        """Whether the roles worker is active and handles `account` (non-owner); False means `want()` must fall back to `/users/<id>` directly."""
+        if getattr(roles, "on", False) is not True:
+            return False
+        return not (roles.is_owner(account) if hasattr(roles, "is_owner") else bool(roles.owner and account == roles.owner))
+
+    def _roles_fresh_skip(self, roles, account):
+        """True when `roles` already holds a recent answer for `account` so `roles.want()` will not re-check Discord until `interval` elapses."""
+        entry = getattr(roles, "entries", {}).get(account)
+        return entry is not None and entry.ok_at is not None and roles.clock() - entry.ok_at < getattr(roles, "interval", 0.0)
+
     def want(self, account):
-        """A logged-in person connected. Where the roles' check will say what the picture is (roles on, and the person is not the owner account that is never checked) nothing is done here; else the person's
+        """A logged-in person connected. Where the roles' check will say what the picture is (roles on, and the person is not the owner account that is never checked, and roles does not skip an immediate check while no picture is cached) nothing is done here; else the person's
         profile is asked for, if that is due (`ask`)."""
         try:
             roles = self.roles
-            if getattr(roles, "on", False) is True and not (roles.owner and account == roles.owner):
+            if self._roles_will_check(roles, account) and not (self._roles_fresh_skip(roles, account) and not self.store.has_picture(account)):
                 return
             self.ask(account)
         except Exception as e:
@@ -312,8 +323,9 @@ class Pictures:
             return
         try:
             roles = self.roles
-            if getattr(roles, "on", False) is True and not (roles.owner and account == roles.owner):
-                return
+            if self._roles_will_check(roles, account):
+                if not self._roles_fresh_skip(roles, account) or await self._run_db(self.store.has_picture, account):
+                    return
             await self.ask_async(account)
         except Exception as e:
             self.tell("bug", error=type(e).__name__)

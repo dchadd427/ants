@@ -247,6 +247,17 @@ class TheStore(Base):
         s.forget(ANNA_ID)
         self.assertTrue(s.login_claim(BEN_ID, "maple", now + 1000))
 
+    def test_saving_a_nickname_clears_stale_login_claims_for_account_and_key(self):
+        s = self.w.store
+        now = int(s.clock())
+        self.assertTrue(s.login_claim(ANNA_ID, "oldclaim", now + 1000))
+        self.assertTrue(s.login_claim(BEN_ID, "maplehero", now + 1000))
+        self.assertIsNone(s.nick_put(ANNA_ID, "MapleHero", "maplehero", "maplehero", now, "ANT", now + 1000))
+        rows = s.db.execute("SELECT account, key FROM login_claim").fetchall()
+        self.assertEqual(rows, [])
+        # Another account can now claim Anna's released fallback login name, while "maplehero" is owned by Anna's nickname
+        self.assertTrue(s.login_claim(CLEO_ID, "oldclaim", now + 1000))
+
     def test_a_store_that_never_had_a_nickname_has_no_table_and_answers_for_nothing(self):
         s = self.w.store
         self.assertFalse(s.has_nicknames())
