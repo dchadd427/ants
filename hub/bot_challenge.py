@@ -215,11 +215,19 @@ def update_rating(query, account, name, won, opponent, fmt=None, map_name=None):
 
 
 @map_db_errors
-def leaderboard(store):
+def leaderboard(store, pic_of=None):
+    def _player_row(account, name, rating, w, l, s):
+        row = dict(name=name, bot_challenge_rating=rating, wins=w, losses=l, streak=s)
+        if pic_of is not None:
+            pic = pic_of(account)
+            if pic:
+                row["pic"] = pic
+        return row
+
     with transaction(store) as query:
-        players = [dict(name=name, bot_challenge_rating=rating, wins=w, losses=l, streak=s)
-                   for name, rating, w, l, s in query(
-                       "SELECT name, bot_challenge_rating, wins, losses, streak FROM challenge_players "
+        players = [_player_row(account, name, rating, w, l, s)
+                   for account, name, rating, w, l, s in query(
+                       "SELECT account, name, bot_challenge_rating, wins, losses, streak FROM challenge_players "
                        "ORDER BY bot_challenge_rating DESC, wins DESC, name, account LIMIT 50").fetchall()]
         groups = query("SELECT bot_tier, map_name, mode, match_format, COUNT(*), SUM(human_won) "
                        "FROM challenge_matches GROUP BY bot_tier, map_name, mode, match_format "
@@ -242,8 +250,8 @@ def leaderboard(store):
         for key in sorted(buckets):
             rows = sorted(buckets[key], key=lambda item: (-item[0], -item[1], item[2], item[3]))[:50]
             brackets[key] = [
-                dict(name=name, bot_challenge_rating=r, wins=w, losses=l, streak=s)
-                for r, w, name, _account, l, s in rows
+                _player_row(account, name, r, w, l, s)
+                for r, w, name, account, l, s in rows
             ]
         result = dict(players=players, bots=bots)
         if brackets:
@@ -255,7 +263,25 @@ async def serve(hub, request):
     if request.method != "GET":
         raise http.HttpError(405, "method")
     try:
-        return http.response(200, await hub.run_db(leaderboard, hub.store))
+        pic_of = None
+        chat = getattr(hub, "chat", None)
+        pictures = getattr(chat, "pictures", None)
+        if pictures is not None and chat is not None and hasattr(chat, "ref"):
+            if hasattr(hub, "ensure_secret_async"):
+                await hub.ensure_secret_async()
+            if getattr(pictures, "seen", None) is None:
+                if hasattr(pictures, "first_look_async") and getattr(hub, "db_adapter", None) is not None:
+                    await pictures.first_look_async(hub.run_db)
+                elif hasattr(pictures, "first_look"):
+                    await hub.run_db(pictures.first_look)
+            cache = getattr(pictures, "cache", None)
+            marks = getattr(pictures, "marks", None)
+            if isinstance(cache, dict) and isinstance(marks, dict):
+                cache_snap, marks_snap, ref_fn = dict(cache), dict(marks), chat.ref
+                pic_of = lambda acct: None if ref_fn(acct) in marks_snap else cache_snap.get(ref_fn(acct))
+            elif hasattr(pictures, "name_of"):
+                pic_of = lambda acct: pictures.name_of(chat.ref(acct))
+        return http.response(200, await hub.run_db(leaderboard, hub.store, pic_of))
     except (StoreError, sqlite3.Error):
         return http.response(503, {"error": "unavailable"})
 

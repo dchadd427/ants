@@ -1195,6 +1195,10 @@ button.ping-bars:focus-visible {
   flex: none; width: 28px; height: 28px; font-size: 10px; color: var(--text);
   background: linear-gradient(135deg, var(--border-strong), transparent), var(--bg-elev);
 }
+.slayer-avatar {
+  flex: none; display: block; width: 28px; height: 28px; border-radius: 50%;
+  object-fit: cover; border: 1px solid var(--border-strong); background: var(--bg-elev);
+}
 .slayer-name, .slayer-clan, .slayer-score > .slayer-score-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slayer-clan, .slayer-you { font-size: 10px; padding: 3px 5px; border-radius: 5px; }
 .slayer-clan { display: block; flex: none; max-width: 35%; }
@@ -1361,7 +1365,7 @@ button.ping-bars:focus-visible {
   }
   .slayer-rank { width: 29px; height: 29px; font-size: 11px; }
   .slayer-player { font-size: 12px; gap: 4px; }
-  .slayer-emblem { width: 23px; height: 23px; font-size: 9px; }
+  .slayer-emblem, .slayer-avatar { width: 23px; height: 23px; font-size: 9px; }
   .slayer-clan, .slayer-you { padding: 2px 3px; font-size: 9px; }
   .slayer-rating { font-size: 12px; padding: 4px 5px; }
   .slayer-rating small { font-size: 8px; }

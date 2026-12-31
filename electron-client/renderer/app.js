@@ -5710,7 +5710,34 @@
     identity.title = name;
     const emblem = el('span', 'slayer-emblem', initials);
     emblem?.setAttribute?.('aria-hidden', 'true');
-    identity.appendChild(emblem);
+    const baseUrl = (typeof platform?.normalizeServerUrl === 'function'
+      ? platform.normalizeServerUrl(state?.settings?.serverUrl)
+      : '') || (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)
+      ? window.location.origin : '');
+    const rawPic = p.pic || (current && state?.wsAuthenticated && state?.discordUser?.avatarUrl
+      ? state.discordUser.avatarUrl : '');
+    const avatarUrl = (rawPic && typeof resolveRenderableAvatarUrl === 'function')
+      ? resolveRenderableAvatarUrl(rawPic, baseUrl)
+      : '';
+    if (avatarUrl) {
+      const img = el('img', 'slayer-avatar');
+      img.src = avatarUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img?.setAttribute?.('aria-hidden', 'true');
+      const onErr = () => {
+        if (typeof markAvatarUrlFailed === 'function') markAvatarUrlFailed(avatarUrl);
+        if (img.parentNode && typeof img.parentNode.replaceChild === 'function') {
+          img.parentNode.replaceChild(emblem, img);
+        }
+      };
+      if (typeof img.addEventListener === 'function') img.addEventListener('error', onErr, { once: true });
+      else img.onerror = onErr;
+      identity.appendChild(img);
+    } else {
+      identity.appendChild(emblem);
+    }
     if (clan) identity.appendChild(el('span', 'slayer-clan', '[' + clan[1] + ']'));
     identity.appendChild(el('strong', 'slayer-name', player));
     if (current) {
