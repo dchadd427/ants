@@ -202,6 +202,10 @@ class Accounts:
                 await run(self.store.set_profile, account, name, "", policy.profiles_total)
             await run(self.store.add_session, login.digest(value), account, name, policy.session_seconds,
                       policy.sessions_per_account, policy.sessions_total)
+            if hasattr(self.auth, "_sync_role_link"):
+                await self.auth._sync_role_link(account)
+            if self.auth.pictures is not None:
+                await self.auth.pictures.want_async(account)
             cookie = login.cookie_line(login.COOKIE, value, int(policy.session_seconds), "Strict")
             payload = {"ok": True}
             if action == "verify-email":
@@ -257,6 +261,8 @@ class Accounts:
             if status != "ok":
                 raise web.HttpError(400, status)
             if discord:
+                if hasattr(self.hub.chat.roles, "set_discord_link"):
+                    self.hub.chat.roles.set_discord_link(account, None, notify=True)
                 await run(self.store.clear_picture, account)
                 await self.auth.sync_pictures_async()
                 if self.auth.pictures is not None:
@@ -349,6 +355,10 @@ class Accounts:
         await self.hub.chat.follows.forget_async(source, run)
         await self.hub.chat.messages.forget_async(source, run)
         await self.auth.sync_pictures_async()
+        if hasattr(self.hub.chat.roles, "refresh_discord_link"):
+            await self.hub.chat.roles.refresh_discord_link(target, notify=True)
+        if self.auth.pictures is not None:
+            await self.auth.pictures.want_async(target)
         await self.hub.chat.reactions.reload_ring_async(run)
         if merged.get("chosen_nick"):
             self.hub.chat.presence.clear_guest_name_collisions(merged["chosen_nick"])
