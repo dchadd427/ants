@@ -78,6 +78,7 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const Commande
     packs.hp_weight = params.pack_hp_weight;
     packs.regap_ticks = params.pack_regap_ticks;
     packs.ring_bonus = 0;
+    packs.prequeue_follow_up = params.peel_defense != 0;
     team_brawl.set_params(packs);
     ledger.set_rank(support.id(), 5);
     guide = level == Level::Hard;
@@ -220,8 +221,19 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
         for (const auto id : c.ants) {
             const auto check_ant = [&](const char*& why) -> bool {
                 const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
-                if (it == v.mine().end() || !it->takes_orders()) { why = "unavailable"; return false; }
+                if (it == v.mine().end()) { why = "unavailable"; return false; }
                 const auto member = members.find(id);
+                const bool prequeue_attack = params.peel_defense && intent.follow_up && c.type == Kind::GroupAttack &&
+                    profile.follow_up_reaction >= 3u && it->state == sim::UnitState::Attacking &&
+                    member != members.end() && member->second.memory.attacking_since != 0 &&
+                    v.tick() >= member->second.memory.attacking_since + 4u &&
+                    it->tile.chebyshev_dist(t) >= 2 && it->tile.chebyshev_dist(t) <= 5 &&
+                    std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+                        if (e.tile != t || e.team == v.ally() || !e.hp) return false;
+                        if (e.state == sim::UnitState::Flinch) return true;
+                        return e.state == sim::UnitState::Knockback && it->tile.chebyshev_dist(t) >= 3;
+                    });
+                if (!it->takes_orders() && !prequeue_attack) { why = "unavailable"; return false; }
                 if (member != members.end()) {
                     const auto& m = member->second;
                     const bool dribble_ok = params.peel_defense && c.type == Kind::GroupAttack &&
@@ -279,7 +291,10 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                     if (c.ants.size() != 1 || (!reset && !safe_launch(v, *it, t))) { why = "unsafe_launch"; return false; }
                     launch = true;
                 }
-                const bool allow_fire = fire_tile_ok && (it->type == Type::Fire || has_walkable_neighbor(v, t));
+                // Non-Fire ants cannot step onto a fire wall tile to land a melee blow: only Combat Ants approaching
+                // from d > 1 to surround an active cager may target it; refuse Workers and d <= 1 snap-bounces.
+                const bool allow_fire = fire_tile_ok && (it->type == Type::Fire ||
+                    (it->type == Type::Combat && it->tile.chebyshev_dist(t) > 1 && has_walkable_neighbor(v, t)));
                 if (!launch && c.type != Kind::GroupSpecial && !allow_fire && is_hazard_tile(v.grid(), t, it->type) &&
                     !v.grid().get_cell(t).has_completed_bridge()) {
                     why = "hazard"; return false;

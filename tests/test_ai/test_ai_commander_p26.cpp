@@ -9,6 +9,7 @@
 
 #include "ai_test.hpp"
 #include "ants_ai/arena.hpp"
+#include "ants_ai/bot_controller.hpp"
 #include "b41_helpers.hpp"
 #include "bench_aggressor.hpp"
 #include "ants_ai/commander_bot.hpp"
@@ -964,6 +965,260 @@ void run_commander_p26_tests() {
                 }
                 last_switch_tick = sent[i].first;
             }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.25 Dual Combat Ant non-oscillation: no 8-tick re-click spam in 1v1 and locked hill-danger retreat") {
+        // Part A: 2 Assault Combat Ants chasing an enemy 10 tiles away in 1v1 Score walk smoothly without re-click stutter
+        // or target flip-flopping between two nearby foes.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 36, 36, 120, 10);
+            sim.spawn_unit(0, sim::AntType::Worker, {10, 10});
+            sim.spawn_unit(0, sim::AntType::Worker, {11, 10});
+            const uint32_t c1 = sim.spawn_unit(0, sim::AntType::Combat, {18, 20});
+            const uint32_t c2 = sim.spawn_unit(0, sim::AntType::Combat, {19, 20});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Fire, {28, 20});
+            sim.set_unit_holding_for_scenario(foe, 10);
+            sim.spawn_unit(1, sim::AntType::Worker, {29, 23});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 4, 4);
+            rig.run(140);
+            int approach_attacks = 0;
+            for (const auto& p : rig.sent) {
+                if (p.first <= 60 && p.second.type == CommandType::GroupAttack &&
+                    (has_ant(p.second, c1) || has_ant(p.second, c2))) {
+                    ++approach_attacks;
+                }
+            }
+            ASSERT_TRUE(approach_attacks >= 1 && approach_attacks <= 2);
+            const auto* f = snapshot_of(sim, foe);
+            ASSERT_TRUE(f == nullptr || f->hp < 10);
+        }
+        // Part B: 2 full-HP (hp=10) Combat Ants recalled from outnumbered enemy-hill danger stay locked out (no ping-pong).
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 12, 18, 100, 10);
+            const uint32_t c1 = sim.spawn_unit(0, sim::AntType::Combat, {44, 7});
+            const uint32_t c2 = sim.spawn_unit(0, sim::AntType::Combat, {44, 8});
+            const uint32_t bait = sim.spawn_unit(1, sim::AntType::Worker, {46, 7});
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(1, sim::AntType::Combat, {49, 6 + i});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"chase_leash", 1}, {"peel_defense", 1},
+                                                        {"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(10);
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {bait}, 48, 7));
+            rig.run(110);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().chase_leashes > 0);
+            // After a recall move (westward toward home), neither Combat Ant is immediately ordered back into attack within 35 ticks.
+            uint64_t first_recall = 0;
+            bool ping_pong = false;
+            for (const auto& p : rig.sent) {
+                if (p.second.type == CommandType::GroupMove &&
+                    (has_ant(p.second, c1) || has_ant(p.second, c2)) && p.second.tile_x < 40) {
+                    if (!first_recall) first_recall = p.first;
+                } else if (first_recall && p.first > first_recall && p.first < first_recall + 35u &&
+                           p.second.type == CommandType::GroupAttack &&
+                           (has_ant(p.second, c1) || has_ant(p.second, c2))) {
+                    ping_pong = true;
+                }
+            }
+            ASSERT_TRUE(first_recall > 0);
+            ASSERT_FALSE(ping_pong);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.26 Active friendly-ant rescue collapses 2v1 on attackers and 4-HP Combat Ant holds vs lone Fire Ant") {
+        // Part A: Friendly Worker struck in midfield -> nearby friendly Combat Ant immediately rescues 2v1.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 12, 16, 120, 10);
+            const uint32_t victim = sim.spawn_unit(0, sim::AntType::Worker, {24, 24});
+            const uint32_t helper = sim.spawn_unit(0, sim::AntType::Combat, {16, 24});
+            const uint32_t attacker = sim.spawn_unit(1, sim::AntType::Worker, {25, 24});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"peel_defense", 1}, {"bomber_meta", 0},
+                                                        {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(12);
+            sim.set_unit_hp_for_scenario(victim, 8);
+            rig.run(60);
+            bool rescued = false;
+            for (const auto& p : rig.proposed) {
+                if (p.second.type == CommandType::GroupAttack && has_ant(p.second, helper) &&
+                    TileCoord{p.second.tile_x, p.second.tile_y}.chebyshev_dist({25, 24}) <= 2) {
+                    rescued = true;
+                    break;
+                }
+            }
+            (void)attacker;
+            ASSERT_TRUE(rescued);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().rush_peels > 0);
+        }
+        // Part B: 4-HP Combat Ant (power 8) adjacent to lone 8-HP Fire Ant (power 8) fights instead of retreating.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 36, 36, 80, 10);
+            const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, {22, 22});
+            const uint32_t fire = sim.spawn_unit(1, sim::AntType::Fire, {23, 22});
+            sim.set_unit_hp_for_scenario(combat, 4);
+            sim.set_unit_hp_for_scenario(fire, 8);
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"peel_defense", 1}, {"bomber_meta", 0},
+                                                        {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            rig.run(40);
+            const bool fought = std::any_of(rig.proposed.begin(), rig.proposed.end(), [&](const auto& p) {
+                return p.second.type == CommandType::GroupAttack && has_ant(p.second, combat);
+            });
+            ASSERT_TRUE(fought);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P26.27 Score-mode Knockback continuation chases the landing tile mid-flight instead of idling or switching targets") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 40, 40, 100, 10);
+        const uint32_t c1 = sim.spawn_unit(0, sim::AntType::Combat, {20, 22});
+        const uint32_t c2 = sim.spawn_unit(0, sim::AntType::Combat, {20, 23});
+        const uint32_t victim = sim.spawn_unit(1, sim::AntType::Fire, {22, 22});
+        const uint32_t bystander = sim.spawn_unit(1, sim::AntType::Worker, {25, 17});
+        Rig rig(sim, 0, Level::Hard, p26_commander({{"peel_defense", 1}, {"bomber_meta", 0},
+                                                    {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+        bool attacked_during_knockback = false;
+        bool switched_to_bystander = false;
+        for (int t = 0; t < 240; ++t) {
+            const size_t before = rig.proposed.size();
+            rig.tick();
+            const auto* v = snapshot_of(sim, victim);
+            const auto* b = snapshot_of(sim, bystander);
+            for (size_t i = before; i < rig.proposed.size(); ++i) {
+                const auto& cmd = rig.proposed[i].second;
+                if (cmd.type != CommandType::GroupAttack) continue;
+                const TileCoord target_t{cmd.tile_x, cmd.tile_y};
+                if (v && v->state == sim::UnitState::Knockback && target_t == TileCoord{v->tile_x, v->tile_y}) {
+                    attacked_during_knockback = true;
+                }
+                if (v && v->hp > 0 && v->hp < 10 && b && target_t == TileCoord{b->tile_x, b->tile_y}) {
+                    switched_to_bystander = true;
+                }
+            }
+            if (!v || v->hp == 0) break;
+        }
+        (void)c1;
+        (void)c2;
+        ASSERT_TRUE(attacked_during_knockback);
+        ASSERT_FALSE(switched_to_bystander);
+        const auto* v_end = snapshot_of(sim, victim);
+        ASSERT_TRUE(v_end == nullptr || v_end->hp <= 4);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.28 187 pre-queued follow-up eliminates 8-9 tick idle stalls under real BotController timing") {
+        struct ImmediateSink final : sim::CommandSink {
+            sim::SimulationEngine* sim{};
+            uint64_t applied_at(uint64_t t) const override { return t + 1; }
+            sim::CommandResult submit(const Command& c) override { return sim->apply_command(c); }
+        };
+        auto run_dist = [](int dist, bool prequeue_on) -> uint64_t {
+            sim::SimulationEngine sim;
+            sim.set_game_mode(sim::GameMode::Kills187);
+            empty_field(sim, static_cast<uint32_t>(1 + dist));
+            const uint32_t ours = sim.spawn_unit(0, sim::AntType::Worker, {20, 20});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, {20 + dist, 20});
+            // Walk foe 1 tile so live 187 battle_started pacing is active from Hit #1 (as in a real match).
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {foe}, 20 + dist, 21));
+            ImmediateSink sink;
+            sink.sim = &sim;
+            BotController ctrl(sim, static_cast<uint64_t>(1 + dist));
+            ctrl.set_start_hold(1);
+            std::string err;
+            if (!ctrl.add(BotSpec{0, "commander", Level::Hard},
+                          p26_commander({{"peel_defense", prequeue_on ? 1 : 0}}), sink, err)) return 999u;
+            uint64_t max_idle_gap = 0;
+            uint64_t idle_streak = 0;
+            uint16_t prev_hp = 10;
+            int hits = 0;
+            for (int t = 0; t < 180; ++t) {
+                sim.tick();
+                ctrl.on_tick(sim);
+                const auto* m = snapshot_of(sim, ours);
+                const auto* e = snapshot_of(sim, foe);
+                if (!m || !e || e->hp == 0) break;
+                if (e->hp < prev_hp) {
+                    ++hits;
+                    prev_hp = e->hp;
+                    if (hits >= 5) break;  // measure 4 full in-view follow-up cycles before cross-map camera pan
+                }
+                if (hits >= 1) {
+                    if (m->state == sim::UnitState::Idle) {
+                        ++idle_streak;
+                        if (idle_streak > max_idle_gap) max_idle_gap = idle_streak;
+                    } else {
+                        idle_streak = 0;
+                    }
+                }
+            }
+            return hits >= 3 ? max_idle_gap : 999u;
+        };
+        uint64_t worst_with_fix = 0;
+        uint64_t worst_without_fix = 0;
+        for (int dist : {2, 3, 4}) {
+            worst_with_fix = std::max(worst_with_fix, run_dist(dist, true));
+            worst_without_fix = std::max(worst_without_fix, run_dist(dist, false));
+        }
+        // Without pre-queue, mod-4 decision phases stall 6-8 ticks idle after Attacking; with pre-queue, every phase <= 5 ticks.
+        ASSERT_TRUE(worst_with_fix <= 5u);
+        ASSERT_TRUE(worst_with_fix < worst_without_fix);
+    } TEST_END();
+
+    TEST_CASE("Commander P26.29 Fire-tile adjacent anti-bounce (6:12 fix) and shore-dodge vs cage-alert anti-ping-pong (7:50 fix)") {
+        // Part A: Non-Fire Worker standing adjacent (d == 1) to an enemy Fire Ant standing on a fire wall issues ZERO
+        // bouncing GroupAttack clicks onto that fire tile (it cannot enter fire tiles to land melee blows).
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 36, 36, 100, 10);
+            sim.set_fire_at({9, 6}, 3550u);
+            sim.set_fire_at({9, 7}, 3550u);
+            const uint32_t worker = sim.spawn_unit(0, sim::AntType::Worker, {9, 8});  // d == 1 from (9,7)!
+            sim.spawn_unit(1, sim::AntType::Fire, {9, 7});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 4, 4);
+            rig.run(120);
+            int fire_bounce_clicks = 0;
+            for (const auto& p : rig.sent) {
+                if (p.second.type == CommandType::GroupAttack && has_ant(p.second, worker) &&
+                    p.second.tile_x == 9 && p.second.tile_y == 7) {
+                    ++fire_bounce_clicks;
+                }
+            }
+            ASSERT_EQ(fire_bounce_clicks, 0);
+        }
+        // Part B: Worker near water dodging a shoreline knockback while cage_alert is active is NOT pulled back into
+        // the shoreline attack by step_cage_breach during its retreat lock.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            for (int x = 6; x <= 15; ++x) sim.set_terrain(x, 10, sim::TERRAIN_WATER);
+            add_pile(sim, 36, 36, 100, 10);
+            sim.set_fire_at({9, 6}, 3550u);
+            sim.set_fire_at({9, 7}, 3550u);
+            // Worker at (10,9) with enemy Fire cager at (10,8): a 1-tile knockback southward lands in (10,10) water.
+            const uint32_t worker = sim.spawn_unit(0, sim::AntType::Worker, {10, 9});
+            sim.spawn_unit(1, sim::AntType::Fire, {10, 8});
+            sim.spawn_unit(1, sim::AntType::Combat, {11, 8});
+            Rig rig(sim, 0, Level::Hard, p26_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 4, 4);
+            rig.run(80);
+            ASSERT_TRUE(rig.as<CommanderBot>().stats().drown_dodges > 0);
+            uint64_t first_dodge = 0;
+            bool ping_pong = false;
+            for (const auto& p : rig.sent) {
+                if (p.second.type == CommandType::GroupMove && has_ant(p.second, worker)) {
+                    if (!first_dodge) first_dodge = p.first;
+                } else if (first_dodge && p.first > first_dodge && p.first < first_dodge + 20u &&
+                           p.second.type == CommandType::GroupAttack && has_ant(p.second, worker)) {
+                    ping_pong = true;
+                }
+            }
+            ASSERT_TRUE(first_dodge > 0);
+            ASSERT_FALSE(ping_pong);
         }
     } TEST_END();
 }

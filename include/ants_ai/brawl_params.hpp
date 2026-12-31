@@ -21,6 +21,7 @@ struct BrawlParams {
     bool hazard_reposition{true};        // post-kill and idle non-Swimmer ants on hazard edges (1..2 tiles from water, bombs, or fire) step back onto safe inland ground
     uint32_t retaliate_ticks{};       // switch lock after answering damage (zero disables retaliation)
     uint32_t chase_timeout_ticks{};   // abandon a stalled chase (zero keeps the original commitment)
+    bool prequeue_follow_up{false};   // CommanderBot: pre-queue follow-up during final Attacking ticks once victim displaced in Flinch/Knockback, and keep close Walking chases crisp
 };
 
 }  // namespace ants::ai

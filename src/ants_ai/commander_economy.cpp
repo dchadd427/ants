@@ -35,12 +35,28 @@ CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, 
     if (pursuit && a.type == Type::Swimmer) return Owner::Pursuit;
     // Phase 26.3: trapped non-Fire ants inside a dynamic fire cage must not spam unreachable harvest clicks (CantGo loop).
     if (params.cage_breach && fire_caged && a.type != Type::Fire && trapped_in_fire_cage(v, a)) return Owner::Order;
-    // Phase 26.3: hold an idle Combat attacker off food during its combo victim's brief knockback/stun flight so it chains hits.
-    if (params.peel_defense && a.type == Type::Combat && a.idle() && m.memory.combo_target != 0 && v.tick() < m.memory.combo_until) {
+    // Phase 26.4: hold Combat Ants actively surrounding a fire-wall cager at d == 1 so they strike the instant it steps
+    // off instead of walking away to d == 2 and bouncing back onto the fire tile.
+    if (params.cage_breach && cage_alert && cage_caster != 0 && a.type == Type::Combat &&
+        !a.holding && !a.carried_points && a.hp > 2) {
         for (const AntView* e : enemies(v)) {
-            if (e->id == m.memory.combo_target && e->tile.chebyshev_dist(a.tile) <= 5 &&
-                (e->state == sim::UnitState::Knockback || e->state == sim::UnitState::Stunned) &&
-                threat_ok(v, *e, kTargetable)) {
+            if (e->id == cage_caster && v.grid().has_fire_at(e->tile) && a.tile.chebyshev_dist(e->tile) <= 1) {
+                return Owner::Order;
+            }
+        }
+    }
+    // Phase 26.3/26.4: hold an active combo/rescue attacker off food while its target is still in range or recovering
+    // from knockback/flinch/stun so HarvestTask never yanks fighters away mid-combo or mid-rescue.
+    // Non-Combat rescuers are held only while actively walking toward combo_target (once idle, they return to food).
+    if (params.peel_defense && m.memory.combo_target != 0 && v.tick() < m.memory.combo_until &&
+        !a.holding && !a.carried_points &&
+        (a.type == Type::Combat || (a.state == sim::UnitState::Walking && m.memory.chase_target == m.memory.combo_target))) {
+        const int32_t hold_r = a.type == Type::Combat ? 6 : 8;
+        for (const AntView* e : enemies(v)) {
+            if (e->id == m.memory.combo_target && e->tile.chebyshev_dist(a.tile) <= hold_r &&
+                threat_ok(v, *e, kTargetable) &&
+                (a.type != Type::Combat || e->state == sim::UnitState::Knockback ||
+                 e->state == sim::UnitState::Flinch || e->state == sim::UnitState::Stunned || e->hp <= 6)) {
                 return Owner::Order;
             }
         }

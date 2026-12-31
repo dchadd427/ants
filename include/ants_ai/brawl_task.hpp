@@ -95,6 +95,7 @@ private:
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> shun_;   // (own ant, enemy ant) -> until when the pair is left alone: an attack that showed "can't go" (the enemy stands where no walk joins them)
     std::map<uint32_t, uint64_t> reposition_cooldown_;         // own ant -> earliest tick for next idle hazard reposition
     std::map<uint32_t, uint64_t> post_kill_;                   // own ant -> tick when its Attack target was killed (persists across Attacking clip)
+    std::map<uint32_t, uint64_t> attacking_since_;             // own ant -> first look tick seen in Attacking state (for safe pre-queue)
     std::map<uint32_t, std::pair<sim::TileCoord, uint64_t>> idle_since_;   // own ant -> (tile, since tick) for trapped-bomb self-sacrifice
     uint32_t repositions_{0};
     uint32_t post_kill_repositions_{0};

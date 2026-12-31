@@ -84,8 +84,10 @@ void CommanderBot::State::update_defense(const BotView& v) {
             const bool shore_exposed = params.shore_safety && self_drown_exposed(v, a, a.tile, 2);
             const bool edge = opponents && (on_hazard_edge(v.grid(), a.tile, a.type) || shore_exposed);
             const int32_t winning_hp = only_non_combat ? 4 : (v.ally() < sim::MAX_PLAYERS ? 6 : 5);
+            const bool power_ok = only_non_combat ? (power(a) >= enemy_strength(v, a.tile, 5))
+                                                  : (power(a) > enemy_strength(v, a.tile, 5));
             const bool winning_1v1 = params.peel_defense && a.hp >= winning_hp && enemy_count == 1 && nearest_enemy_d <= 1 &&
-                power(a) > enemy_strength(v, a.tile, 5) && !edge;
+                power_ok && !edge;
             const bool finishing_prey = params.peel_defense && a.hp >= 5 && killable_near && !edge &&
                 opponents <= power(a) + backup;
             if (winning_1v1 || finishing_prey) {
@@ -113,9 +115,21 @@ void CommanderBot::State::update_defense(const BotView& v) {
 bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
     const AntView* prey = nullptr;
     bool any_knockback = false;
+    bool hold_knockback_target = false;
     int32_t best = 100000;
     // Phase 23: on the leash the squad only strikes what came near it.
     const bool leash = leash_on(v) && v.tick() >= defend_until;
+    const auto can_prequeue = [&](const AntView& a, const AntView& e) -> bool {
+        if (!params.peel_defense || profile.follow_up_reaction < 3u || a.state != sim::UnitState::Attacking) return false;
+        if (pursue_tile == e.tile && v.tick() < pursue_tick + 8u) return false;
+        const auto it = members.find(a.id);
+        if (it == members.end() || it->second.memory.attacking_since == 0 ||
+            v.tick() < it->second.memory.attacking_since + 4u) return false;
+        const int32_t d = a.tile.chebyshev_dist(e.tile);
+        if (e.state == sim::UnitState::Knockback) return d >= 3 && d <= 5;
+        if (e.state == sim::UnitState::Flinch) return d >= 2 && d <= 5;
+        return false;
+    };
     for (const AntView* hostile : enemies(v)) {
         const auto& e = *hostile;
         if (e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
@@ -123,6 +137,9 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         // Phase 23.1: on the leash an enemy on a power-up hat (it cannot be hurt there) is no prey.
         // Phase 26: make kSkipMound | kSkipHats unconditional when smart_clicks is on.
         if ((leash || params.smart_clicks) && !threat_ok(v, e, kSkipMound | kSkipHats)) continue;
+        // Phase 26.4: non-Fire fighters cannot enter fire walls to land melee hits; skip fire-wall enemies.
+        if (v.has_grid() && v.grid().in_bounds(e.tile) && v.grid().has_fire_at(e.tile) &&
+            std::all_of(fighters.begin(), fighters.end(), [](const AntView* f) { return f->type != Type::Fire; })) continue;
         if (params.chase_leash && !fighters.empty() &&
             std::all_of(fighters.begin(), fighters.end(), [&](const AntView* f) {
                 const auto it = members.find(f->id);
@@ -132,19 +149,28 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         // available escort, giving a carrier a six-tile head start.
         int distance = 10000;
         for (const auto* a : fighters) {
-            if (a->takes_orders()) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
+            if (a->takes_orders() || can_prequeue(*a, e)) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
         }
         if (leash && distance > static_cast<int>(params.combat_leash)) continue;
         if (e.state == sim::UnitState::Knockback) {
-            any_knockback = true;
-            continue;
+            // Phase 26.4: once a knocked-back enemy has jumped to its landing tile (d >= 3), start closing immediately
+            // during its 21-tick flight instead of standing idle or switching off a wounded victim.
+            if (!params.peel_defense || distance < 3 || distance >= 10000) {
+                any_knockback = true;
+                if (params.peel_defense && target != 0 && e.id == target && e.hp <= 8) hold_knockback_target = true;
+                continue;
+            }
         }
         const int joint = team_on(v) && ally_strength(v, e.tile, 1) > 0 ? 40 : 0;   // Phase 20: the ally's victim first
-        const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0) - joint;
+        const int sticky = params.peel_defense && target != 0 && e.id == target ? 80 : 0;
+        const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0) - joint - sticky;
         if (cost < best) {
             best = cost;
             prey = &e;
         }
+    }
+    if (hold_knockback_target && (!prey || (prey->id != target && !attacking_squad(prey->id, fighters) && prey->hp > 4))) {
+        return false;
     }
     if (!prey) {
         // Phase 26.3: keep SquadPhase::Engage while our victim finishes knockback flight so we chain-strike on landing
@@ -158,31 +184,92 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     // A blow interrupts the victim. Leave moving ants on their current
     // opponents while the ready group focuses a fresh target.
     for (const auto* a : fighters) {
-        if (!a->takes_orders() || (!a->idle() && a->tile.chebyshev_dist(prey->tile) > 5)) continue;
+        const bool pq = can_prequeue(*a, *prey);
+        if (!a->takes_orders() && !pq) continue;
+        const int32_t da = a->tile.chebyshev_dist(prey->tile);
+        if (fire_tile_blocked(v, *a, prey->tile)) continue;
+        if (prey->state == sim::UnitState::Knockback && da < 3) continue;
+        if (v.tick() < home_invasion_until && da > 1 && chasing_other(v, *a, prey->id)) continue;
+        if (!a->idle() && !pq && da > (prey->state == sim::UnitState::Knockback ? 6 : 5)) continue;
         if (params.peel_defense && v.tick() < members[a->id].memory.retreat_until) continue;
         if (params.shore_safety && a->type != Type::Swimmer && prey->hp > blow_damage(a->type)) {
             const int32_t dx = a->tile.x > prey->tile.x ? 1 : (a->tile.x < prey->tile.x ? -1 : 0);
             const int32_t dy = a->tile.y > prey->tile.y ? 1 : (a->tile.y < prey->tile.y ? -1 : 0);
-            const Tile app = a->tile.chebyshev_dist(prey->tile) <= 1 ? a->tile : Tile{prey->tile.x + dx, prey->tile.y + dy};
+            const Tile app = da <= 1 ? a->tile : Tile{prey->tile.x + dx, prey->tile.y + dy};
             if (self_drown_exposed(v, *a, app, 2)) continue;
         }
         // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
-        if (leash && a->tile.chebyshev_dist(prey->tile) > static_cast<int>(params.combat_leash)) continue;
+        if (leash && da > static_cast<int>(params.combat_leash)) continue;
         pack.push_back(a->id);
     }
     if (pack.size() < 2) {
+        // Phase 26.4: when 1 fighter is continuing a live combo/knockback chase on our scored prey and holds local
+        // advantage, press the combo immediately instead of abandoning or switching to a full-HP bystander.
+        if (params.peel_defense && pack.size() == 1) {
+            const AntView* solo = nullptr;
+            for (const auto* a : fighters) if (a->id == pack.front()) { solo = a; break; }
+            if (solo) {
+                const auto& sm = members[solo->id].memory;
+                const bool continuing = prey->id == target || sm.combo_target == prey->id ||
+                                        prey->state == sim::UnitState::Knockback || prey->state == sim::UnitState::Flinch;
+                const int32_t d_solo = solo->tile.chebyshev_dist(prey->tile);
+                if (continuing && d_solo <= 6 && (prey->state != sim::UnitState::Knockback || d_solo >= 3) &&
+                    !(params.chase_leash && near_enemy_hill_danger(v, *solo, prey))) {
+                    int32_t foes_near = 0;
+                    for (const AntView* o : enemies(v)) {
+                        if (!o->holding && !o->carried_points && o->tile.chebyshev_dist(prey->tile) <= 4) foes_near += power(*o);
+                    }
+                    int32_t ours_near = power(*solo) + ally_strength(v, prey->tile, 4);
+                    for (const auto& u : v.mine()) {
+                        if (u.id != solo->id && !u.holding && !u.carried_points && u.tile.chebyshev_dist(prey->tile) <= 4)
+                            ours_near += power(u);
+                    }
+                    if (ours_near >= foes_near || prey->hp <= 4) {
+                        const int32_t shift = pursue_tile.x >= 0 ? prey->tile.chebyshev_dist(pursue_tile) : 99;
+                        const bool moved_enough = d_solo <= 3 ? (shift >= 1) : (shift >= 2);
+                        const bool already_walking = !solo->idle() && !can_prequeue(*solo, *prey) &&
+                            sm.chase_target == prey->id && pursue_tile.x >= 0 &&
+                            (shift == 0 || (!moved_enough && v.tick() < pursue_tick + 24u));
+                        if (already_walking) return false;
+                        Orders cont;
+                        cont.attack(pack, prey->tile, Priority::Urgent, true);
+                        if (issue(v, out, cont.intents().front())) {
+                            target = prey->id;
+                            pursue_tile = prey->tile;
+                            pursue_tick = v.tick();
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         // Phase 16: a ready fighter never stands while the rest of the squad works.
         // It strikes the nearest enemy close to it, otherwise it joins the busiest mate.
         const AntView* spare = nullptr;
-        for (const auto* a : fighters) if (a->takes_orders() && a->idle() && !spare) spare = a;
+        for (const auto* a : fighters) {
+            if (params.peel_defense && v.tick() < members[a->id].memory.retreat_until) continue;
+            if (a->takes_orders() && a->idle() && !spare) spare = a;
+        }
         if (!spare) return false;
+        const AntView* mate = nullptr;
+        for (const auto* a : fighters) {
+            if (a->id != spare->id && !a->idle() &&
+                (!mate || a->tile.chebyshev_dist(prey->tile) < mate->tile.chebyshev_dist(prey->tile))) {
+                mate = a;
+            }
+        }
+        const bool mate_joinable = mate != nullptr && mate->tile.chebyshev_dist(spare->tile) >= 3 &&
+                                   mate->tile.chebyshev_dist(spare->tile) <= 10;
+        const auto& home = v.map()->hill(v.seat());
         const AntView* foe = nullptr;
-        int reach = static_cast<int>(leash ? std::min(params.rejoin_reach, params.combat_leash) : params.rejoin_reach) + 1;
+        int best_foe = 100000;
+        const int max_reach = static_cast<int>(leash ? std::min(params.rejoin_reach, params.combat_leash) : params.rejoin_reach);
         for (const AntView* e : enemies(v)) {
-            if (e->state == sim::UnitState::Knockback ||
-                e->state == sim::UnitState::Drowning || !threat_ok(v, *e, kTargetable)) continue;
+            if (e->state == sim::UnitState::Drowning || !threat_ok(v, *e, kTargetable)) continue;
             const int d = spare->tile.chebyshev_dist(e->tile);
-            if (d >= reach) continue;
+            if (d > max_reach) continue;
+            if (e->state == sim::UnitState::Knockback && (!params.peel_defense || d < 3)) continue;
+            if (fire_tile_blocked(v, *spare, e->tile)) continue;
             if (params.chase_leash) {
                 int32_t foes_near = 0;
                 for (const AntView* o : enemies(v)) {
@@ -194,20 +281,35 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
                         ours_near += power(u);
                 }
                 if (foes_near > ours_near + 15 || near_enemy_hill_danger(v, *spare, e)) continue;
+                // Phase 26.4: avoid solo even/unfavorable coin-flips away from home when a squadmate is close enough
+                // to regroup for a 2v1 (unless finishing a <=4 HP foe or rescuing a struck teammate).
+                const bool near_home = home.present && e->tile.chebyshev_dist(home.entrance) <= 10;
+                const bool rescuing = std::any_of(struck.begin(), struck.end(), [&](const auto& kv) {
+                    return kv.second.enemy == e->id;
+                });
+                if (params.peel_defense && mate_joinable && !near_home && !rescuing && e->hp > 4 &&
+                    foes_near >= ours_near && d > 1) continue;
             }
-            reach = d;
-            foe = e;
+            const bool keep_combo = params.peel_defense &&
+                (e->id == target || e->id == members[spare->id].memory.combo_target);
+            const int sc = 10 * d + 5 * e->hp - (keep_combo ? 80 : 0);
+            if (sc < best_foe) {
+                best_foe = sc;
+                foe = e;
+            }
         }
         Orders order;
         if (foe) order.attack({spare->id}, foe->tile, Priority::Urgent, true);
         else {
-            const AntView* mate = nullptr;
-            for (const auto* a : fighters) if (!a->idle() && (!mate || a->tile.chebyshev_dist(prey->tile) < mate->tile.chebyshev_dist(prey->tile))) mate = a;
             if (!mate || mate->tile.chebyshev_dist(spare->tile) <= 3) return false;
             order.move({spare->id}, mate->tile);
         }
         if (!issue(v, out, order.intents().front())) return false;
-        if (foe) target = foe->id;
+        if (foe) {
+            target = foe->id;
+            pursue_tile = foe->tile;
+            pursue_tick = v.tick();
+        }
         ++stats.idle_rejoins;
         return true;
     }
@@ -239,12 +341,36 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     }
     // Phase 23: on the leash a pack already walking at this prey keeps its walk; the clicks go to food instead.
     if (leash && prey->id == target && std::none_of(fighters.begin(), fighters.end(), [&](const AntView* a) {
-        return std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->idle();
+        return std::find(pack.begin(), pack.end(), a->id) != pack.end() && (a->idle() || can_prequeue(*a, *prey));
     })) return false;
+    // Phase 26.4: in 1v1 duels (leash == false), throttle redundant GroupAttack re-clicks while every pack member is
+    // already walking toward the same prey and the prey has not moved enough to warrant restarting A* pathfinding.
+    if (params.smart_clicks && !leash && prey->id == target && pursue_tile.x >= 0) {
+        int32_t nearest_pack = 1000;
+        bool all_chasing = true;
+        for (const AntView* a : fighters) {
+            if (std::find(pack.begin(), pack.end(), a->id) == pack.end()) continue;
+            nearest_pack = std::min(nearest_pack, a->tile.chebyshev_dist(prey->tile));
+            if (a->idle() || can_prequeue(*a, *prey)) {
+                all_chasing = false;
+                break;
+            }
+            const auto it = members.find(a->id);
+            if (it == members.end() || it->second.memory.chase_target != prey->id) {
+                all_chasing = false;
+                break;
+            }
+        }
+        const int32_t shift = prey->tile.chebyshev_dist(pursue_tile);
+        const bool moved_enough = nearest_pack <= 3 ? (shift >= 1) : (shift >= 2);
+        if (all_chasing && (shift == 0 || (!moved_enough && v.tick() < pursue_tick + 24u))) return false;
+    }
     Orders follow;
     follow.attack(pack, prey->tile, Priority::Urgent, true);
     if (!issue(v, out, follow.intents().front())) return false;
     target = prey->id;
+    pursue_tile = prey->tile;
+    pursue_tick = v.tick();
     return true;
 }
 
@@ -286,12 +412,16 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
                 (e.hp <= 4 || power(lone) + ally_strength(v, e.tile, 3) >= enemy_strength(v, e.tile, 3));
             if (!expanded_home && (e.tile.chebyshev_dist(home.raid) > 8 ||
                 (e.type != Type::Thief && lead.chebyshev_dist(e.tile) > 3))) continue;
-            if (e.state == sim::UnitState::Knockback) continue;
+            if (e.state == sim::UnitState::Knockback && (!params.peel_defense || lead.chebyshev_dist(e.tile) < 3)) continue;
+            if (fire_tile_blocked(v, lone, e.tile)) continue;
+            if (v.tick() < home_invasion_until && lead.chebyshev_dist(e.tile) > 1 && chasing_other(v, lone, e.id)) continue;
             if (target == e.id && !lone.idle() && lead.chebyshev_dist(e.tile) > 1) return false;
             Orders strike;
             strike.attack(pack, e.tile, Priority::Urgent, true);
             if (issue(v, out, strike.intents().front())) {
                 target = e.id;
+                pursue_tile = e.tile;
+                pursue_tick = v.tick();
                 return true;
             }
         }
@@ -415,6 +545,8 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     if (!issue(v, out, strike.intents().front())) return false;
     phase = SquadPhase::Engage;
     target = victim->id;
+    pursue_tile = victim->tile;
+    pursue_tick = v.tick();
     return true;
 }
 

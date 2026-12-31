@@ -164,6 +164,14 @@ void BrawlTask::step(TaskContext& c) {
         if (now > it->second + kPostKillWindow || find_ant(v.mine(), it->first) == nullptr) it = post_kill_.erase(it);
         else ++it;
     }
+    for (auto it = attacking_since_.begin(); it != attacking_since_.end();) {
+        const AntView* a = find_ant(v.mine(), it->first);
+        if (a == nullptr || a->state != sim::UnitState::Attacking) it = attacking_since_.erase(it);
+        else ++it;
+    }
+    for (const AntView& a : v.mine()) {
+        if (a.state == sim::UnitState::Attacking) attacking_since_.try_emplace(a.id, now);
+    }
 
     // an attack that left and was followed by "can't go" within a few ticks was refused: either no walk joins the two ants, or the victim was in a blow of another ant (engaged, in its hit clip), which
     // passes. A pair that is refused twice in a short time is left alone for a while
@@ -268,7 +276,8 @@ void BrawlTask::step(TaskContext& c) {
                 const int gap = a.tile.chebyshev_dist(victim->tile);
                 if (chase.target != victim->id || gap < chase.gap || victim->hp < chase.hp)
                     chase = {victim->id, gap, victim->hp, now, chase.locked_until};
-                else if (!finish && now >= chase.progress + params_.chase_timeout_ticks) {
+                else if (!finish && !(params_.prequeue_follow_up && gap <= 2 && foes.size() <= 1u) &&
+                         now >= chase.progress + params_.chase_timeout_ticks) {
                     shun_[{a.id, victim->id}] = now + params_.chase_timeout_ticks;
                     chase.target = 0;
                     ++tunnel_breaks_;
@@ -417,13 +426,25 @@ void BrawlTask::step(TaskContext& c) {
         bool joined = false;
         bool idle_member = false;
         bool close = false;                                                // an enemy on the move is only chased by ants within two tiles of it: with a lead it is not caught
+        bool prequeue_ready = false;
+        const bool victim_in_clip = f->state == sim::UnitState::Flinch || f->state == sim::UnitState::Knockback;
+        const auto can_prequeue_ant = [&](const AntView* m) -> bool {
+            if (!params_.prequeue_follow_up || c.profile.follow_up_reaction < 3u || !victim_in_clip || m == nullptr) return false;
+            if (m->state != sim::UnitState::Attacking || fight.tile.x < 0 || f->tile == fight.tile) return false;
+            const int32_t dist = m->tile.chebyshev_dist(f->tile);
+            const int32_t min_d = f->state == sim::UnitState::Knockback ? 3 : 2;
+            if (dist < min_d || dist > 5 || m->tile.chebyshev_dist(fight.tile) > 1) return false;
+            const auto atk_it = attacking_since_.find(m->id);
+            return atk_it != attacking_since_.end() && now >= atk_it->second + 4u && !pending(jobs_[m->id], c.profile, now);
+        };
         for (const uint32_t id : entry.second) {
             joined = joined || fresh.count(id) != 0;
             const AntView* m = find_ant(v.mine(), id);
             if (m == nullptr) continue;
-            const bool ready_to_reply = params_.retaliate_ticks && m->state == sim::UnitState::Stunned;
+            const bool ready_to_reply = (params_.retaliate_ticks || params_.prequeue_follow_up) && m->state == sim::UnitState::Stunned;
             idle_member = idle_member || ((m->idle() || ready_to_reply) && !pending(jobs_[id], c.profile, now));
             close = close || m->tile.chebyshev_dist(f->tile) <= 2;
+            if (can_prequeue_ant(m)) prequeue_ready = true;
         }
         if (fight.hp_tick == 0 || f->hp < fight.last_hp) {
             fight.last_hp = f->hp;
@@ -439,19 +460,35 @@ void BrawlTask::step(TaskContext& c) {
         }
         const bool due = now >= fight.ordered + regap;
         const bool settled = f->state != sim::UnitState::Walking || (f->hp <= 1 && close);
-        if (!joined && !(due && settled && (moved || idle_member))) continue;
+        const bool normal_order = joined || (due && settled && (moved || idle_member)) || (prequeue_ready && due);
+        const bool orbit_break = !normal_order && params_.prequeue_follow_up && close &&
+                                 f->state == sim::UnitState::Walking && now >= fight.hp_tick + 60u &&
+                                 now >= fight.ordered + 30u &&
+                                 (((now / 60u + static_cast<uint64_t>(c.seat)) & 1u) == 0u);
+        if (!normal_order && !orbit_break) continue;
         std::vector<uint32_t> ants;
         for (const uint32_t id : entry.second) {
             const AntView* m = find_ant(v.mine(), id);
-            if (m != nullptr && m->takes_orders() && (params_.retaliate_ticks || m->state != sim::UnitState::Stunned)) ants.push_back(id);
+            if (m != nullptr && ((m->takes_orders() && (params_.retaliate_ticks || params_.prequeue_follow_up || m->state != sim::UnitState::Stunned)) ||
+                                 can_prequeue_ant(m))) {
+                ants.push_back(id);
+            }
         }
         if (ants.empty()) continue;
+        if (orbit_break) {
+            c.orders.stop(ants, Priority::Urgent);
+            fight.ordered = now;
+            fight.tile = f->tile;
+            ++fight.reorders;
+            continue;
+        }
         for (const uint32_t id : ants) {
             Job& job = jobs_[id];
             const uint64_t decided = job.kind == Kind::Attack && job.target == entry.first ? job.decided : now;
             job = Job{Kind::Attack, entry.first, f->tile, decided, kPending, false};
         }
-        c.orders.attack(ants, f->tile, Priority::Urgent, params_.follow_up && !joined && idle_member);      // (a pack that struck and is idle again is clicked on again: the controller's follow-up lane)
+        const bool mark_follow_up = (params_.follow_up && !joined && idle_member) || (params_.follow_up && !joined && prequeue_ready);
+        c.orders.attack(ants, f->tile, Priority::Urgent, mark_follow_up);      // (a pack that struck and is idle again is clicked on again: the controller's follow-up lane)
         fight.ordered = now;
         fight.tile = f->tile;
         if (!joined) ++fight.reorders;
