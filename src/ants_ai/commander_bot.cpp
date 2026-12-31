@@ -233,7 +233,8 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                 const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
                 if (it == v.mine().end()) { why = "unavailable"; return false; }
                 const auto member = members.find(id);
-                const bool prequeue_attack = params.peel_defense && intent.follow_up && c.type == Kind::GroupAttack &&
+                // (Stage 1C-R2: the prequeue is this ant's own continuation on a chase() victim, never the group's.)
+                const bool prequeue_attack = params.peel_defense && intent.follow_up && chases(v, id) && c.type == Kind::GroupAttack &&
                     profile.follow_up_reaction >= 3u && it->state == sim::UnitState::Attacking &&
                     member != members.end() && member->second.memory.attacking_since != 0 &&
                     v.tick() >= member->second.memory.attacking_since + prequeue_min_ticks(it->type) &&
@@ -342,6 +343,9 @@ bool CommanderBot::State::resolve_click(const BotView& v, Intent& intent, bool* 
                 return reject("unreachable");
             c.ants = probe.intents().front().command.ants;
         }
+        // Stage 1C-R2 (Item 6): the follow-up lane only when every admitted attacker continues on the chase() victim.
+        if (intent.follow_up && chase_victim != 0)
+            intent.follow_up = std::all_of(c.ants.begin(), c.ants.end(), [&](uint32_t id) { return chases(v, id); });
         if (!launch && !close_attack && !bypass_detour_check && !v.bombs().empty()) {
             BombDetour detour;
             detour.apply(v, tactics.plan, profile, probe);
@@ -537,12 +541,16 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     for (const sim::Command& u : unwrapped) {
         s.refusals.sent(u, tick);
         // Issue #794 Stage 1C: an order elsewhere (or a Stop / special) ends a committed chase walk.
+        // Stage 1C-R2: a knockback landing-stage move (a GroupMove committed at a victim, to its own goal) keeps the
+        // committed chase and combo victim; any other move, Stop or special clears them below.
         const State::Tile at{u.tile_x, u.tile_y};
+        std::vector<uint32_t> landing;
         for (const auto id : u.ants) {
             const auto it = s.members.find(id);
-            if (it != s.members.end() && it->second.memory.walk_commit != 0 &&
-                (u.type == sim::CommandType::Stop || u.type == sim::CommandType::GroupSpecial || at != it->second.memory.walk_goal))
-                it->second.memory.walk_commit = 0;
+            if (it == s.members.end() || it->second.memory.walk_commit == 0) continue;
+            auto& mem = it->second.memory;
+            if (u.type == sim::CommandType::Stop || u.type == sim::CommandType::GroupSpecial || at != mem.walk_goal) mem.walk_commit = 0;
+            else if (u.type == sim::CommandType::GroupMove && mem.walk_victim != 0) landing.push_back(id);
         }
         if (s.params.chase_leash || s.params.peel_defense) {
             if (u.type == sim::CommandType::GroupAttack) {
@@ -569,6 +577,8 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
                        u.type == sim::CommandType::Stop) {
                 for (const auto id : u.ants) {
                     auto& mem = s.members[id].memory;
+                    if (u.type == sim::CommandType::GroupMove) mem.ordered_move_until = tick + 100;
+                    if (std::find(landing.begin(), landing.end(), id) != landing.end()) continue;
                     mem.chase_target = 0;
                     mem.chase_started = 0;
                     mem.chase_last_hit = 0;
@@ -577,7 +587,6 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
                     mem.chase_target_hp = 0;
                     mem.combo_target = 0;
                     mem.combo_until = 0;
-                    if (u.type == sim::CommandType::GroupMove) mem.ordered_move_until = tick + 100;
                 }
             }
         }

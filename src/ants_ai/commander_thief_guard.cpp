@@ -111,41 +111,36 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
             break;
         }
     }
-    // Guards whose Thief is gone go back to food (a lapsed HillGuard post may be renewed below).
-    std::vector<uint32_t> lapsed;
-    for (auto& [id, m] : members) {
-        if (m.action != Action::Guard) continue;
-        if (thief && v.tick() < m.retry) continue;
-        if (thief) lapsed.push_back(id);
-        m.action = Action::Harvest;
-        m.retry = 0;
-    }
     // A mound cannot be attacked. Wait one tile east of the open exit: standing on the exit itself would shut the
     // hole and pin the Thief, and its loot, on the mound for good.
-    const auto exit_post = [&] {
+    Tile post{-1, -1};
+    if (thief && thief->tile == home.raid && on_mound(v.grid(), thief->tile)) {
         for (const auto t : east_tiles(home)) {
             const auto k = classify_tile(v.grid(), t);
             if (k != EastTile::Open && k != EastTile::Bare) continue;
-            const Tile p{t.x + 1, t.y};
-            const auto kp = classify_tile(v.grid(), p);
-            return kp != EastTile::Open && kp != EastTile::Bare ? t : p;
-        }
-        return Tile{-1, -1};
-    };
-    // Stage 1C: a Combat Ant holding (or walking to) the post keeps it while the Thief stays on the mound, squad
-    // member or not (a long walk has a pending path): the bounded HillGuard hold is renewed each look.
-    if (thief && thief->tile == home.raid && on_mound(v.grid(), thief->tile)) {
-        const Tile post = exit_post();
-        for (const auto& a : v.mine()) {
-            auto& m = members[a.id];
-            const bool held = m.action == Action::Guard || std::count(lapsed.begin(), lapsed.end(), a.id) != 0;
-            if (post.x < 0 || a.type != Type::Combat || !held) continue;
-            if (a.tile.chebyshev_dist(post) > 2 && !(m.memory.walk_commit && m.memory.walk_goal == post)) continue;
-            m.action = Action::Guard;
-            m.retry = v.tick() + kGuardPostTicks;
+            post = Tile{t.x + 1, t.y};
+            const auto kp = classify_tile(v.grid(), post);
+            if (kp != EastTile::Open && kp != EastTile::Bare) post = t;
+            break;
         }
     }
+    // Guards whose Thief is gone go back to food. Stage 1C-R2: a Combat guard at the post (1 tile) or walking to it
+    // renews its bounded HillGuard lease while the Thief stays on the mound (the idle cleanup leaves a live lease).
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (m.action != Action::Guard) continue;
+        if (post.x >= 0 && a.type == Type::Combat &&
+            (a.tile.chebyshev_dist(post) <= 1 || (m.memory.walk_commit && m.memory.walk_goal == post))) {
+            m.retry = v.tick() + kGuardPostTicks;
+            continue;
+        }
+        if (thief && v.tick() < m.retry) continue;
+        m.action = Action::Harvest;
+        m.retry = 0;
+    }
     if (!thief || v.tick() < guard_after) return false;
+    const bool mound = on_mound(v.grid(), thief->tile);
+    if (mound && post.x < 0) return false;   // (a Thief on the mound off the raid tile, or no open exit)
     const bool loot = thief->holding || thief->carried_points;
     bool gate_closed = true;
     for (const auto t : east_tiles(home)) {
@@ -171,10 +166,22 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     // Only mobilize non-VIP specialists/carriers on open maps (never pull ISLANDS Swimmers off hauling/banking).
     const bool emergency_peel = params.peel_defense && !sealed && !connected && !island_token_map &&
         !gate_closed && workers_ok && (my_bank >= 50 || loot);
+    // Stage 1C-R2: an ant already on this Thief (striking it, at the post, or on a committed walk at it or to the post)
+    // counts toward the guard and its Worker call but is not clicked again; one committed elsewhere is not counted.
+    std::vector<uint32_t> settled;
+    int32_t engaged = 0;
     for (const auto& a : v.mine()) {
         const int32_t d = a.tile.chebyshev_dist(thief->tile);
         if (d > reach || fire_tile_blocked(v, a, thief->tile) || !approach_safe(v, a, *thief)) continue;
-        if (free_ant(a)) {
+        const auto& wm = members[a.id].memory;
+        const bool held = walk_held(v, a, thief, post);
+        if (held && (mound ? wm.walk_goal != post : wm.walk_victim != thief->id)) continue;
+        const bool free = free_ant(a);
+        if (held || (mound ? a.tile.chebyshev_dist(post) <= 1 : a.state == sim::UnitState::Attacking && d <= 1)) {
+            settled.push_back(a.id);
+            if (!free) engaged += power(a);   // (a busy striker is no squad candidate, but it fights this Thief)
+        }
+        if (free) {
             if (a.type == Type::Combat) {
                 if (a.hp >= 4) fighters.emplace_back(d, &a);
             } else if (a.type == Type::Worker && a.hp >= 3 &&
@@ -219,43 +226,30 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     }
     if (squad.empty()) return false;
     // Workers never walk into an escort that outweighs them — except desperation doorstep peel at <=3 tiles from our raid tile.
-    int32_t ours = 0;
+    int32_t ours = engaged;
     for (const auto* a : squad) ours += power(*a);
     const bool doorstep_desperation = emergency_peel && thief_d_raid <= 3;
     if (!doorstep_desperation && ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
-    // Stage 1C: each guard already settled (striking the Thief, standing at the post) or on a committed walk keeps
-    // its order; only the rest are clicked, in squad order (the shared walk_held replaces the all-guards check).
-    const bool mound = on_mound(v.grid(), thief->tile);
-    Tile post{-1, -1};
-    if (mound) {
-        if (thief->tile != home.raid) return false;
-        post = exit_post();
-        if (post.x < 0) return false;
-    }
+    // Stage 1C: only the squad members not already on this Thief are clicked (walk_held replaces the all-guards check).
     std::vector<uint32_t> ids;
-    for (const auto* a : squad) {
-        const bool settled = mound ? a->tile.chebyshev_dist(post) <= 2
-                                   : a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1;
-        if (!settled && !walk_held(v, *a, thief, mound ? post : Tile{-1, -1})) ids.push_back(a->id);
-    }
+    for (const auto* a : squad)
+        if (std::find(settled.begin(), settled.end(), a->id) == settled.end()) ids.push_back(a->id);
     if (ids.empty()) return false;
-    Orders order;
     if (mound) {
+        Orders order;
         order.move(ids, post, Priority::Urgent);
+        if (!issue(v, out, order.intents().front())) return false;
+        commit_walks(v, 0u);
     } else {
         pending_attack_anchor = home.raid;
         pending_attack_leash = 12;
-        order.attack(ids, thief->tile, Priority::Urgent, same_victim(v, ids, *thief));
+        if (!chase(v, out, ids, *thief)) return false;
     }
-    if (!issue(v, out, order.intents().front())) return false;
-    commit_walks(v, mound ? 0u : thief->id);
-    for (const uint32_t id : last_issued_ants) {
-        auto& m = members[id];
-        const AntView* a = nullptr;
-        for (const auto* s : squad) if (s->id == id) a = s;
-        if (a == nullptr) continue;
+    for (const auto* a : squad) {
+        auto& m = members[a->id];
+        if (std::find(last_issued_ants.begin(), last_issued_ants.end(), a->id) == last_issued_ants.end()) continue;
         if (mound && a->type == Type::Combat && (m.action == Action::Harvest || m.action == Action::Guard)) {
-            // Stage 1C: a bounded HillGuard post: combat()/pursue() leave it while the Thief stays at the door.
+            // Stage 1C: a bounded HillGuard post: combat(), hunt() and the rush peels leave it while the Thief stays.
             m.action = Action::Guard;
             m.retry = v.tick() + kGuardPostTicks;
         } else if (a->type != Type::Combat && m.action == Action::Harvest) {

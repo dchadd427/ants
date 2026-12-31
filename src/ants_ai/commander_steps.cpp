@@ -76,6 +76,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     for (const auto& a : v.mine()) {
         auto& member = members[a.id];
         member.memory.last_type = a.type;
+        if (a.tile != member.memory.walk_tile) {   // Stage 1C-R2: walk_held's real tile progress
+            member.memory.walk_tile = a.tile;
+            member.memory.walk_moved = v.tick();
+        }
         if (connected && (a.holding || a.carried_points)) {
             member.waiting = false;
             if (!a.idle() || v.has_pending_path(a.id) || !member.idle_since) member.idle_since = v.tick();
@@ -85,7 +89,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         } else if (!member.waiting) {
             member.waiting = true;
             member.idle_since = v.tick();
-        } else if (v.tick() - member.idle_since >= 2ull * profile.reaction_delay) {
+        } else if (v.tick() - member.idle_since >= 2ull * profile.reaction_delay && !guard_posted(v, a)) {
+            // (Stage 1C-R2: a live HillGuard post is idle by design: its bounded lease, not idling, ends it.)
             member.action = Action::Harvest;
             member.retry = 0;
             member.waiting = false;

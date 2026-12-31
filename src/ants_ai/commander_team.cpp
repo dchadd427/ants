@@ -395,7 +395,7 @@ bool CommanderBot::State::punish_rush(const BotView& v, Orders& out) {
             if ((!fighter && !bystander) || !a.takes_orders() || a.holding || a.carried_points || m.recovering ||
                 m.action == Action::Heal || pilot(a.id) || m.playbook ||
                 (params.peel_defense && v.tick() < m.memory.retreat_until) ||
-                fire_tile_blocked(v, a, e.tile) ||
+                fire_tile_blocked(v, a, e.tile) || guard_posted(v, a) ||   // (Stage 1C-R2: a HillGuard post holds)
                 pack.size() >= profile.max_ants_per_command) continue;
             // An ant already walking at this rusher keeps its order; Stage 1C: so does any committed chase walk.
             if ((!a.idle() && target == e.id) || (d > 1 && walk_held(v, a, &e))) continue;
@@ -403,10 +403,7 @@ bool CommanderBot::State::punish_rush(const BotView& v, Orders& out) {
             odds += power(a);
         }
         if (pack.empty() || odds <= 0) continue;
-        Orders strike;
-        strike.attack(pack, e.tile, Priority::Urgent, same_victim(v, pack, e));
-        if (!issue(v, out, strike.intents().front())) continue;
-        commit_walks(v, e.id);
+        if (!chase(v, out, pack, e)) continue;
         punish_after = v.tick() + 40;
         target = e.id;
         ++stats.rush_punishes;

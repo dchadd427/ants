@@ -221,6 +221,28 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         }
         return best_t;
     };
+    // Stage 1C-R2: a knockback landing stage is a walk committed at the prey: its chase and combo survive the move.
+    const auto stage_to = [&](const std::vector<uint32_t>& ids, Tile stage) {
+        Orders stage_move;
+        stage_move.move(ids, stage, Priority::Urgent);
+        if (!issue(v, out, stage_move.intents().front())) return false;
+        commit_walks(v, prey->id);
+        target = prey->id;
+        pursue_tile = stage;
+        pursue_tick = v.tick();
+        for (const uint32_t id : last_issued_ants) {
+            members[id].memory.combo_target = prey->id;
+            members[id].memory.combo_until = v.tick() + 60u;
+        }
+        return true;
+    };
+    const auto strike_prey = [&](const std::vector<uint32_t>& ids) {
+        if (!chase(v, out, ids, *prey)) return false;
+        target = prey->id;
+        pursue_tile = prey->tile;
+        pursue_tick = v.tick();
+        return true;
+    };
     std::vector<uint32_t> pack;
     // A blow interrupts the victim. Leave moving ants on their current
     // opponents while the ready group focuses a fresh target.
@@ -264,31 +286,10 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
                     if (ours_near >= foes_near || prey->hp <= 4) {
                         if (mid_knock_flight) {
                             const Tile stage = best_landing_stage(pack);
-                            if (stage.x >= 0 && solo->tile != stage && !walk_held(v, *solo, prey, stage)) {
-                                Orders stage_move;
-                                stage_move.move(pack, stage, Priority::Urgent);
-                                if (issue(v, out, stage_move.intents().front())) {
-                                    commit_walks(v, 0u);
-                                    target = prey->id;
-                                    pursue_tile = stage;
-                                    pursue_tick = v.tick();
-                                    members[solo->id].memory.combo_target = prey->id;
-                                    members[solo->id].memory.combo_until = v.tick() + 60u;
-                                    return true;
-                                }
-                            }
-                            return false;
+                            return stage.x >= 0 && solo->tile != stage && !walk_held(v, *solo, prey, stage) && stage_to(pack, stage);
                         }
                         // (Stage 1C: the solo's committed walk was filtered out of the pack by walk_held above.)
-                        Orders cont;
-                        cont.attack(pack, prey->tile, Priority::Urgent, same_victim(v, pack, *prey));
-                        if (issue(v, out, cont.intents().front())) {
-                            commit_walks(v, prey->id);
-                            target = prey->id;
-                            pursue_tile = prey->tile;
-                            pursue_tick = v.tick();
-                            return true;
-                        }
+                        if (strike_prey(pack)) return true;
                     }
                 }
             }
@@ -353,18 +354,16 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
                 foe = e;
             }
         }
-        Orders order;
-        if (foe) order.attack({spare->id}, foe->tile, Priority::Urgent, same_victim(v, {spare->id}, *foe));
-        else {
-            if (!mate || mate->tile.chebyshev_dist(spare->tile) <= 3) return false;
-            order.move({spare->id}, mate->tile);
-        }
-        if (!issue(v, out, order.intents().front())) return false;
         if (foe) {
-            commit_walks(v, foe->id);
+            if (!chase(v, out, {spare->id}, *foe)) return false;
             target = foe->id;
             pursue_tile = foe->tile;
             pursue_tick = v.tick();
+        } else {
+            if (!mate || mate->tile.chebyshev_dist(spare->tile) <= 3) return false;
+            Orders order;
+            order.move({spare->id}, mate->tile);
+            if (!issue(v, out, order.intents().front())) return false;
         }
         ++stats.idle_rejoins;
         return true;
@@ -408,20 +407,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
             for (const auto* a : fighters)
                 if (std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->tile.chebyshev_dist(prey_land) > 1 &&
                     !walk_held(v, *a, prey, stage)) movers.push_back(a->id);
-            if (movers.empty()) return false;
-            Orders stage_move;
-            stage_move.move(movers, stage, Priority::Urgent);
-            if (issue(v, out, stage_move.intents().front())) {
-                commit_walks(v, 0u);
-                target = prey->id;
-                pursue_tile = stage;
-                pursue_tick = v.tick();
-                for (const uint32_t id : last_issued_ants) {
-                    members[id].memory.combo_target = prey->id;
-                    members[id].memory.combo_until = v.tick() + 60u;
-                }
-                return true;
-            }
+            return !movers.empty() && stage_to(movers, stage);
         }
         return false;
     }
@@ -430,14 +416,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         return std::find(pack.begin(), pack.end(), a->id) != pack.end() && (a->idle() || can_prequeue(*a, *prey));
     })) return false;
     // (Stage 1C: the 1v1 shift/32/24 re-click throttle is gone: walk_held filtered every committed member out of the pack.)
-    Orders follow;
-    follow.attack(pack, prey->tile, Priority::Urgent, same_victim(v, pack, *prey));
-    if (!issue(v, out, follow.intents().front())) return false;
-    commit_walks(v, prey->id);
-    target = prey->id;
-    pursue_tile = prey->tile;
-    pursue_tick = v.tick();
-    return true;
+    return strike_prey(pack);
 }
 
 bool CommanderBot::State::combat(const BotView& v, Orders& out) {
@@ -484,10 +463,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
             // Stage 1C: the shared walk commit replaces the home-invasion chasing_other and same-target re-click checks.
             if (walk_held(v, lone, &e)) continue;
             if (target == e.id && lone.state == sim::UnitState::Attacking && lead.chebyshev_dist(e.tile) > 1) return false;
-            Orders strike;
-            strike.attack(pack, e.tile, Priority::Urgent, same_victim(v, pack, e));
-            if (issue(v, out, strike.intents().front())) {
-                commit_walks(v, e.id);
+            if (chase(v, out, pack, e)) {
                 target = e.id;
                 pursue_tile = e.tile;
                 pursue_tick = v.tick();
@@ -509,21 +485,16 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     if (pack.size() < 2 && !duel) phase = SquadPhase::Withdraw;
     if (v.tick() < march_again && (phase != SquadPhase::Move ||
         !enemy_near(v, lead, 4))) return false;
-    const auto move_ids = [&](Tile t, const std::vector<uint32_t>& ids) {
-        // Stage 1C: in Score play an anchor already within 1 tile of the squad's move tile is never sent again.
-        std::vector<uint32_t> go;
-        for (const auto* f : fighters)
-            if (std::find(ids.begin(), ids.end(), f->id) != ids.end() && (brawl || f->tile.chebyshev_dist(t) > 1)) go.push_back(f->id);
-        if (go.empty()) return false;
+    const auto move = [&](Tile t, const std::vector<uint32_t>& ids) {
+        if (ids.empty()) return false;
         Orders order;
-        order.move(go, t);
+        order.move(ids, t);
         if (!issue(v, out, order.intents().front())) return false;
         march_again = v.tick() + 60;
         return true;
     };
-    const auto move = [&](Tile t) { return move_ids(t, pack); };
     if (phase == SquadPhase::Withdraw) {
-        if (home.present && lead.chebyshev_dist(queue_of(v)) > 4 && !move(queue_of(v))) return false;
+        if (home.present && lead.chebyshev_dist(queue_of(v)) > 4 && !move(queue_of(v), pack)) return false;
         phase = SquadPhase::Assemble;
         target = 0;
         return !out.intents().empty();
@@ -540,13 +511,13 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
         if (a->tile.chebyshev_dist(lead) > fight.contact) {
             if (phase != SquadPhase::Assemble || rally.x < 0) rally = lead;
             phase = SquadPhase::Assemble;
-            // Stage 1C: the anchors already at the rally tile stay; a member on a committed chase keeps it (a HillGuard
-            // post never reaches here): no rally move when no far member is free. (187 keeps whole-squad selections.)
-            if (brawl) return move(rally);
+            // Stage 1C (Assemble only): the anchors within 1 tile of the rally tile stay and a member on a committed
+            // walk keeps it; no rally move when no far member is free. (187 keeps whole-squad selections.)
+            if (brawl) return move(rally, pack);
             std::vector<uint32_t> far;
             for (const auto* f : fighters)
-                if (!walk_held(v, *f, nullptr, rally)) far.push_back(f->id);
-            return move_ids(rally, far);
+                if (f->tile.chebyshev_dist(rally) > 1 && !walk_held(v, *f, nullptr, rally)) far.push_back(f->id);
+            return move(rally, far);
         }
     }
     rally = Tile{-1, -1};
@@ -586,13 +557,13 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     const int32_t distance = lead.chebyshev_dist(victim->tile);
     if (brawl && distance > fight.contact && victim->state == sim::UnitState::Walking) {
         const Tile approach{center.x + (victim->tile.x - center.x) / 2, center.y + (victim->tile.y - center.y) / 2};
-        if (approach != center && move(approach)) return true;
+        if (approach != center && move(approach, pack)) return true;
     }
     if (!brawl && distance > fight.engage && fighters.front()->type != Type::Combat) {
         // Stage short of the target, then check cohesion again before committing.
         const Tile approach{victim->tile.x + (lead.x - victim->tile.x) * 3 / distance,
                             victim->tile.y + (lead.y - victim->tile.y) * 3 / distance};
-        if (!move(approach)) return false;
+        if (!move(approach, pack)) return false;
         target = victim->id;
         phase = SquadPhase::Move;
         return true;

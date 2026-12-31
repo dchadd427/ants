@@ -1218,6 +1218,8 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         if (m.action == Action::Heal && !dribble) continue;
         if (v.tick() < m.memory.retreat_until && !dribble) continue;
         if (fire_tile_blocked(v, a, threat->tile) || bomber_reserved(v, a, *threat)) continue;   // Stage 1C: no Bomber poach
+        // Stage 1C-R2: a HillGuard post, or a walk committed at another enemy, neither answers nor counts.
+        if (guard_posted(v, a) || (dt > 2 && walk_held(v, a, threat) && m.memory.walk_victim != threat->id)) continue;
         const bool struck_now = struck.count(a.id) != 0;
         if ((a.holding || a.carried_points) && !struck_now &&
             ((!fire_caged && a.tile.chebyshev_dist(home.entrance) <= 4) ||
@@ -1264,7 +1266,7 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
                 if (!reach_adj) continue;
             }
             const auto& m = members[ant->id];
-            committed += power(*ant);   // Stage 1C: a committed walk (walk_held) counts but keeps its order
+            committed += power(*ant);   // Stage 1C-R2: a walk committed at this threat counts and keeps its order
             if (ant->tile.chebyshev_dist(threat->tile) > 2 && walk_held(v, *ant, threat)) continue;
             if (all_in_rush && ant->idle() && !v.has_pending_path(ant->id) && m.memory.combo_target == threat->id &&
                 v.tick() < m.memory.combo_until) {
@@ -1278,10 +1280,7 @@ bool CommanderBot::State::step_rush_peel(const BotView& v, Orders& out) {
         if (pack.empty() || !throttle_ok) return false;
         pending_attack_anchor = home.entrance;
         pending_attack_leash = 14;
-        Orders strike;
-        strike.attack(pack, threat->tile, Priority::Urgent, same_victim(v, pack, *threat));
-        if (!issue(v, out, strike.intents().front())) return false;
-        commit_walks(v, threat->id);
+        if (!chase(v, out, pack, *threat)) return false;
         home_invasion_until = all_in_rush ? (v.tick() + 20u) : 0;
         rush_peel_after = v.tick() + (all_in_rush ? 24u : 60u);
         rush_peel_chain_after = v.tick() + 10u;
@@ -1453,9 +1452,7 @@ bool CommanderBot::State::rescue_ally(const BotView& v, Orders& out) {
 
         pending_attack_anchor = victim.tile;
         pending_attack_leash = 10;
-        Orders rescue;
-        rescue.attack(pack, foe.tile, Priority::Urgent, same_victim(v, pack, foe));
-        if (!issue(v, out, rescue.intents().front())) continue;
+        if (!chase(v, out, pack, foe, false)) continue;
         rescue_after = v.tick() + 8u;
         bool has_combat = false;
         for (const uint32_t id : last_issued_ants) {

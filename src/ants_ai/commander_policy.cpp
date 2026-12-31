@@ -4,33 +4,30 @@
 // punish_rush() and step_rush_peel() each sent the same ants at a target of their own, and each had its own copy of
 // an "already walking at it" check (a shift/32/24 throttle, a 35-tick chasing_other, a 40-tick all-guards check, a
 // 60-tick already_on_threat) that only knew its own target. A walk that one producer commits here is kept against
-// every producer, for the same or for another target:
-//   - kWalkCommitTicks while the ant advances tiles, kWalkRetryTicks while it does not (then it is retried);
-//   - the identical click (same victim on the same tile, or the same move goal) is held up to 2 * kWalkRetryTicks
-//     while the walk advances, so a producer re-aiming every look never restarts a walk that is getting there;
-//   - never against a doorstep raid (a Thief within 3 tiles of our raid tile, or leaving with loot), a lethal
-//     close-range finish (2 tiles, or 4 at a foe of 4 HP or less) or a foe in knockback/flinch (landing prep),
-//     except an ant still stuck on its first mud tile: re-clicking it there only restarts the mud hump;
-//   - survival, heal, retreat, shore, fire-cage and MudHump chain orders do not ask: they are never held.
-// Kills187 keeps its whole-squad focus pacing: walk_held and same_victim are Score-mode rules.
+// every producer, for the same or for another target (Stage 1C-R2 order):
+//   1. released at once when its committed victim is dead or gone (as chasing_other was);
+//   2. never kept against a mandatory interrupt: melee continuation (its own victim, or any foe for a move, within
+//      2 tiles), a doorstep raid (a Thief within 3 tiles of our raid tile, or leaving with loot; unless the walk
+//      already answers another Thief: no raider ping-pong), a lethal finish (4 tiles at a foe of 4 HP or less), a foe
+//      in knockback/flinch within the 5-tile prequeue reach (landing prep) or the enemy striking this ant
+//      (survival). The identical click (below)
+//      changes nothing, so it is never an interrupt;
+//   3. then every click is held kWalkCommitTicks from the commit. Past that only the identical click (the same
+//      victim still on the committed tile, or the same move goal) is held, and only while the walk advances: once
+//      the ant has gone kWalkRetryTicks without a tile advance (progress is tracked each look) it is retried.
+// Survival, heal, retreat, shore, fire-cage and MudHump chain orders do not ask: they are never held.
+// chase() is the one attack click of these producers: resolve_click() decides each admitted ant's follow-up lane
+// (and an Attacking ant's knockback/flinch prequeue) from its own committed victim, so a filtered switcher can never
+// cost a continuing mate its lane, and a target switch is never a follow-up click (Item 6).
+// Kills187 keeps its whole-squad focus pacing: walk_held and the follow-up discipline are Score-mode rules.
 // guard_posted() bounds a HillGuard post (kGuardPostTicks, renewed by guard_hill only while the Thief stays on
-// the mound); bomber_reserved() keeps a Bomber out of melee peels unless it is struck or it is the last resort.
+// the mound); bomber_reserved() keeps a Bomber out of melee peels unless its own attacker is on it or it is the
+// last local answer at the doorstep.
 #include "commander_state.hpp"
 
 #include <algorithm>
 
-#include "ants_sim/movement_tables.hpp"
-
 namespace ants::ai {
-
-namespace {
-
-const AntView* own_ant(const BotView& v, uint32_t id) {
-    const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
-    return it == v.mine().end() ? nullptr : &*it;
-}
-
-}  // namespace
 
 bool CommanderBot::State::doorstep_raid(const BotView& v, const AntView& e) const {
     if (e.type != Type::Thief || !v.map()) return false;
@@ -48,41 +45,47 @@ bool CommanderBot::State::walk_held(const BotView& v, const AntView& a, const An
     if (it == members.end()) return false;
     const auto& m = it->second.memory;
     if (m.walk_commit == 0 || v.tick() < m.walk_commit) return false;
-    const uint64_t age = v.tick() - m.walk_commit;
-    const bool progressed = a.tile != m.walk_from;
-    const bool attack = goal.x < 0;
-    const bool same = attack ? (foe != nullptr && foe->id == m.walk_victim) : (m.walk_victim == 0 && goal == m.walk_goal);
-    // The identical click (same victim still on the clicked tile, or the same move) changes nothing: an advancing walk
-    // keeps it up to 2 * kWalkRetryTicks. Any other click waits kWalkCommitTicks (advancing) or kWalkRetryTicks (not).
-    const bool identical = same && (!attack || foe->tile == m.walk_goal);
-    if (identical && progressed && age < 2 * kWalkRetryTicks && (foe == nullptr || a.tile.chebyshev_dist(foe->tile) > 2)) return true;
-    if (age >= kWalkRetryTicks || (progressed && age >= kWalkCommitTicks)) return false;
-    if (foe != nullptr) {
+    const AntView* victim = nullptr;
+    for (const AntView* e : enemies(v)) if (e->id == m.walk_victim && e->hp > 0) victim = e;
+    if (m.walk_victim != 0 && victim == nullptr) return false;
+    // The identical click: the same victim still on the committed tile, or the same move goal.
+    const bool identical = goal.x >= 0 ? goal == m.walk_goal : foe != nullptr && foe->id == m.walk_victim && foe->tile == m.walk_goal;
+    if (foe != nullptr && !identical) {
         const int32_t d = a.tile.chebyshev_dist(foe->tile);
-        if (d <= 2) return false;                                                  // melee continuation / finish
-        if (same) return true;
-        if (doorstep_raid(v, *foe)) return false;                                  // doorstep raid emergency
-        // A walker that has not left its mud tile is only reset by a switch (the mud step restarts): it cannot reach
-        // a finish or a landing in time, so those two exemptions wait for the commit there.
-        const bool mud_bound = !progressed && v.has_grid() && v.grid().in_bounds(a.tile) &&
-                               v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainMud;
-        if (mud_bound) return true;
-        if (foe->hp <= 4 && d <= 4) return false;                                  // lethal close-range finish
-        if (foe->state == sim::UnitState::Knockback || foe->state == sim::UnitState::Flinch) return false;
+        const auto hit = struck.find(a.id);
+        const bool door = doorstep_raid(v, *foe) && (foe == victim || victim == nullptr || victim->type != Type::Thief);
+        const bool landing = d <= 5 && (foe->state == sim::UnitState::Knockback || foe->state == sim::UnitState::Flinch);
+        if ((d <= 2 && (victim == nullptr || foe == victim)) || door || (foe->hp <= 4 && d <= 4) || landing ||
+            (hit != struck.end() && hit->second.enemy == foe->id)) return false;
     }
-    return true;
+    return v.tick() - m.walk_commit < kWalkCommitTicks || (identical && v.tick() - m.walk_moved < kWalkRetryTicks);
 }
 
 void CommanderBot::State::commit_walks(const BotView& v, uint32_t victim) {
     for (const uint32_t id : last_issued_ants) {
-        const AntView* a = own_ant(v, id);
-        if (a == nullptr) continue;
         auto& m = members[id].memory;
-        m.walk_commit = v.tick();
-        m.walk_from = a->tile;
+        m.walk_commit = m.walk_moved = v.tick();
         m.walk_goal = last_issued_tile;
         m.walk_victim = victim;
     }
+}
+
+bool CommanderBot::State::chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit) {
+    Orders order;
+    order.attack(ids, victim.tile, Priority::Urgent, true);
+    chase_victim = victim.id;
+    const bool ok = issue(v, out, order.intents().front());
+    chase_victim = 0;
+    if (ok && commit) commit_walks(v, victim.id);
+    return ok;
+}
+
+bool CommanderBot::State::chases(const BotView& v, uint32_t id) const {
+    if (chase_victim == 0 || v.game_mode() == sim::GameMode::Kills187) return true;
+    const auto it = members.find(id);
+    if (it == members.end()) return false;
+    const auto& m = it->second.memory;
+    return m.chase_target == chase_victim || (m.combo_target == chase_victim && v.tick() < m.combo_until);
 }
 
 bool CommanderBot::State::leash_bars(const BotView& v, const AntView& a, const AntView& e) const {
@@ -91,18 +94,6 @@ bool CommanderBot::State::leash_bars(const BotView& v, const AntView& a, const A
     if (it == members.end()) return false;
     const auto& m = it->second.memory;
     return (m.shun_enemy == e.id && v.tick() < m.shun_until) || v.tick() < m.leash_until;
-}
-
-bool CommanderBot::State::same_victim(const BotView& v, const std::vector<uint32_t>& ids, const AntView& victim) const {
-    if (v.game_mode() == sim::GameMode::Kills187) return true;   // (the brawl keeps its follow-up lane)
-    if (ids.empty()) return false;
-    // Every retained attacker's committed chase or live combo is this victim: a target switch is never a follow-up click.
-    return std::all_of(ids.begin(), ids.end(), [&](uint32_t id) {
-        const auto it = members.find(id);
-        if (it == members.end()) return false;
-        const auto& m = it->second.memory;
-        return m.chase_target == victim.id || (m.combo_target == victim.id && v.tick() < m.combo_until);
-    });
 }
 
 bool CommanderBot::State::guard_posted(const BotView& v, const AntView& a) const {
@@ -117,13 +108,20 @@ bool CommanderBot::State::guard_posted(const BotView& v, const AntView& a) const
 
 bool CommanderBot::State::bomber_reserved(const BotView& v, const AntView& a, const AntView& foe) const {
     if (a.type != Type::Bomber) return false;
-    const auto it = members.find(a.id);
-    if (struck.count(a.id) != 0 || (it != members.end() && it->second.memory.recent_hits >= 2)) return false;   // self-defense
+    // Self-defense: only against the enemy striking it now, beside it (not an old hit and a different enemy).
+    const auto hit = struck.find(a.id);
+    if (hit != struck.end() && hit->second.enemy == foe.id && a.tile.chebyshev_dist(foe.tile) <= 1) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present || foe.tile.chebyshev_dist(home.raid) > 3) return true;
-    // Doorstep last resort: no free Combat Ant or Worker can answer.
+    // Doorstep last resort: no Combat Ant or Worker in reach of this foe, on its ground and free, can answer it.
+    const auto& map = *v.map();
+    const int32_t side = map.ant_component(v.seat(), foe.tile);
+    const auto reach = static_cast<int32_t>(params.thief_guard_reach);
     return std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& o) {
-        if ((o.type != Type::Combat && o.type != Type::Worker) || !o.takes_orders() || o.hp < 3 || o.holding || o.carried_points) return false;
+        if ((o.type != Type::Combat && o.type != Type::Worker) || !o.takes_orders() || o.hp < 3 || o.holding ||
+            o.carried_points || o.tile.chebyshev_dist(foe.tile) > reach || v.has_pending_path(o.id) || pilot(o.id) ||
+            (side >= 0 && map.ant_component(v.seat(), o.tile) != side) || fire_tile_blocked(v, o, foe.tile) ||
+            walk_held(v, o, &foe)) return false;
         const auto mt = members.find(o.id);
         return mt == members.end() || (!mt->second.recovering && mt->second.action != Action::Heal);
     });

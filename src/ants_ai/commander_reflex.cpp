@@ -325,7 +325,7 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
                 d <= 6 && !(params.chase_leash && near_enemy_hill_danger(v, a, &e));
             const bool combo_follow = (a.idle() || can_prequeue) && (combat_combo || non_combat_combo);
             if (e.state == sim::UnitState::Knockback && (!params.peel_defense || d < 3)) continue;
-            if (fire_tile_blocked(v, a, e.tile)) continue;
+            if (fire_tile_blocked(v, a, e.tile) || guard_posted(v, a)) continue;   // Stage 1C-R2: a HillGuard post holds
             if (d > 1 && walk_held(v, a, &e)) continue;   // Stage 1C: the shared walk commit (was chasing_other)
             if (d > 1 && !combo_follow && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
             if (d > 1 && !combo_follow && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
@@ -387,10 +387,7 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
         for (auto* a : ready) pack.push_back(a->id);
     }
     if (!prey) return false;
-    Orders order;
-    order.attack(pack, prey->tile, Priority::Urgent, same_victim(v, pack, *prey));
-    if (!issue(v, out, order.intents().front())) return false;
-    commit_walks(v, prey->id);
+    if (!chase(v, out, pack, *prey)) return false;
     target = prey->id;
     pursue_tile = prey->tile;
     pursue_tick = v.tick();

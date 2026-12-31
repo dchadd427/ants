@@ -92,7 +92,8 @@ struct CommanderBot::State {
             Type last_type{Type::Worker};  // Phase 26.5b: ant type on last look (detect Bomber/Combat deaths)
             // Issue #794 Stage 1C: the one walk commit of the chase producers (commander_policy.cpp)
             uint64_t walk_commit{};        // look tick a chase/guard producer committed this ant's walk (0 = none)
-            Tile walk_from{-1, -1};        // its tile then (a tile change since is progress)
+            Tile walk_tile{-1, -1};        // its tile on the last look (Stage 1C-R2: refreshed every look) ...
+            uint64_t walk_moved{};         // ... and the look tick it last advanced a tile (or the commit)
             Tile walk_goal{-1, -1};        // the tile it was sent to (an order elsewhere ends the commit)
             uint32_t walk_victim{};        // the enemy it was sent at (0 = a move)
         } memory;
@@ -176,15 +177,19 @@ struct CommanderBot::State {
     Tile last_issued_tile{-1, -1};            // ... and its tile (after any detour)
     // Issue #794 Stage 1C (commander_policy.cpp): one walk-commit and interruption policy shared by pursue(), combat()'s
     // lone Defend, guard_hill(), step_rush_peel(), punish_rush() and hunt(), instead of a per-step reissue check each.
-    static constexpr uint64_t kWalkCommitTicks = 24;   // a progressing walk is kept this long
-    static constexpr uint64_t kWalkRetryTicks = 40;    // a walk with no tile progress is kept this long, then retried
+    static constexpr uint64_t kWalkCommitTicks = 24;   // every click on a committed walk is held this long
+    static constexpr uint64_t kWalkRetryTicks = 40;    // then the identical click is held until this long with no tile advance
     static constexpr uint64_t kGuardPostTicks = 40;    // a mound-exit HillGuard post holds this long without a new threat
     bool doorstep_raid(const BotView& v, const AntView& e) const;   // a Thief at our raid tile (<= 3) or leaving with loot
     // The committed walk of `a` is kept against this order: an attack at `foe` (goal.x < 0) or a move to `goal`
     bool walk_held(const BotView& v, const AntView& a, const AntView* foe, Tile goal = Tile{-1, -1}) const;
     void commit_walks(const BotView& v, uint32_t victim);              // stamp the admitted last_issued_ants
     bool leash_bars(const BotView& v, const AntView& a, const AntView& e) const;   // shun/leash cooldown (doorstep excepted)
-    bool same_victim(const BotView& v, const std::vector<uint32_t>& ids, const AntView& victim) const;   // follow_up discipline
+    // Stage 1C-R2: the producers' one Urgent attack click at `victim` (commit: stamp its admitted walks). While it is
+    // resolved chase_victim names the victim and chases() tells resolve_click() whether an ant continues on it.
+    bool chase(const BotView& v, Orders& out, const std::vector<uint32_t>& ids, const AntView& victim, bool commit = true);
+    bool chases(const BotView& v, uint32_t id) const;
+    uint32_t chase_victim{};
     bool guard_posted(const BotView& v, const AntView& a) const;       // a HillGuard post holding while a Thief is at the door
     bool bomber_reserved(const BotView& v, const AntView& a, const AntView& foe) const;   // no melee poaching of a Bomber
     static constexpr TaskId reserved = 2;
