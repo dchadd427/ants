@@ -157,6 +157,14 @@ void Application::render_frame() {
         if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->begin_web_hud_gpu_pass();
 #endif
         if (replay_mode_) sync_replay_dock_hud();
+        {
+            const double per_css = canvas_density().per_css;
+            const double logical_w = static_cast<double>(renderer_->canvas_w());
+            const int32_t css_w = (per_css > 0.0 && logical_w > 0.0)
+                ? static_cast<int32_t>(std::lround(logical_w / per_css))
+                : layout_.width;
+            hud_.set_viewport_css_width(css_w);
+        }
         if (potg_active_) renderer_->camera() = saved_camera;
         else hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();

@@ -169,6 +169,8 @@ struct RenderParams {
     bool menu_latched{false};
     bool modal_open{false};
     uint32_t now_ms{0};
+    /// On-screen viewport width in CSS/window points (0 falls back to layout.canvas.w).
+    int32_t viewport_css_w{0};
 };
 
 /// Column kind displayed in the in-game Tab / top-bar hover scorecard overlay.
@@ -222,6 +224,13 @@ struct ScorePopoverLayout {
     int32_t name_x{0};
     int32_t name_max_w{0};
     int32_t primary_divider_x{-1};
+    FontSize header_font{FontSize::Px10};
+    FontSize cell_font{FontSize::Px12};
+    int32_t header_h{20};
+    int32_t allied_row_h{19};
+    int32_t allied_foot_h{16};
+    int32_t solo_row_h{21};
+    int32_t group_gap{5};
     std::vector<ScorePopoverRow> rows{};
 };
 

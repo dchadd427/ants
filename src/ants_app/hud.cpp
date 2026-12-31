@@ -1098,6 +1098,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.menu_latched = menu_latched_;
     params.modal_open = is_modal_open();
     params.now_ms = clock_ms();
+    params.viewport_css_w = viewport_css_w_;
 
     render_hill_orders(renderer, world, camera, nullptr);
     render_special_paint_overlay(renderer, world, camera);
