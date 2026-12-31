@@ -1000,12 +1000,24 @@ void run_rematch_tests() {
             ASSERT_TRUE(pia.lobby->request_start());
             w.run(200);
             ASSERT_TRUE(w.status(code).starting);
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(row_of(w, code).get("starting").as_bool_or(false));
+
+            // Page drops WS to navigate to /play -> 0 connected sockets, room MUST remain continuously listed as starting!
             pia.end->close();
+            w.run(1200);
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(row_of(w, code).get("starting").as_bool_or(false));
+            ASSERT_EQ(row_of(w, code).get("host").str(), "Pia");
+
             Client& pia_game = w.connect_game("Pia", code, pia_key);
             ASSERT_TRUE(until_running(w, code, 8000));
+            // Atomically transitions off /lobbies and onto /live at t=0 (matches S3.494)
+            ASSERT_EQ(listed(w), "");
             w.run(kPre + 2000);
             const RoomStatus running = w.status(code);
             ASSERT_EQ(running.state, RoomState::Running);
+            ASSERT_FALSE(running.paused);
             ASSERT_EQ(static_cast<int>(running.joined), 1);
             ASSERT_EQ(pia_game.lobby->start_info().roster, uint8_t{0x01});
             ASSERT_FALSE(pia_game.session->desynced());
@@ -1020,13 +1032,17 @@ void run_rematch_tests() {
             const ctl::JsonValue& live_row = lj.get("live").at(0);
             ASSERT_EQ(live_row.get("slot").as_int_or(-1), 3);
             ASSERT_EQ(live_row.get("live_delay_remaining_s").as_int_or(-1), 0);
+            ASSERT_FALSE(live_row.get("paused").as_bool_or(true));
 
-            // Explicit mid-match leave ends cleanly with "everybody left"
+            // Explicit mid-match leave ends cleanly with "everybody left" (never stuck PAUSED on /live!)
             pia_game.session->leave();
             for (int i = 0; i < 400 && w.status(code).state == RoomState::Running; ++i) w.run(10);
             ASSERT_EQ(w.ended(code).state, RoomState::Finished);
             ASSERT_EQ(w.ended(code).reason, std::string("everybody left"));
             ASSERT_EQ(listed(w), "");
+            ctl::JsonValue lj_after;
+            ASSERT_TRUE(ctl::parse_json(handle_public_replays(w.mgr, lrq, w.now).body, lj_after, &why));
+            ASSERT_EQ(lj_after.get("count").as_int_or(-1), 0);
         }
 
         // 2. Live scorecard hold keeps finished public room visible & protected for > 2 min, survives Back-to-Lobby navigation, and releases immediately on Leave

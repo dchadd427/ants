@@ -352,7 +352,8 @@
                 back();
                 return !st.blocked;
             }
-            if (!st.over && !st.removed && !st.blocked && validRoom(launchRoom) && launchSeat >= 0) {
+            var running = !!(win.Module && typeof win.Module._ants_match_running === 'function' && win.Module._ants_match_running() === 1);
+            if (!st.over && !running && !st.removed && !st.blocked && validRoom(launchRoom) && launchSeat >= 0) {
                 var lkey = seatKey(local, launchRoom, launchSeat) || seatKey(session, launchRoom, launchSeat);
                 if (lkey && handOver(session, { room: launchRoom }, lkey, name, now(), join)) {
                     st.left = true;

@@ -486,6 +486,13 @@ async function main() {
         hub.win.antsLeaveToHub();
         same('match over notifies wait then toHub notifies none', hub.here, [['wait'], ['none']]);
     }
+    {   // active running match (launchsync=1): antsLeaveToRoom must NOT hijack mid-match Leave (only pre-match LaunchSync!)
+        const active = page({ search: '?join=/ws&room=k7m2xq&seat=1&name=Sam&launchsync=1' });
+        active.win.Module = { _ants_match_running: () => 1 };
+        check('active running match: antsLeaveToRoom returns false and never navigates without Leave', active.win.antsLeaveToRoom() === false && active.loc.assigned.length === 0 && active.session.items['ants.lobby'] === undefined);
+        active.win.Module = { _ants_match_running: () => 0 };
+        check('pre-match LaunchSync: antsLeaveToRoom still hands back to the room cleanly', active.win.antsLeaveToRoom() === true && active.loc.assigned[0] === '/?room=k7m2xq' && Boolean(active.session.items['ants.lobby']));
+    }
 
     // ---- 9. the front page's strip, built and driven -----------------------------------------------------------------------------------------------------------------------------------------------------
     {
