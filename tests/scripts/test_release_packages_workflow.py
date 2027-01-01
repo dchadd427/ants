@@ -60,9 +60,8 @@ class TheWorkflow(unittest.TestCase):
         cls.on = cls.doc.get("on", cls.doc.get(True))                                       # (PyYAML reads the key `on` as the boolean True)
         cls.jobs = cls.doc["jobs"]
 
-    def test_it_runs_for_a_published_release_and_by_hand_and_for_nothing_else(self):
-        self.assertEqual(set(self.on), {"release", "workflow_dispatch"})
-        self.assertEqual(self.on["release"], {"types": ["published"]})
+    def test_it_runs_only_by_hand_never_automatically_on_release_publish(self):
+        self.assertEqual(set(self.on), {"workflow_dispatch"})
         inputs = self.on["workflow_dispatch"]["inputs"]
         self.assertTrue(inputs["tag"]["required"])
         self.assertEqual(inputs["attach"]["default"], False)                                # (a manual run attaches nothing unless asked)
@@ -173,14 +172,14 @@ class TheWorkflow(unittest.TestCase):
                     seen.add(parser.parse_args(words).command)
         self.assertEqual(seen, {"package", "check", "manifest"})
 
-    def test_the_last_job_lists_the_packages_checks_the_sums_and_attaches_the_files_of_a_release_or_of_a_manual_run_that_asks(self):
+    def test_the_last_job_lists_the_packages_checks_the_sums_and_attaches_only_when_explicitly_requested(self):
         job = self.jobs["release"]
         text = "\n".join(scripts_of(job))
         self.assertIn("package_game.py manifest", text)
         self.assertRegex(text, r"sha256sum -c SHA256SUMS")
         attach = [step for step in steps_of(job) if "gh release upload" in step.get("run", "")]
         self.assertEqual(len(attach), 1)
-        self.assertRegex(attach[0]["if"], r"github\.event_name")                              # (a release, or a manual run that asks: the two things that may attach)
+        self.assertNotRegex(attach[0]["if"], r"github\.event_name")                           # (never attaches automatically on release events)
         self.assertRegex(attach[0]["if"], r"inputs\.attach")
         for suffix in ("zip", "dmg", "tar.gz"):
             self.assertRegex(attach[0]["run"], r"Ants-\*\." + re.escape(suffix))

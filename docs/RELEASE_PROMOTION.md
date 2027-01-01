@@ -13,17 +13,15 @@ Production container stacks track `refs/heads/live` instead of `refs/heads/main`
 
 ## 1. Desktop + Protocol Releases (Synchronized Flip)
 
-Follow the [local installer verification guide](LOCAL_RELEASE.md) to build a candidate before promotion. The manual fallback below builds installers on demand.
+All release artifacts for distribution (Electron installers, standalone packages, web distributions, and container images) are built and verified locally on maintainer hardware per the [local release guide](LOCAL_RELEASE.md). Hosted release-build workflows (`release-installers.yml`, `release-packages.yml`) remain disabled in GitHub Actions so GitHub hosts only uploads, downloads, Dependabot, and verification/security checks (`CI`, `Quick`, `CodeQL`).
 
 Whenever a release includes desktop/Electron client changes or bumps `net::kProtocolVersion` (`include/ants_net/protocol.hpp`):
 
-1. Merge the PR(s) and the version bump (`VERSION`, `electron-client/package.json`, `CHANGELOG.md`) into `main`.
-2. Dispatch **Release installers** (`.github/workflows/release-installers.yml`) from `main` with `publish: true` and `promote_live: true` (the default when publishing).
-3. The workflow builds and tests Windows (NSIS), macOS (DMG + ZIP), and Linux (AppImage) installers first, computes and verifies `SHA256SUMS`, and uploads all installers plus updater manifests (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`) to GitHub Releases.
-4. Only **after** the GitHub Release is non-draft and `tools/live_branch_gate.py check-release-assets` confirms every required installer and updater manifest is downloadable does the `publish` job strictly fast-forward `refs/heads/live` (`force=false`) to the exact released commit.
+1. Merge the PR(s) and the six-file version bump (`VERSION`, `README.md`, `CHANGELOG.md`, `electron-client/package.json`, `electron-client/renderer/index.html`, `electron-client/renderer/platform_bridge.js`) into `main`.
+2. Build and verify Windows (NSIS), macOS (DMG + ZIP), and Linux (AppImage) installers (plus any standalone packages with clean-extraction asset checks per Issue #801) locally from the exact reviewed commit, verify `SHA256SUMS`, and upload them to a Draft GitHub Release on `dchadd427/ants`.
+3. Flip the GitHub Release live and verify with `tools/live_branch_gate.py check-release-assets` that every required installer and updater manifest (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`) is publicly downloadable.
+4. Dispatch **Promote live branch** (`.github/workflows/promote-live.yml`) with `verify_release_tag` set to the published tag (first `dry_run: true`, then `dry_run: false`) to fast-forward `refs/heads/live` (`force=false`) to the exact released commit.
 5. Paired with the client protocol-mismatch guard (Issue #205), desktop users immediately receive an in-app **Update & Restart** prompt the moment the production Web/server deployment switches to the new `live` commit.
-
-Setting `publish: false` (default) remains a pure dry-run that never publishes a release and never touches `refs/heads/live`. Setting `publish: true` with `promote_live: false` publishes installers while holding `live` for manual promotion later.
 
 ## 2. Non-Protocol Web / Server Hotfixes
 
