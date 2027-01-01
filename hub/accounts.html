@@ -109,16 +109,34 @@
   #strength-label { color: var(--strength); font-weight: 650 }
   #widget { display: grid; justify-items: center; min-width: 0 }
   #widget > div { width: 100% }
-  .primary, #discord, #merge-discord-signin, .destructive {
+  .primary, #discord, #discord-desktop, #merge-discord-signin, .destructive {
     width: 100%; min-height: 46px; font-size: 15px; font-weight: 700; text-align: center;
   }
   .primary { background: linear-gradient(180deg, #f6ca6e 0%, #e5ab3e 100%); color: #181205; border-color: #f9cb70; box-shadow: 0 3px 10px #0003 }
   .primary:enabled:hover { box-shadow: 0 4px 20px #efb84b40; transform: translateY(-1px) }
-  #discord, #merge-discord-signin { border-color: rgba(138, 148, 255, 0.55); color: white }
-  #discord { background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%) }
+  #discord, #discord-desktop, #merge-discord-signin { border-color: rgba(138, 148, 255, 0.55); color: white }
+  #discord, #discord-desktop { background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%) }
   #merge-discord-signin { background: linear-gradient(#5865e5, #4752c4) }
-  #discord:enabled:hover, #merge-discord-signin:enabled:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #5865f24d }
-  #discord svg, #merge-discord-signin svg { width: 22px; height: 22px }
+  #discord:enabled:hover, #discord-desktop:enabled:hover, #merge-discord-signin:enabled:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #5865f24d }
+  #discord svg, #discord-desktop svg, #merge-discord-signin svg { width: 22px; height: 22px }
+  .desktop-banner {
+    margin-bottom: 18px; padding: 13px 14px; border-radius: 12px; text-align: center;
+    border: 1px solid rgba(240, 188, 86, 0.42); background: rgba(8, 13, 20, 0.85);
+  }
+  .desktop-badge {
+    display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--gold); background: rgba(240, 188, 86, 0.14); border: 1px solid rgba(240, 188, 86, 0.4);
+  }
+  .desktop-banner p { font-size: 13px }
+  .desktop-banner .desktop-code {
+    margin: 9px 0 8px; padding: 10px 12px; border-radius: 9px;
+    font: 800 24px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: .16em; color: #fde68a; background: #050910;
+    border: 1px solid rgba(240, 188, 86, 0.45);
+  }
+  .desktop-banner .desktop-note { font-size: 12px; color: #94a3b8 }
+  #desktop-discord-form { margin: 0; gap: 0 }
   .divider { display: flex; align-items: center; gap: 14px; margin: 16px 0; color: var(--muted); font-size: 13px }
   hr { margin: 0; flex: 1; border: none; border-top: 1px solid var(--line) }
   #message { margin-top: 15px; border: 1px solid; padding: 11px 13px; border-radius: 9px; font-size: 13px; overflow-wrap: anywhere }
@@ -272,6 +290,13 @@
     <p id="subtitle"></p>
   </header>
 
+  <section id="desktop-banner" class="desktop-banner" aria-label="Desktop sign-in verification"@DESKTOP_HIDDEN@>
+    <span class="desktop-badge">Desktop Sign-In</span>
+    <p>Check that this code matches the Ants desktop app before signing in:</p>
+    <p class="desktop-code" id="desktop-user-code">@DESKTOP_USER_CODE@</p>
+    <p class="desktop-note">This signs in the Ants desktop app on your computer. Close this tab if you did not start this from Ants.</p>
+  </section>
+
   <div id="tabs" class="tabs" role="tablist" aria-label="Account access" hidden>
     <button id="tab-login" role="tab" aria-controls="form" aria-selected="true" type="button">Sign In</button>
     <button id="tab-register" role="tab" aria-controls="form" aria-selected="false" type="button">Create Account</button>
@@ -307,7 +332,7 @@
       <label for="email">Email</label>
       <div class="field">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mail-icon"/></svg>
-        <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required
+        <input id="email" name="email" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" maxlength="254" required
                placeholder="you@example.com" aria-describedby="email-error">
       </div>
       <p class="helper" id="email-error" aria-live="polite"></p>
@@ -319,7 +344,7 @@
       </div>
       <div class="field">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#lock-icon"/></svg>
-        <input id="password" name="password" type="password" autocomplete="current-password" minlength="10" maxlength="256"
+        <input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="done" minlength="10" maxlength="256"
                required placeholder="Enter your password" aria-describedby="password-error pw-strength">
         <button id="toggle-password" class="toggle" type="button" aria-label="Show password" aria-pressed="false" aria-controls="password">
           <svg viewBox="0 0 24 24" aria-hidden="true" class="eye"><use href="#eye-icon"/></svg>
@@ -346,6 +371,14 @@
     <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#discord-icon"/></svg>
     <span>Continue with Discord</span>
   </button>
+  <form id="desktop-discord-form" method="POST" action="/hub/login/confirm"@DESKTOP_HIDDEN@>
+    <input id="desktop-code" type="hidden" name="code" value="@DESKTOP_CODE@">
+    <input id="desktop-csrf" type="hidden" name="csrf" value="@DESKTOP_CSRF@">
+    <button id="discord-desktop" type="submit">
+      <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#discord-icon"/></svg>
+      <span>Continue with Discord</span>
+    </button>
+  </form>
   <button id="back" class="link" type="button" hidden>Back to sign in</button>
 
   <form id="username-form" novalidate hidden>
@@ -462,6 +495,11 @@ const next = popup ? 'popup' : 'home';
 const fragment = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname + location.search);
 let mergeToken = fragment.get('merge') || '';
+const desktopBanner = el('desktop-banner');
+const desktopDiscordForm = el('desktop-discord-form');
+const desktopCode = (el('desktop-code')?.value || '').trim();
+const desktopCsrf = (el('desktop-csrf')?.value || '').trim();
+const isDesktop = /^[0-9a-f]{32}$/.test(desktopCode) && /^[0-9a-f]{32}$/.test(desktopCsrf);
 
 const screens = {
   login: ['Welcome back', 'Sign in to chat and sync your settings.', 'Sign In with Email'],
@@ -482,7 +520,8 @@ const errors = {
   challenge: 'Complete verification and try again.', challenge_unavailable: 'Verification is unavailable. Try again later.',
   rate: 'Too many attempts. Try again later.', mail: 'Email is unavailable. Try again later.',
   not_linked: 'This method is no longer linked.', last_method: 'Link another sign-in method first.',
-  confirm: 'Type DELETE to confirm.', discord: 'Discord linking is unavailable.'
+  confirm: 'Type DELETE to confirm.', discord: 'Discord linking is unavailable.',
+  desktop_expired: 'This desktop sign-in code has expired. Click Sign In in the Ants desktop app to get a new code.'
 };
 const nickErrors = {
   empty: 'Enter a username.',
@@ -647,9 +686,13 @@ function show(mode) {
   const reset = mode === 'reset-password';
   const forgot = mode === 'forgot-password';
   const [title, subtitle, label] = screens[mode];
-  el('title').textContent = title;
-  el('subtitle').textContent = subtitle;
+  el('title').textContent = isDesktop && login ? 'Sign in to Ants desktop'
+    : isDesktop && mode === 'register' ? 'Create Ants account' : title;
+  el('subtitle').textContent = isDesktop && login
+    ? (config.mail ? 'Sign in with Email, Create Account, or Discord.' : 'Continue with Discord to sign in on desktop.')
+    : isDesktop && mode === 'register' ? 'Create an account with Email or continue with Discord.' : subtitle;
   el('submit').textContent = label;
+  desktopBanner.hidden = !isDesktop;
   el('tabs').hidden = !entry || !config.mail;
   for (const tab of el('tabs').children) {
     const selected = tab.id === 'tab-' + mode;
@@ -667,11 +710,13 @@ function show(mode) {
     el('or-divider').after(discord);
   }
   form.hidden = choose || merge || (manage ? config.methods.email || !config.mail : entry && !config.mail);
-  discord.hidden = !config.discord || !(entry || (manage && !config.methods.discord));
+  discord.hidden = isDesktop || !config.discord || !(entry || (manage && !config.methods.discord));
+  desktopDiscordForm.hidden = !isDesktop || !config.discord || !entry;
   discord.querySelector('span').textContent = manage ? 'Link Discord' : 'Continue with Discord';
-  el('or-divider').hidden = !entry || form.hidden || discord.hidden;
+  const discordHidden = isDesktop ? desktopDiscordForm.hidden : discord.hidden;
+  el('or-divider').hidden = !entry || form.hidden || discordHidden;
   el('back').hidden = entry || manage || choose || merge;
-  el('back').textContent = config.methods ? 'Back to account' : 'Back to sign in';
+  el('back').textContent = !isDesktop && config.methods ? 'Back to account' : 'Back to sign in';
   el('forgot').hidden = !login || !config.mail;
   el('address').hidden = email.disabled = verify || reset || form.hidden;
   el('secret').hidden = password.disabled = verify || forgot || form.hidden;
@@ -697,8 +742,10 @@ function show(mode) {
   }
   resetChallenge();
   if (entry && form.hidden) {
-    el('subtitle').textContent = config.discord ? 'Sign in with Discord to join the lobby.' : '';
-    if (discord.hidden) status('Sign-in is currently unavailable.', 'error');
+    el('subtitle').textContent = config.discord
+      ? (isDesktop ? 'Continue with Discord to sign in on desktop.' : 'Sign in with Discord to join the lobby.')
+      : '';
+    if (discordHidden) status('Sign-in is currently unavailable.', 'error');
   }
 }
 
@@ -721,6 +768,16 @@ function completeSignIn() {
   }
 }
 
+function finishDesktop() {
+  form.reset();
+  deleteForm.reset();
+  el('title').textContent = 'Signed in — return to Ants';
+  el('subtitle').textContent = 'You can close this tab and return to the Ants desktop app.';
+  for (const node of document.querySelectorAll('main > :not(header)')) node.hidden = true;
+  el('title').focus();
+  action = 'done';
+}
+
 function finish(deleted) {
   form.reset();
   deleteForm.reset();
@@ -739,7 +796,7 @@ async function loadMethods(signal) {
   config = await response.json();
 }
 function home() {
-  show(config.methods ? 'link-email' : 'login');
+  show(isDesktop ? 'login' : (config.methods ? 'link-email' : 'login'));
 }
 
 let mergeChannel, mergeRequest;
@@ -896,6 +953,8 @@ async function send(mode, data, button) {
       } else {
         completeSignIn();
       }
+    } else if (mode === 'login' && result.desktopDone) {
+      finishDesktop();
     } else if (mode === 'login' || mode === 'set-username') {
       completeSignIn();
     } else if (mode === 'delete-account') {
@@ -909,9 +968,12 @@ async function send(mode, data, button) {
       show('login');
       status('Password updated. Sign in with your new password.', 'success');
     } else {
+      const savedEmail = email.value.trim();
       home();
+      if (isDesktop && mode === 'register' && savedEmail) email.value = savedEmail;
       status(mode === 'forgot-password' ? 'If the account exists, check your email for a reset link.'
         : mode === 'link-email' ? 'Check your inbox for confirmation instructions — or next steps if this email is already used by another account.'
+        : isDesktop ? 'Check your inbox to verify your email. After verifying, return here and sign in with your email and password to finish signing in to Ants desktop.'
         : 'Check your inbox to verify your email. If already registered, sign in.', 'success');
     }
   } catch (_) {
@@ -944,6 +1006,10 @@ form.addEventListener('submit', event => {
   if (!password.disabled) data.password = password.value;
   if (action === 'verify-email') data.token = fragment.get('verify');
   if (action === 'reset-password') data.token = fragment.get('reset');
+  if (isDesktop && action === 'login') {
+    data.desktopCode = desktopCode;
+    data.desktopCsrf = desktopCsrf;
+  }
   if (challenge) data.turnstileToken = challenge;
   send(action, data, el('submit'));
 });
@@ -1081,9 +1147,10 @@ document.addEventListener('keydown', event => {
 });
 
 loadMethods().then(() => {
-  if (fragment.has('merge')) startMerge();
-  else if (fragment.has('verify')) show('verify-email');
-  else if (fragment.has('reset')) show('reset-password');
+  status();
+  if (!isDesktop && fragment.has('merge')) startMerge();
+  else if (!isDesktop && fragment.has('verify')) show('verify-email');
+  else if (!isDesktop && fragment.has('reset')) show('reset-password');
   else home();
   if (config.site) {
     const script = document.createElement('script');
@@ -1094,7 +1161,9 @@ loadMethods().then(() => {
     });
     document.head.append(script);
   }
-}).catch(() => status(mergeToken ? 'Accounts unavailable. Reopen the merge link in your email to try again.'
+}).catch(() => status(isDesktop
+  ? 'Email sign-in is temporarily unavailable. You can still continue with Discord or reload to retry.'
+  : mergeToken ? 'Accounts unavailable. Reopen the merge link in your email to try again.'
   : 'Accounts unavailable. Reload to retry.', 'error'));
 </script>
 </body>

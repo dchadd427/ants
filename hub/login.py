@@ -381,7 +381,7 @@ class DiscordLogin(session.Sessions):
             return bool(origin) and origin == self.cfg.origin and site == "same-origin"
         return (origin is None or (bool(origin) and origin == self.cfg.origin)) and site == "same-origin"
 
-    def confirm_page_headers(self):
+    def confirm_page_headers(self, nonce=None):
         """CSP + security headers for GET /hub/login?desktop=<code>: permits the POST redirect to https://discord.com (and the local test authorize origin in tests)."""
         form_action = "'self' https://discord.com"
         if self.discord is not None and self.discord.test:
@@ -390,13 +390,23 @@ class DiscordLogin(session.Sessions):
                 test_origin = "%s://%s" % (parts.scheme, parts.netloc)
                 if test_origin != "https://discord.com":
                     form_action += " " + test_origin
-        csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'" % form_action
+        if nonce:
+            csp = (
+                "default-src 'none'; script-src 'nonce-%s' https://challenges.cloudflare.com; "
+                "frame-src https://challenges.cloudflare.com; connect-src 'self'; "
+                "style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'"
+                % (nonce, form_action)
+            )
+        else:
+            csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'" % form_action
         return [("Content-Security-Policy", csp), ("Referrer-Policy", "strict-origin-when-cross-origin"), ("X-Frame-Options", "DENY")]
 
     # ---- /hub/login ------------------------------------------------------------------------------------------------------------------------
 
     async def start(self, request, address):
-        if not self.cfg.login_on:
+        params = params_of(request.split()[1])
+        has_mail = getattr(self, "accounts", None) is not None and self.accounts.mail.enabled
+        if not self.cfg.login_on and not ("desktop" in params and has_mail):
             return self.page("unavailable")
         if request.method != "GET":
             return self.fail(405, "method", {"Allow": "GET"})
@@ -405,7 +415,6 @@ class DiscordLogin(session.Sessions):
             return self.page("site")                                         # and it is turned away before the limit is asked, so that a hostile page cannot spend a visitor's tries)
         if not self.rate_login.take(address, self.hub.clock()):
             return self.page("busy")
-        params = params_of(request.split()[1])
         wall = self.store.clock()
         self.sweep(wall)
         if "desktop" in params:
@@ -432,8 +441,13 @@ class DiscordLogin(session.Sessions):
                 self.desktop_confirms[digest(confirm_token)] = (min(code_entry[0], wall + self.limits.desktop_start_seconds), desktop_code_key, address)
                 while len(self.desktop_confirms) > self.limits.desktop_pending_max:
                     self.desktop_confirms.popitem(last=False)
-            html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
-            return http.response(200, headers=self.confirm_page_headers() + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
+            if getattr(self, "accounts", None) is not None:
+                nonce, html = self.accounts.desktop_page(raw_code, code_entry[2], confirm_token)
+                headers = self.confirm_page_headers(nonce=nonce)
+            else:
+                html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
+                headers = self.confirm_page_headers()
+            return http.response(200, headers=headers + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
         # Do not gate /hub/login with Turnstile: embedded Electron login windows fail Cloudflare Turnstile,
         # while /hub/login is already protected by nginx rate limits, Discord OAuth itself, and admission.register().
         wanted = params.get("next")

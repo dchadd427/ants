@@ -27,7 +27,7 @@ function createDesktopLogin({ openExternal, showCode, verify, cookies, request =
     active = controller;
     const { signal } = controller;
     const expired = { ok: false, error: 'Sign-in expired. Please try again.' };
-    const failed = { ok: false, error: 'Could not complete Discord sign-in. Please try again.' };
+    const failed = { ok: false, error: 'Could not complete sign-in. Please try again.' };
     let timer;
     let committing = false;
     async function post(path, body) {

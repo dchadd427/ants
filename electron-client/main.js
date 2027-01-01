@@ -2973,7 +2973,7 @@ const desktopLogin = createDesktopLogin({
   showCode: (code, signal) => dialog.showMessageBox(mainWindow, {
     title: 'Sign in',
     message: 'Match this code in your browser',
-    detail: code + '\n\nContinue only if the codes match. This window closes when you sign in.',
+    detail: code + '\n\nContinue only if the codes match. Sign in with Email, Create Account, or Discord in your browser. This window closes when you sign in.',
     buttons: ['Cancel'], cancelId: 0, signal,
   }),
 });
