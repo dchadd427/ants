@@ -71,6 +71,17 @@ class Accounts:
         except StoreError:
             raise web.HttpError(503, "busy") from None
 
+    def desktop_page(self, raw_code, user_code, csrf_token):
+        nonce = secrets.token_hex(16)
+        html = (
+            PAGE.replace("@NONCE@", nonce)
+            .replace("@DESKTOP_CODE@", raw_code)
+            .replace("@DESKTOP_USER_CODE@", user_code)
+            .replace("@DESKTOP_CSRF@", csrf_token)
+            .replace("@DESKTOP_HIDDEN@", "")
+        )
+        return nonce, html
+
     async def handle(self, request, reader, address):
         path, query = request.split()
         action = path.removeprefix("/hub/auth/")
@@ -79,7 +90,14 @@ class Accounts:
             policy = (f"default-src 'none'; script-src 'nonce-{nonce}' https://challenges.cloudflare.com; "
                       "frame-src https://challenges.cloudflare.com; connect-src 'self'; style-src 'unsafe-inline'; "
                       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-            return web.response(200, page=PAGE.replace("@NONCE@", nonce),
+            page = (
+                PAGE.replace("@NONCE@", nonce)
+                .replace("@DESKTOP_CODE@", "")
+                .replace("@DESKTOP_USER_CODE@", "")
+                .replace("@DESKTOP_CSRF@", "")
+                .replace("@DESKTOP_HIDDEN@", " hidden")
+            )
+            return web.response(200, page=page,
                                 headers={"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
         if action == "methods" and request.method == "GET" and self.auth.same_origin(request, False):
             who = await self.auth.identify(request.headers)
@@ -165,6 +183,11 @@ class Accounts:
             row = await run(db.credentials, self.store, email) if action == "login" and valid else None
             async with self.work:
                 hashed = await asyncio.to_thread(password_hash, password, row[1] if row else None)
+        desktop_code = data.get("desktopCode", "") if action == "login" else ""
+        desktop_csrf = data.get("desktopCsrf", "") if action == "login" else ""
+        is_desktop = bool(desktop_code or desktop_csrf)
+        if is_desktop and (not login.VALUE.fullmatch(desktop_code) or not login.VALUE.fullmatch(desktop_csrf)):
+            raise web.HttpError(400, "desktop_expired")
         if action in ("register", "link-email"):
             if not valid:
                 raise web.HttpError(400, "email")
@@ -190,6 +213,14 @@ class Accounts:
                 if reset:
                     self.hub.end_logins(account=account)
                     return ok
+            desktop_poll = None
+            kind = "web"
+            if is_desktop:
+                claimed = await self.auth.claim_desktop_handoff(desktop_code, desktop_csrf, self.store.clock())
+                if claimed is None:
+                    raise web.HttpError(400, "desktop_expired")
+                _, desktop_poll = claimed
+                kind = desktop_poll["kind"]
             value = secrets.token_hex(16)
             policy = self.hub.limits
             profile = await run(self.store.profile, account)
@@ -201,11 +232,16 @@ class Accounts:
             if not profile:
                 await run(self.store.set_profile, account, name, "", policy.profiles_total)
             await run(self.store.add_session, login.digest(value), account, name, policy.session_seconds,
-                      policy.sessions_per_account, policy.sessions_total)
+                      policy.sessions_per_account, policy.sessions_total, kind)
             if hasattr(self.auth, "_sync_role_link"):
                 await self.auth._sync_role_link(account)
             if self.auth.pictures is not None:
                 await self.auth.pictures.want_async(account)
+            if desktop_poll is not None:
+                if not await self.auth.complete_desktop_handoff(desktop_poll, value, kind, address):
+                    raise web.HttpError(400, "desktop_expired")
+                return web.response(200, {"ok": True, "desktopDone": True},
+                                    {"Set-Cookie": self.auth.clear(login.STATE_COOKIE, "Lax")})
             cookie = login.cookie_line(login.COOKIE, value, int(policy.session_seconds), "Strict")
             payload = {"ok": True}
             if action == "verify-email":

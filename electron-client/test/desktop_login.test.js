@@ -85,6 +85,7 @@ test('network errors never expose sensitive details', async () => {
     const result = await f.login(origin);
     assert.equal(result.ok, false);
     assert.ok(!result.error.includes(start.poll_token));
+    assert.ok(!/discord/i.test(result.error));
     assert.deepEqual(f.stored, []);
   }
 });

@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 sys.path.insert(0, HERE)
 import hub_client as hc  # noqa: E402
-from hub import login as loginmod, namepass as namepassmod  # noqa: E402
+from hub import login as loginmod, mailer as mailermod, namepass as namepassmod  # noqa: E402
 from hub.store import StoreError  # noqa: E402
 from login_flow import Visitor  # noqa: E402
 from test_hub_login import LoginTest, OLD, you_without_the_key  # noqa: E402
@@ -502,6 +502,180 @@ class TheDesktopHandoff(HandoffFixture):
         statuses = sorted([res1.split(b" ", 2)[1], res2.split(b" ", 2)[1]])
         self.assertEqual(statuses, [b"200", b"404"])
         self.assertEqual(entered, 1)
+
+
+class DesktopEmailAndCreateAccount(HandoffFixture):
+    def setUp(self):
+        super().setUp()
+        self.box = []
+        self.accounts = self.rig.hub.sessions.accounts
+        self.accounts.mail = mailermod.Mailer({}, capture=self.box)
+
+    def auth_post(self, visitor, action, data, origin=hc.SITE, site="same-origin"):
+        headers = [
+            ("Content-Type", "application/json"),
+            ("X-Client-Address", visitor.address),
+        ]
+        if origin is not None:
+            headers.append(("Origin", origin))
+        if site is not None:
+            headers.append(("Sec-Fetch-Site", site))
+        if visitor.jar.header():
+            headers.append(("Cookie", visitor.jar.header()))
+        r = hc.request(self.rig.port, "POST", "/hub/auth/" + action, headers, json.dumps(data).encode("utf-8"))
+        visitor.jar.update(r)
+        return r
+
+    def register_and_verify(self, email, password, address="198.51.100.70"):
+        v = Visitor(self.rig.port, self.fake, address=address)
+        reg = self.auth_post(v, "register", {"email": email, "password": password})
+        self.assertEqual(reg.status, 200, reg.text())
+        verify_url = self.box[-1][2].splitlines()[1]
+        token = urllib.parse.urlsplit(verify_url).fragment.split("=")[1]
+        ver = self.auth_post(v, "verify-email", {"token": token})
+        self.assertEqual(ver.status, 200, ver.text())
+        return v
+
+    def test_desktop_login_page_exposes_email_create_account_and_discord_with_strict_csp(self):
+        started = json.loads(self.desktop_call("POST", "/hub/desktop/start", {"session_kind": "web"}).body)
+        v, page = self.open_confirm_page(started["login_url"])
+        self.assertEqual(page.status, 200, page.text())
+        html = page.text()
+        self.assertIn(started["user_code"], html)
+        self.assertIn('id="tab-login"', html)
+        self.assertIn('id="tab-register"', html)
+        self.assertIn("Create Account", html)
+        self.assertIn('id="email"', html)
+        self.assertIn('id="password"', html)
+        self.assertIn('id="desktop-discord-form"', html)
+        self.assertIn('action="/hub/login/confirm"', html)
+        self.assertIn("Continue with Discord", html)
+        csp = page.get("content-security-policy") or ""
+        self.assertRegex(csp, r"script-src 'nonce-[0-9a-f]{32}' https://challenges\.cloudflare\.com")
+        self.assertIn("frame-src https://challenges.cloudflare.com", csp)
+        self.assertIn("connect-src 'self'", csp)
+        self.assertIn("base-uri 'none'", csp)
+        self.assertIn("form-action 'self' https://discord.com", csp)
+        self.assertEqual(page.get("x-frame-options"), "DENY")
+        self.assertEqual(page.get("cache-control"), "no-store")
+        methods = v.call("GET", "/hub/auth/methods")
+        self.assertEqual(methods.status, 200)
+        self.assertEqual(methods.json()["discord"], True)
+        self.assertEqual(methods.json()["mail"], True)
+
+    def test_desktop_email_login_web_and_desktop_scope_and_browser_cookie_isolation(self):
+        email = "electron-player@example.invalid"
+        password = "correct-horse-battery-staple"
+        self.register_and_verify(email, password)
+
+        browser = self.member((OLD, "maple.leaf"))
+        browser_cookie_before = browser.jar.header()
+        addr = browser.address
+
+        # Packaged Electron path: session_kind="web"
+        started = json.loads(self.desktop_call("POST", "/hub/desktop/start", {"session_kind": "web"}, address=addr).body)
+        _, page = self.open_confirm_page(started["login_url"], visitor=browser, address=addr)
+        self.assertEqual(page.status, 200)
+        code, csrf = self.extract_confirm_form(page.text())
+
+        # Cross-origin POST rejected 403 and does not consume code
+        cross = self.auth_post(
+            browser, "login",
+            {"email": email, "password": password, "desktopCode": code, "desktopCsrf": csrf},
+            origin="https://evil.example", site="cross-site",
+        )
+        self.assertEqual(cross.status, 403)
+
+        # Wrong password returns 401 and keeps desktop code alive for retry
+        wrong = self.auth_post(
+            browser, "login",
+            {"email": email, "password": "wrong-password-1234", "desktopCode": code, "desktopCsrf": csrf},
+        )
+        self.assertEqual(wrong.status, 401)
+        still_pending = json.loads(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr).body)
+        self.assertEqual(still_pending, {"done": False})
+
+        # Mismatched CSRF rejected 400 desktop_expired without burning code
+        bad_csrf = self.auth_post(
+            browser, "login",
+            {"email": email, "password": password, "desktopCode": code, "desktopCsrf": "0" * 32},
+        )
+        self.assertEqual((bad_csrf.status, bad_csrf.json()), (400, {"error": "desktop_expired"}))
+
+        # Valid email login completes handoff and leaves existing browser __Host-ants_hub untouched
+        ok = self.auth_post(
+            browser, "login",
+            {"email": email, "password": password, "desktopCode": code, "desktopCsrf": csrf},
+        )
+        self.assertEqual((ok.status, ok.json()), (200, {"ok": True, "desktopDone": True}))
+        self.assertEqual(browser.jar.cookies.get("__Host-ants_hub"), browser_cookie_before.split("=", 1)[1].split(";", 1)[0])
+        self.assertEqual(json.loads(browser.call("GET", "/hub/me").body)["you"]["name"], "maple.leaf")
+
+        # Replay via email login OR Discord confirm both fail after single-use consumption
+        replay_email = self.auth_post(
+            browser, "login",
+            {"email": email, "password": password, "desktopCode": code, "desktopCsrf": csrf},
+        )
+        self.assertEqual((replay_email.status, replay_email.json()), (400, {"error": "desktop_expired"}))
+        replay_discord = self.browser_post(browser, "/hub/login/confirm", {"code": code, "csrf": csrf})
+        self.assertEqual(replay_discord.status, 400)
+
+        # Single-use poll yields web-scoped session for Electron
+        picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual(picked.status, 200, picked.text())
+        data = json.loads(picked.body)
+        self.assertEqual(data["done"], True)
+        self.assertEqual(data["session_kind"], "web")
+        self.assertGreater(data["expires_in"], 0)
+        self.assertEqual(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr).status, 404)
+
+        electron_client = Visitor(self.rig.port, self.fake, address=addr)
+        electron_client.jar.cookies["__Host-ants_hub"] = data["token"]
+        me = json.loads(electron_client.call("GET", "/hub/me").body)
+        self.assertEqual(me["you"], data["you"])
+        self.assertNotEqual(me["you"]["name"], "maple.leaf")
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + data["token"]}, address=addr).status, 401)
+
+        # Native C++ path: session_kind="desktop" keeps strict Bearer scope isolation
+        native_started = self.start_desktop(address=addr)
+        nv, npage = self.open_confirm_page(native_started["login_url"], address=addr)
+        ncode, ncsrf = self.extract_confirm_form(npage.text())
+        nok = self.auth_post(nv, "login", {"email": email, "password": password, "desktopCode": ncode, "desktopCsrf": ncsrf})
+        self.assertEqual((nok.status, nok.json()), (200, {"ok": True, "desktopDone": True}))
+        npicked = json.loads(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": native_started["poll_token"]}, address=addr).body)
+        ntoken = npicked["token"]
+        self.assertNotIn("session_kind", npicked)
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + ntoken}, address=addr).status, 200)
+        spoof = Visitor(self.rig.port, self.fake, address=addr)
+        spoof.jar.cookies["__Host-ants_hub"] = ntoken
+        self.assertIsNone(json.loads(spoof.call("GET", "/hub/me").body)["you"])
+
+    def test_desktop_create_account_then_email_login_and_email_only_mode(self):
+        email = "new-desktop-user@example.invalid"
+        password = "brand-new-desktop-password"
+        addr = "198.51.100.73"
+
+        # Disable Discord OAuth while keeping Email enabled
+        orig_id = self.rig.cfg.login_client_id
+        self.rig.call(setattr, self.rig.cfg, "login_client_id", "")
+        try:
+            started = json.loads(self.desktop_call("POST", "/hub/desktop/start", {"session_kind": "web"}, address=addr).body)
+            v, page = self.open_confirm_page(started["login_url"], address=addr)
+            self.assertEqual(page.status, 200, page.text())
+            self.assertIn(started["user_code"], page.text())
+            code, csrf = self.extract_confirm_form(page.text())
+            methods = v.call("GET", "/hub/auth/methods").json()
+            self.assertEqual((methods["discord"], methods["mail"]), (False, True))
+
+            # Create account during active desktop sign-in, verify email, then sign in with desktopCode/desktopCsrf
+            self.register_and_verify(email, password, address=addr)
+            done = self.auth_post(v, "login", {"email": email, "password": password, "desktopCode": code, "desktopCsrf": csrf})
+            self.assertEqual((done.status, done.json()), (200, {"ok": True, "desktopDone": True}))
+            picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+            self.assertEqual(picked.status, 200, picked.text())
+            self.assertTrue(json.loads(picked.body)["done"])
+        finally:
+            self.rig.call(setattr, self.rig.cfg, "login_client_id", orig_id)
 
 
 if __name__ == "__main__":
