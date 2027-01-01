@@ -216,21 +216,11 @@ class Accounts:
             desktop_poll = None
             kind = "web"
             if is_desktop:
-                wall = self.store.clock()
-                await self.auth.sweep_desktop_async(wall)
-                code_key = login.digest(desktop_code)
-                csrf_key = login.digest(desktop_csrf)
-                confirm_entry = self.auth.desktop_confirms.get(csrf_key)
-                code_entry = self.auth.desktop_codes.get(code_key)
-                poll_entry = self.auth.desktop_polls.get(code_entry[1]) if code_entry is not None else None
-                if (confirm_entry is None or confirm_entry[0] <= wall or confirm_entry[1] != code_key
-                        or code_entry is None or code_entry[0] <= wall
-                        or poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]):
+                claimed = await self.auth.claim_desktop_handoff(desktop_code, desktop_csrf, self.store.clock())
+                if claimed is None:
                     raise web.HttpError(400, "desktop_expired")
-                self.auth.desktop_codes.pop(code_key, None)
-                self.auth.desktop_confirms.pop(csrf_key, None)
-                desktop_poll = poll_entry
-                kind = poll_entry["kind"]
+                _, desktop_poll = claimed
+                kind = desktop_poll["kind"]
             value = secrets.token_hex(16)
             policy = self.hub.limits
             profile = await run(self.store.profile, account)
@@ -248,15 +238,8 @@ class Accounts:
             if self.auth.pictures is not None:
                 await self.auth.pictures.want_async(account)
             if desktop_poll is not None:
-                now = self.store.clock()
-                await self.auth.sweep_desktop_async(now)
-                if desktop_poll["exp"] <= now or desktop_poll["done"]:
-                    await self.auth.drop_orphan_desktop_session_async(value, kind)
+                if not await self.auth.complete_desktop_handoff(desktop_poll, value, kind, address):
                     raise web.HttpError(400, "desktop_expired")
-                desktop_poll["done"] = True
-                desktop_poll["token"] = value
-                desktop_poll["exp"] = now + policy.desktop_pickup_seconds
-                self.auth.log.event("login", tag=self.auth.log.tag(address))
                 return web.response(200, {"ok": True, "desktopDone": True},
                                     {"Set-Cookie": self.auth.clear(login.STATE_COOKIE, "Lax")})
             cookie = login.cookie_line(login.COOKIE, value, int(policy.session_seconds), "Strict")

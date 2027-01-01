@@ -401,12 +401,48 @@ class DiscordLogin(session.Sessions):
             csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'" % form_action
         return [("Content-Security-Policy", csp), ("Referrer-Policy", "strict-origin-when-cross-origin"), ("X-Frame-Options", "DENY")]
 
+    async def claim_desktop_handoff(self, raw_code, csrf_token, wall, *, consume_confirm_on_fail=False):
+        """Single-owner validation and one-shot consumption of a desktop sign-in handoff code + CSRF pair."""
+        if not isinstance(csrf_token, str) or not VALUE.match(csrf_token):
+            return None
+        csrf_key = digest(csrf_token)
+        if not isinstance(raw_code, str) or not VALUE.match(raw_code):
+            if consume_confirm_on_fail:
+                self.desktop_confirms.pop(csrf_key, None)
+            return None
+        await self.sweep_desktop_async(wall)
+        code_key = digest(raw_code)
+        confirm_entry = self.desktop_confirms.get(csrf_key)
+        code_entry = self.desktop_codes.get(code_key)
+        poll_entry = self.desktop_polls.get(code_entry[1]) if code_entry is not None else None
+        if (confirm_entry is None or confirm_entry[0] <= wall or confirm_entry[1] != code_key
+                or code_entry is None or code_entry[0] <= wall
+                or poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]):
+            if consume_confirm_on_fail:
+                self.desktop_confirms.pop(csrf_key, None)
+            return None
+        self.desktop_codes.pop(code_key, None)
+        self.desktop_confirms.pop(csrf_key, None)
+        return code_entry[1], poll_entry
+
+    async def complete_desktop_handoff(self, poll_entry, value, kind, address):
+        """Single-owner completion of a claimed desktop poll entry, cleaning up any orphan session if it expired."""
+        wall = self.store.clock()
+        await self.sweep_desktop_async(wall)
+        if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
+            await self.drop_orphan_desktop_session_async(value, kind)
+            return False
+        poll_entry["done"] = True
+        poll_entry["token"] = value
+        poll_entry["exp"] = wall + self.limits.desktop_pickup_seconds
+        self.log.event("login", tag=self.log.tag(address))
+        return True
+
     # ---- /hub/login ------------------------------------------------------------------------------------------------------------------------
 
     async def start(self, request, address):
-        params = params_of(request.split()[1])
         has_mail = getattr(self, "accounts", None) is not None and self.accounts.mail.enabled
-        if not self.cfg.login_on and not ("desktop" in params and has_mail):
+        if not self.cfg.login_on and not has_mail:
             return self.page("unavailable")
         if request.method != "GET":
             return self.fail(405, "method", {"Allow": "GET"})
@@ -415,6 +451,7 @@ class DiscordLogin(session.Sessions):
             return self.page("site")                                         # and it is turned away before the limit is asked, so that a hostile page cannot spend a visitor's tries)
         if not self.rate_login.take(address, self.hub.clock()):
             return self.page("busy")
+        params = params_of(request.split()[1])
         wall = self.store.clock()
         self.sweep(wall)
         if "desktop" in params:
@@ -448,6 +485,8 @@ class DiscordLogin(session.Sessions):
                 html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
                 headers = self.confirm_page_headers()
             return http.response(200, headers=headers + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
+        if not self.cfg.login_on:
+            return self.page("unavailable")
         # Do not gate /hub/login with Turnstile: embedded Electron login windows fail Cloudflare Turnstile,
         # while /hub/login is already protected by nginx rate limits, Discord OAuth itself, and admission.register().
         wanted = params.get("next")
@@ -492,28 +531,16 @@ class DiscordLogin(session.Sessions):
         mine = cookies_of(h.get("cookie", "")).get(STATE_COOKIE)
         if not mine or not VALUE.match(mine):
             return self.page("cookie", NEXT["home"], gone)
-        confirm_entry = self.desktop_confirms.pop(digest(mine), None)
         csrf = form.get("csrf")
         if not isinstance(csrf, str) or not VALUE.match(csrf) or not hmac.compare_digest(mine.encode("ascii"), csrf.encode("ascii")):
+            self.desktop_confirms.pop(digest(mine), None)
             return self.page("expired", NEXT["home"], gone)
         wall = self.store.clock()
         self.sweep(wall)
-        await self.sweep_desktop_async(wall)
-        if confirm_entry is None or confirm_entry[0] <= wall:
+        claimed = await self.claim_desktop_handoff(form.get("code"), csrf, wall, consume_confirm_on_fail=True)
+        if claimed is None:
             return self.page("expired", NEXT["home"], gone)
-        raw_code = form.get("code")
-        if not isinstance(raw_code, str) or not VALUE.match(raw_code):
-            return self.page("expired", NEXT["home"], gone)
-        code_key = digest(raw_code)
-        if code_key != confirm_entry[1]:
-            return self.page("expired", NEXT["home"], gone)
-        code_entry = self.desktop_codes.pop(code_key, None)              # (single attempt: the desktop code is consumed at confirmation)
-        if code_entry is None or code_entry[0] <= wall:
-            return self.page("expired", NEXT["home"], gone)
-        poll_key = code_entry[1]
-        poll_entry = self.desktop_polls.get(poll_key)
-        if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
-            return self.page("expired", NEXT["home"], gone)
+        poll_key, _ = claimed
         state = secrets.token_hex(16)
         self.states[digest(state)] = (wall + self.limits.state_seconds, "home", "", poll_key)
         while len(self.states) > self.limits.login_states_max:
@@ -603,16 +630,9 @@ class DiscordLogin(session.Sessions):
             self.log.event("login_failed", kind="database", error=type(e).__name__)
             return self.page("unavailable", back, gone)
         if desktop_poll_key:
-            wall = self.store.clock()
-            await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
-            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
-                await self.drop_orphan_desktop_session_async(value, kind)
+            if not await self.complete_desktop_handoff(poll_entry, value, kind, address):
                 return self.page("expired", NEXT["home"], gone)
-            poll_entry["done"] = True
-            poll_entry["token"] = value
-            poll_entry["exp"] = wall + self.limits.desktop_pickup_seconds
-            self.log.event("login", tag=self.log.tag(address))
             if fresh and self.hub.analytics.collector is not None:
                 await self.hub.run_analytics(self.hub.analytics.collector.signup)
             await self.pictures.offer_async(account, avatar)
