@@ -24,6 +24,22 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.31.0 - 2026-12-31 - CommanderBot Across All Levels, Native Accounts, Play of the Game & SDL3
+
+**For players:**
+- **CommanderBot Across All Difficulties & Rated Bot Challenge:** All Easy, Medium, and Hard bots now run CommanderBot (including Commander R5 combat, doorway, and bomb-defusal upgrades and fair 187 micro pacing). Compete in Public or Private **Rated Bot Challenge** matches (`1v1`, `1v2`, `1v3`, and `2v2` with a Hard Bot teammate), browse the redesigned **Top Bot Slayers** leaderboard with Discord avatars, combined team scores, and filters by outcome, mode, format, and map.
+- **Native Email Accounts & Discord Linking:** Sign in with email or Discord, verify and recover accounts with branded emails, link or merge email and Discord profiles without losing stats or avatars, and sign out cleanly from Web or Desktop (now using browser-based sign-in on Desktop).
+- **Play of the Game Overhaul & Live Tab Scorecard:** Play of the Game now features a smooth loading veil, zoomed camera tracking with stabilized panning, animation-timed slow-motion highlights, and clear event banners. Press `Tab` in matches (or tap the score pill on touch) to view live kills, deaths, ants, hatches, bombs, and fires.
+- **SDL3 Engine, Input Controls & Tutorial Upgrades:** Upgraded to SDL3 for smoother desktop and web play, defaulted to **Keyboard & Mouse Only** with a selectable Input Device option (preventing stray rudder pedals/controllers from scrolling lobbies), added Excel-style paint modifiers and multi-tile painting lessons for Bomber, Fire Ant, and Swimmer in the Interactive Tutorial, plus customizable visual styles, individual video controls, and one-tap mobile touch tools and chat.
+- **Browser App Install & Lobby Reliability:** Install Ants & Uncles as a web app with crisp adaptive icons, enjoy silent background bundle prefetching in the web lobby, keep true solo matches and post-match scorecards visible in your lobby room, and view persistent global chat replies.
+
+**Fixes:**
+- Fixed web fullscreen exits on match start, SDL3 pointer-lock and edge-scroll runaway panning, post-idle cursor spike freezes, and ground shadow refresh when food, bombs, or items change.
+- Fixed TREASURE map food placement alignment, homebound workers stalling at busy anthill doorways, Bomber self-traps in clipped bomb fields, lobby card flashes on match start, solo leave pause cleanup, Fog-of-War replay Vision controls when FOW is off, Emoji Picker header wrapping, and Map Maker tool icon contrast.
+
+**For operators:**
+- Hardened MariaDB TLS (`verify_identity` / `required` with `ANTS_DB_CA_FILE`), hub admission, nginx headers, and Electron window isolation; consolidated web Docker build layers and added live smoke verification (`tools/check_live_smoke.py`).
+
 ## [0.30.7] - 2026-12-22
 
 **For players:**
