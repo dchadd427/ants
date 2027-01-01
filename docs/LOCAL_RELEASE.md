@@ -1,4 +1,21 @@
-# Verify desktop installers before promoting live
+# Local-only release artifact production and verification
+
+All release artifacts for distribution — Electron desktop installers, standalone game
+packages (ZIP, DMG, tar.gz), web distributions, and container images — are built,
+verified, and packaged strictly locally on maintainer hardware, then uploaded to
+GitHub Releases.
+
+- **GitHub hosts:** source, pull requests, release uploads/downloads, Dependabot,
+  and verification/security checks (`CI`, `Quick`, `CodeQL`, code scanning, and branch
+  protections, including test-only compilation).
+- **GitHub does not produce release artifacts:** `.github/workflows/release-installers.yml`
+  and `.github/workflows/release-packages.yml` have no automatic release triggers and
+  remain disabled in GitHub Actions so publishing a release never triggers hosted
+  artifact compilation or overwrites locally verified uploads.
+- **Standalone archive completeness:** Before uploading any standalone package
+  (`tools/package_game.py`), verify clean extraction into an empty directory, full
+  runtime asset completeness (including required 3D asset packs alongside game data),
+  and startup/menu verification from the extracted tree (see Issue #801).
 
 Use a clean checkout of the reviewed release commit. The local command never publishes,
 tags, or updates a branch. Only a successful three-platform run is a release candidate.
@@ -89,5 +106,5 @@ the installers, blockmaps and updater manifests. Use `--output` for a fresh loca
 3. Dispatch **Promote live branch** at the verified tag with `verify_release_tag`
    set to that same tag. Review the dry run before repeating with `dry_run=false`.
    Keep the protocol override off. Stop on any missing asset, failed check or SHA
-   discrepancy. See [promotion gates](RELEASE_PROMOTION.md) for the manual
-   **Release installers** fallback if a local builder is unavailable.
+   discrepancy. See [promotion gates](RELEASE_PROMOTION.md) for branch promotion
+   details.

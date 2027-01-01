@@ -1,19 +1,14 @@
-# Release packages: the downloads of one release (a zip for Windows, a disk image for macOS, a tar.gz for Linux), built from the source of the release's own tag on GitHub's runners with
-# tools/package_game.py, checked (each download is unpacked, started from another folder with no data in it and made to draw a page: `package_game.py check`), listed (SHA256SUMS and latest.json) and
-# attached to the release. What the packages are and how to test one: docs/DOWNLOAD_AND_CLIENT.md.
+# Release packages: legacy manual-only reference workflow for standalone packages (a zip for Windows, a disk image for macOS, a tar.gz for Linux) using tools/package_game.py.
+# Release artifacts for distribution (Electron installers, standalone packages, web distributions, and container images) are produced and verified locally on maintainer hardware and uploaded to
+# GitHub Releases (docs/LOCAL_RELEASE.md). This workflow has NO automatic trigger (never runs on push, pull_request, or release publication) and remains disabled in GitHub Actions.
 #
-# It runs when a release is published, and by hand: a manual run builds the files of the tag that it is given and keeps them as the run's artifacts; it attaches them to that release only when
-# `attach` is checked (so a first run can be looked at before a release gets files). Every job checks out the workflow run's immutable commit (`github.sha`), and job `plan` verifies that
-# `refs/tags/<tag>` resolves to that exact commit (on `release` events GitHub runs on the tag; for manual `workflow_dispatch` runs, dispatch on that tag's ref or when `main` HEAD is at the tag),
-# so a tag that is moved during the run changes nothing and no untrusted ref is ever checked out into the default branch's cache scope. No GitHub Actions cache is read or written during release
-# packaging. No secret and no signing identity are used: the downloads are not signed (docs/DOWNLOAD_AND_CLIENT.md says what
-# that means for a player). The token can write to the repository's releases in one job only (`release`, which runs none of the build); the jobs that build run with a read-only token, and
-# every checkout keeps no credentials.
+# When invoked manually, a run builds the files of the tag it is given and keeps them as run artifacts; it attaches them only when `attach` is explicitly checked. Every job checks out the
+# workflow run's immutable commit (`github.sha`), and job `plan` verifies that `refs/tags/<tag>` resolves to that exact commit, so a tag that moves during the run changes nothing and no
+# untrusted ref is ever checked out into the default branch's cache scope. No GitHub Actions cache is read or written during release packaging. No secret and no signing identity are used.
+# The token can write to the repository's releases in one job only (`release`, which runs none of the build); the jobs that build run with a read-only token, and every checkout keeps no credentials.
 name: Release packages
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -26,9 +21,9 @@ on:
         type: boolean
         default: false
 
-# One run per tag: a second run for the same tag waits for the first (a manual run during a release's own run), and none is cancelled half way through its upload.
+# One run per tag: a second run for the same tag waits for the first, and none is cancelled half way through its upload.
 concurrency:
-  group: release-packages-${{ github.event.release.tag_name || inputs.tag }}
+  group: release-packages-${{ inputs.tag }}
   cancel-in-progress: false
 
 permissions:
@@ -56,10 +51,9 @@ jobs:
       - name: The tag, and the version that its source says
         id: tag
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag="${RELEASE_TAG:-$INPUT_TAG}"
+          tag="$INPUT_TAG"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::\"$tag\" is not a version tag (vMAJOR.MINOR.PATCH)"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "the release: $tag"
@@ -362,7 +356,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attach the files to the release
-        if: ${{ github.event_name == 'release' || inputs.attach }}
+        if: ${{ inputs.attach }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}

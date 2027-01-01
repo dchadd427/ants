@@ -38,7 +38,7 @@ The Windows program is called `AntsRemake.exe` and not `ants.exe`: unpacked over
 
 ## How a release makes them
 
-`.github/workflows/release-packages.yml` of the public repository runs when a release is published, and by hand (Actions, "Release packages", dispatched on that tag's ref — or on `main` when `main` HEAD is at that tag — with the tag input; **Attach** is off unless checked, so a first run can be looked at before a release gets files). Every job checks out the workflow run's immutable commit (`github.sha`), and the first job verifies that `refs/tags/TAG` resolves to that exact commit and matches `VERSION`, so a tag that moves during a run changes nothing and arbitrary refs are never checked out into the default branch's cache scope (no GitHub Actions cache is read or written during release packaging). One job per system builds that source and runs the tool; the last job lists and attaches.
+Release packages are built and verified locally on maintainer hardware from the reviewed release commit using `tools/package_game.py` and uploaded to GitHub Releases alongside `SHA256SUMS` and `latest.json` (see [`LOCAL_RELEASE.md`](LOCAL_RELEASE.md)). `.github/workflows/release-packages.yml` has no automatic `release` trigger and stays disabled in GitHub Actions so publishing a GitHub Release never triggers hosted package compilation or overwrites locally built archives. Every packaged standalone archive must pass clean-extraction and full runtime asset-completeness verification before upload (see Issue #801).
 
 | Step | What it does |
 |---|---|
